@@ -12,5 +12,6 @@ pub mod authz;
 pub mod config;
 pub mod domain;
 pub mod error;
+pub mod modules;
 pub mod platform;
 pub mod telemetry;
