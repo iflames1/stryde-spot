@@ -1,0 +1,39 @@
+[package]
+name = "stryde-api"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+alloy-primitives = { version = "1.7.3", features = ["k256", "serde"] }
+anyhow = "1.0.104"
+argon2 = "0.6.0"
+async-trait = "0.1.92"
+axum = { version = "0.8.9", features = ["ws", "macros"] }
+axum-extra = { version = "0.12.6", features = ["cookie"] }
+base64 = "0.23.1"
+chrono = { version = "0.4.45", features = ["serde"] }
+dotenvy = "0.15.7"
+futures = "0.3.34"
+getrandom = "0.4.3"
+hex = "0.4.3"
+jsonwebtoken = "11.1.0"
+parking_lot = "0.12.5"
+redis = { version = "1.7.1", features = ["tokio-comp", "connection-manager"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+sha2 = "0.11.0"
+sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "uuid", "chrono", "macros", "migrate", "json"] }
+thiserror = "2.0.21"
+tokio = { version = "1.53.2", features = ["full"] }
+tower = "0.5.3"
+tower-http = { version = "0.7.1", features = ["cors", "trace", "limit", "request-id"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt", "json"] }
+utoipa = "6.0.0"
+utoipa-scalar = "0.4.0"
+uuid = { version = "1.27.0", features = ["serde", "v4", "v7"] }
+
+[dev-dependencies]
+http-body-util = "0.1.5"
+k256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "arithmetic", "pem"] }

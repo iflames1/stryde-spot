@@ -84,12 +84,14 @@ A partial unique index on `(provider, email)` where `provider IN ('password','go
 Constraints and indexes:
 
 ```sql
-UNIQUE (chain_id, address)                -- an address belongs to exactly one account
+UNIQUE (chain_family, address)            -- an address belongs to exactly one account
 CHECK (address = lower(address))
 CREATE UNIQUE INDEX wallets_one_primary_per_user ON wallets (user_id) WHERE is_primary;
 ```
 
-`UNIQUE (chain_id, address)` is the load-bearing constraint of the whole identity model: it makes "two accounts claim the same wallet" impossible rather than merely discouraged.
+`UNIQUE (chain_family, address)` is the load-bearing constraint of the whole identity model: it makes "two accounts claim the same wallet" impossible rather than merely discouraged.
+
+Uniqueness is per **chain family**, not per chain id, because an EVM address is derived from the same key on every EVM chain. Keying on `chain_id` would let two accounts claim one wallet by presenting it on 677 and 968 respectively — and whoever holds that key would then control both accounts' wallet claims. `chain_id` still records which network the wallet was verified on, but it is not part of identity.
 
 ### `sessions`
 

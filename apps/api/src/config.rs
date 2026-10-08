@@ -1,0 +1,645 @@
+//! Typed application configuration.
+//!
+//! Every value the process needs is read from the environment exactly once, at
+//! boot, and validated into the types below. A missing or malformed value is a
+//! startup failure carrying a readable message — never a runtime `500` that
+//! surfaces when a user happens to hit the one code path that reads it.
+
+use std::{collections::HashMap, env, fmt, net::SocketAddr, str::FromStr, time::Duration};
+
+/// Deployment target. Drives log format, secret strictness and error verbosity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Environment {
+    Development,
+    Test,
+    Production,
+}
+
+impl Environment {
+    pub fn is_production(self) -> bool {
+        matches!(self, Environment::Production)
+    }
+
+    pub fn is_development(self) -> bool {
+        matches!(self, Environment::Development)
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Environment::Development => "development",
+            Environment::Test => "test",
+            Environment::Production => "production",
+        }
+    }
+}
+
+impl FromStr for Environment {
+    type Err = String;
+
+    fn from_str(raw: &str) -> Result<Self, Self::Err> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "development" | "dev" | "local" => Ok(Environment::Development),
+            "test" | "ci" => Ok(Environment::Test),
+            "production" | "prod" => Ok(Environment::Production),
+            other => Err(format!(
+                "expected one of development, test, production — got `{other}`"
+            )),
+        }
+    }
+}
+
+impl fmt::Display for Environment {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Completed configuration. Immutable once built and shared by everything that
+/// needs it, so no code path can observe a half-configured process.
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub environment: Environment,
+    pub api: ApiConfig,
+    pub database: DatabaseConfig,
+    pub redis: RedisConfig,
+    pub auth: AuthConfig,
+    pub email: EmailConfig,
+    pub jobs: JobsConfig,
+    pub rate_limit: RateLimitConfig,
+    pub telemetry: TelemetryConfig,
+}
+
+#[derive(Debug, Clone)]
+pub struct ApiConfig {
+    pub host: String,
+    pub port: u16,
+    /// Canonical public origin of the API, with no trailing slash. Used for the
+    /// SIWE `URI` field and for absolute links in outbound email.
+    pub public_url: String,
+    /// Origins allowed by CORS. The web app's origin must be listed here.
+    pub cors_origins: Vec<String>,
+}
+
+impl ApiConfig {
+    pub fn socket_addr(&self) -> SocketAddr {
+        // Bind addresses are resolved by the OS, so a hostname is acceptable.
+        let host = self.host.as_str();
+        let host = if host.is_empty() { "0.0.0.0" } else { host };
+        let ip: std::net::IpAddr = host
+            .parse()
+            .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
+        SocketAddr::new(ip, self.port)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct DatabaseConfig {
+    pub url: String,
+    pub max_connections: u32,
+    pub acquire_timeout: Duration,
+    pub statement_timeout: Duration,
+}
+
+#[derive(Debug, Clone)]
+pub struct RedisConfig {
+    pub url: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct AuthConfig {
+    pub jwt_secret: String,
+    pub access_ttl: Duration,
+    pub refresh_ttl: Duration,
+    pub google: GoogleConfig,
+    pub siwe: SiweConfig,
+}
+
+/// Google OIDC. Absent when the deployment has not configured Google sign-in,
+/// in which case the endpoint reports that the method is unavailable rather
+/// than failing at the redirect.
+#[derive(Debug, Clone, Default)]
+pub struct GoogleConfig {
+    pub client_id: Option<String>,
+    pub client_secret: Option<String>,
+    pub redirect_uri: Option<String>,
+}
+
+impl GoogleConfig {
+    pub fn is_configured(&self) -> bool {
+        self.client_id.is_some() && self.client_secret.is_some() && self.redirect_uri.is_some()
+    }
+}
+
+/// Sign-In With Ethereum parameters. The domain is what the user sees in the
+/// signed message, so it is derived from the public API URL rather than
+/// hard-coded.
+#[derive(Debug, Clone)]
+pub struct SiweConfig {
+    pub domain: String,
+    pub statement: String,
+    pub nonce_ttl: Duration,
+}
+
+#[derive(Debug, Clone)]
+pub struct EmailConfig {
+    pub provider: EmailProvider,
+    pub from: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmailProvider {
+    /// Writes the message to the log instead of sending it. Development only.
+    Log,
+    /// Sends through a transactional provider. Selected in production.
+    Smtp,
+}
+
+impl FromStr for EmailProvider {
+    type Err = String;
+
+    fn from_str(raw: &str) -> Result<Self, Self::Err> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "log" => Ok(EmailProvider::Log),
+            "smtp" => Ok(EmailProvider::Smtp),
+            other => Err(format!("expected one of log, smtp — got `{other}`")),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct JobsConfig {
+    /// Identifies this process when it leases an outbox row or a job.
+    pub instance_id: String,
+    pub outbox_poll_interval: Duration,
+    pub job_poll_interval: Duration,
+    pub outbox_reap_after: Duration,
+    /// A job whose lease is older than this is assumed dead and reclaimed.
+    pub job_lease: Duration,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct RateLimitConfig {
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct TelemetryConfig {
+    pub log_level: String,
+    /// Structured JSON logs. Forced on in production, where log lines are
+    /// consumed by machines rather than people.
+    pub json: bool,
+}
+
+impl Config {
+    /// Read and validate configuration from the process environment.
+    pub fn from_env() -> Result<Self, ConfigError> {
+        Self::from_source(EnvSource::from_process())
+    }
+
+    /// Read and validate configuration from an explicit key/value source. The
+    /// environment is the only caller in production; tests use this to build a
+    /// configuration without mutating process-wide state.
+    pub fn from_source(mut src: EnvSource) -> Result<Self, ConfigError> {
+        let environment: Environment = src.parse_or("ENVIRONMENT", Environment::Development);
+
+        let api = ApiConfig {
+            host: src.or("API_HOST", "0.0.0.0"),
+            port: src.parse_or("API_PORT", 8080u16),
+            public_url: src
+                .or("API_PUBLIC_URL", "http://localhost:8080")
+                .trim_end_matches('/')
+                .to_string(),
+            cors_origins: src
+                .or("API_CORS_ORIGINS", "http://localhost:3000")
+                .split(',')
+                .map(|s| s.trim().trim_end_matches('/').to_string())
+                .filter(|s| !s.is_empty())
+                .collect(),
+        };
+
+        let database = DatabaseConfig {
+            url: src.required("DATABASE_URL"),
+            max_connections: src.parse_or("DATABASE_MAX_CONNECTIONS", 10u32),
+            acquire_timeout: Duration::from_secs(
+                src.parse_or("DATABASE_ACQUIRE_TIMEOUT_SECONDS", 5u64),
+            ),
+            statement_timeout: Duration::from_secs(
+                src.parse_or("DATABASE_STATEMENT_TIMEOUT_SECONDS", 15u64),
+            ),
+        };
+
+        let redis = RedisConfig {
+            url: src.required("REDIS_URL"),
+        };
+
+        let jwt_secret = src.required("JWT_SECRET");
+        let google = GoogleConfig {
+            client_id: src.optional("GOOGLE_CLIENT_ID").filter(|s| !s.is_empty()),
+            client_secret: src
+                .optional("GOOGLE_CLIENT_SECRET")
+                .filter(|s| !s.is_empty()),
+            redirect_uri: src
+                .optional("GOOGLE_REDIRECT_URI")
+                .filter(|s| !s.is_empty()),
+        };
+
+        // Google is either fully configured or entirely absent. A partial
+        // configuration would produce a redirect that fails at Google with a
+        // message about the *client*, which sends an operator looking in the
+        // wrong place.
+        let supplied = [
+            google.client_id.is_some(),
+            google.client_secret.is_some(),
+            google.redirect_uri.is_some(),
+        ]
+        .iter()
+        .filter(|present| **present)
+        .count();
+        if supplied != 0 && supplied != 3 {
+            src.push_error(
+                "GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and GOOGLE_REDIRECT_URI must all be set, or all left empty",
+            );
+        }
+
+        let siwe_domain = host_of(&api.public_url).unwrap_or_else(|| "localhost".to_string());
+
+        let auth = AuthConfig {
+            jwt_secret,
+            access_ttl: Duration::from_secs(src.parse_or("JWT_ACCESS_TTL_SECONDS", 900u64)),
+            refresh_ttl: Duration::from_secs(
+                src.parse_or("REFRESH_TOKEN_TTL_SECONDS", 2_592_000u64),
+            ),
+            google,
+            siwe: SiweConfig {
+                domain: siwe_domain,
+                statement: src.or("SIWE_STATEMENT", "Sign in to StrydeSpot."),
+                nonce_ttl: Duration::from_secs(src.parse_or("SIWE_NONCE_TTL_SECONDS", 300u64)),
+            },
+        };
+
+        let email = EmailConfig {
+            provider: src.parse_or("EMAIL_PROVIDER", EmailProvider::Log),
+            from: src.or("EMAIL_FROM", "StrydeSpot <no-reply@strydespot.local>"),
+        };
+
+        let jobs = JobsConfig {
+            instance_id: src.or("WORKER_INSTANCE_ID", "api-1"),
+            outbox_poll_interval: Duration::from_millis(
+                src.parse_or("OUTBOX_POLL_INTERVAL_MS", 1000u64),
+            ),
+            job_poll_interval: Duration::from_millis(src.parse_or("JOB_POLL_INTERVAL_MS", 1000u64)),
+            outbox_reap_after: Duration::from_secs(
+                src.parse_or("OUTBOX_REAP_AFTER_SECONDS", 300u64),
+            ),
+            job_lease: Duration::from_secs(src.parse_or("JOB_LEASE_SECONDS", 300u64)),
+        };
+
+        let rate_limit = RateLimitConfig {
+            enabled: src.bool_or("RATE_LIMIT_ENABLED", true),
+        };
+
+        let telemetry = TelemetryConfig {
+            log_level: src.or("LOG_LEVEL", "info"),
+            json: environment.is_production()
+                || src.bool_or("LOG_JSON", environment.is_production()),
+        };
+
+        let config = Config {
+            environment,
+            api,
+            database,
+            redis,
+            auth,
+            email,
+            jobs,
+            rate_limit,
+            telemetry,
+        };
+
+        let mut errors = src.take_errors();
+        errors.extend(config.validate());
+        if errors.is_empty() {
+            Ok(config)
+        } else {
+            Err(ConfigError { errors })
+        }
+    }
+
+    /// Cross-field rules that cannot be checked while reading a single value.
+    fn validate(&self) -> Vec<String> {
+        let mut errors = Vec::new();
+
+        // A short secret is the difference between a signed token and a forged
+        // one, so it is enforced rather than warned about.
+        const MIN_SECRET_BYTES: usize = 32;
+        if self.auth.jwt_secret.len() < MIN_SECRET_BYTES {
+            errors.push(format!(
+                "JWT_SECRET must be at least {MIN_SECRET_BYTES} bytes; generate one with `openssl rand -base64 48`"
+            ));
+        }
+
+        if self.environment.is_production() {
+            if self.auth.jwt_secret.contains("dev-only")
+                || self.auth.jwt_secret.contains("insecure")
+            {
+                errors.push("JWT_SECRET still holds a development placeholder".to_string());
+            }
+            if self
+                .api
+                .cors_origins
+                .iter()
+                .any(|o| o.contains("localhost"))
+            {
+                errors.push("API_CORS_ORIGINS must not list localhost in production".to_string());
+            }
+            if !self.api.public_url.starts_with("https://") {
+                errors.push("API_PUBLIC_URL must use https in production".to_string());
+            }
+            if self.email.provider == EmailProvider::Log {
+                errors.push("EMAIL_PROVIDER=log is not permitted in production".to_string());
+            }
+        }
+
+        // `smtp` is deliberately *not* rejected here. Selecting it fails at boot
+        // in `platform::email::build_sender`, which is where the missing
+        // transport actually is — one place, with a message naming the work.
+        if self.database.max_connections == 0 {
+            errors.push("DATABASE_MAX_CONNECTIONS must be greater than zero".to_string());
+        }
+
+        errors
+    }
+}
+
+/// Extract the host (with port, when non-default) from a URL without pulling in
+/// a URL parsing dependency for one call.
+fn host_of(url: &str) -> Option<String> {
+    let rest = url.split_once("://").map(|(_, rest)| rest).unwrap_or(url);
+    let authority = rest.split('/').next()?;
+    let authority = authority.split('?').next()?;
+    if authority.is_empty() {
+        None
+    } else {
+        Some(authority.to_string())
+    }
+}
+
+/// A failed configuration load. Carries every problem at once so a deployment
+/// mistake is fixed in one pass rather than one restart per missing variable.
+#[derive(Debug, Clone)]
+pub struct ConfigError {
+    pub errors: Vec<String>,
+}
+
+impl fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "invalid configuration:")?;
+        for error in &self.errors {
+            writeln!(f, "  - {error}")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for ConfigError {}
+
+/// Reads variables and accumulates problems, so validation reports everything
+/// that is wrong in a single startup message.
+#[derive(Debug, Default)]
+pub struct EnvSource {
+    vars: HashMap<String, String>,
+    errors: Vec<String>,
+}
+
+impl EnvSource {
+    pub fn from_process() -> Self {
+        Self {
+            vars: env::vars().collect(),
+            errors: Vec::new(),
+        }
+    }
+
+    pub fn from_pairs<I, K, V>(pairs: I) -> Self
+    where
+        I: IntoIterator<Item = (K, V)>,
+        K: Into<String>,
+        V: Into<String>,
+    {
+        Self {
+            vars: pairs
+                .into_iter()
+                .map(|(k, v)| (k.into(), v.into()))
+                .collect(),
+            errors: Vec::new(),
+        }
+    }
+
+    /// Attach a value to the source. Consumes and returns, so a test can build a
+    /// source by chaining without holding a mutable borrow.
+    #[must_use]
+    pub fn set(mut self, key: &str, value: &str) -> Self {
+        self.vars.insert(key.to_string(), value.to_string());
+        self
+    }
+
+    #[must_use]
+    pub fn remove(mut self, key: &str) -> Self {
+        self.vars.remove(key);
+        self
+    }
+
+    pub fn push_error(&mut self, message: impl Into<String>) {
+        self.errors.push(message.into());
+    }
+
+    pub fn take_errors(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.errors)
+    }
+
+    fn raw(&self, key: &str) -> Option<&str> {
+        self.vars
+            .get(key)
+            .map(|value| value.trim())
+            .filter(|value| !value.is_empty())
+    }
+
+    /// A variable with no sensible default. Missing means the process must not
+    /// start.
+    pub fn required(&mut self, key: &str) -> String {
+        match self.raw(key) {
+            Some(value) => value.to_string(),
+            None => {
+                self.errors.push(format!("{key} is required"));
+                String::new()
+            }
+        }
+    }
+
+    pub fn optional(&mut self, key: &str) -> Option<String> {
+        self.raw(key).map(|value| value.to_string())
+    }
+
+    pub fn or(&self, key: &str, default: &str) -> String {
+        self.raw(key).unwrap_or(default).to_string()
+    }
+
+    pub fn parse_or<T: FromStr>(&mut self, key: &str, default: T) -> T {
+        match self.raw(key) {
+            None => default,
+            Some(value) => match value.parse::<T>() {
+                Ok(parsed) => parsed,
+                Err(_) => {
+                    self.errors
+                        .push(format!("{key} is not a valid value — got `{value}`"));
+                    default
+                }
+            },
+        }
+    }
+
+    pub fn bool_or(&mut self, key: &str, default: bool) -> bool {
+        match self.raw(key) {
+            None => default,
+            Some(value) => match value.to_ascii_lowercase().as_str() {
+                "1" | "true" | "yes" | "on" => true,
+                "0" | "false" | "no" | "off" => false,
+                _ => {
+                    self.errors.push(format!(
+                        "{key} must be one of true, false, 1, 0 — got `{value}`"
+                    ));
+                    default
+                }
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn base() -> EnvSource {
+        EnvSource::from_pairs([
+            (
+                "DATABASE_URL",
+                "postgres://stryde:stryde@localhost:5432/stryde_spot",
+            ),
+            ("REDIS_URL", "redis://localhost:6379"),
+            (
+                "JWT_SECRET",
+                "a-test-secret-that-is-comfortably-longer-than-thirty-two-bytes",
+            ),
+        ])
+    }
+
+    #[test]
+    fn minimal_environment_loads_with_documented_defaults() {
+        let config = Config::from_source(base()).expect("configuration should load");
+
+        assert_eq!(config.environment, Environment::Development);
+        assert_eq!(config.api.port, 8080);
+        assert_eq!(config.email.provider, EmailProvider::Log);
+        assert!(config.rate_limit.enabled);
+        assert_eq!(config.auth.access_ttl, Duration::from_secs(900));
+        assert!(!config.auth.google.is_configured());
+        // Derived from API_PUBLIC_URL, so the signed SIWE message names the
+        // deployment the user is actually on.
+        assert_eq!(config.auth.siwe.domain, "localhost:8080");
+    }
+
+    #[test]
+    fn missing_required_variables_are_all_reported_at_once() {
+        let error = Config::from_source(EnvSource::default())
+            .expect_err("configuration without required variables must fail");
+
+        let joined = error.errors.join("\n");
+        assert!(joined.contains("DATABASE_URL is required"));
+        assert!(joined.contains("REDIS_URL is required"));
+        assert!(joined.contains("JWT_SECRET is required"));
+    }
+
+    #[test]
+    fn short_jwt_secret_is_rejected() {
+        let error = Config::from_source(base().set("JWT_SECRET", "too-short"))
+            .expect_err("a short secret must be rejected");
+
+        assert!(error.errors.iter().any(|e| e.contains("at least 32 bytes")));
+    }
+
+    #[test]
+    fn production_rejects_development_shortcuts() {
+        let error = Config::from_source(base().set("ENVIRONMENT", "production").set(
+            "JWT_SECRET",
+            "dev-only-insecure-jwt-secret-replace-me-in-production",
+        ))
+        .expect_err("production must not accept development defaults");
+
+        let joined = error.errors.join("\n");
+        assert!(joined.contains("development placeholder"));
+        assert!(joined.contains("localhost"));
+        assert!(joined.contains("https"));
+        assert!(joined.contains("EMAIL_PROVIDER=log"));
+    }
+
+    #[test]
+    fn google_configuration_must_be_complete_or_absent() {
+        let error = Config::from_source(base().set("GOOGLE_CLIENT_ID", "client-id"))
+            .expect_err("a partial Google configuration must be rejected");
+
+        assert!(
+            error
+                .errors
+                .iter()
+                .any(|e| e.contains("must all be set, or all left empty")),
+            "got: {:?}",
+            error.errors
+        );
+
+        // The complete form is accepted, and the absent form already is.
+        let complete = Config::from_source(
+            base()
+                .set("GOOGLE_CLIENT_ID", "client-id")
+                .set("GOOGLE_CLIENT_SECRET", "client-secret")
+                .set(
+                    "GOOGLE_REDIRECT_URI",
+                    "http://localhost:8080/api/v1/auth/google/callback",
+                ),
+        )
+        .expect("a complete Google configuration must load");
+
+        assert!(complete.auth.google.is_configured());
+    }
+
+    #[test]
+    fn invalid_values_name_the_variable_they_belong_to() {
+        let error = Config::from_source(base().set("API_PORT", "not-a-port"))
+            .expect_err("a malformed port must be rejected");
+
+        assert!(error.errors.iter().any(|e| e.contains("API_PORT")));
+    }
+
+    #[test]
+    fn cors_origins_are_parsed_and_normalised() {
+        let config = Config::from_source(base().set(
+            "API_CORS_ORIGINS",
+            "http://localhost:3000/, https://strydespot.io",
+        ))
+        .expect("configuration should load");
+
+        assert_eq!(
+            config.api.cors_origins,
+            vec!["http://localhost:3000", "https://strydespot.io"]
+        );
+    }
+
+    #[test]
+    fn public_url_trailing_slash_is_removed() {
+        let config =
+            Config::from_source(base().set("API_PUBLIC_URL", "https://api.strydespot.io/"))
+                .expect("configuration should load");
+
+        assert_eq!(config.api.public_url, "https://api.strydespot.io");
+        assert_eq!(config.auth.siwe.domain, "api.strydespot.io");
+    }
+}

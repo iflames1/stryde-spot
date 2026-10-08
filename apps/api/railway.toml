@@ -1,0 +1,19 @@
+# Railway configuration for the `api` service.
+#
+# The Railway service root must be set to `apps/api`, so that this file and the
+# Dockerfile are the service root. The default Nixpacks builder is not used: the
+# image is built from the Dockerfile so that the Rust toolchain, the compile-time
+# query cache and the runtime user are all explicit.
+
+[build]
+builder = "dockerfile"
+dockerfilePath = "Dockerfile"
+
+[deploy]
+# Migrations run as an explicit step before the server starts, so a failed
+# migration never leaves an old server serving against a new schema.
+startCommand = "/usr/local/bin/stryde-api serve"
+healthcheckPath = "/ready"
+healthcheckTimeout = 30
+restartPolicyType = "on_failure"
+restartPolicyMaxRetries = 5
