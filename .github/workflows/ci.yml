@@ -1,0 +1,130 @@
+name: CI
+
+on:
+    push:
+        branches: [dev, main]
+    pull_request:
+
+concurrency:
+    group: ${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: true
+
+permissions:
+    contents: read
+
+jobs:
+    api:
+        name: api
+        runs-on: ubuntu-latest
+        services:
+            postgres:
+                image: postgres:18-alpine
+                env:
+                    POSTGRES_USER: stryde
+                    POSTGRES_PASSWORD: stryde
+                    POSTGRES_DB: stryde_spot
+                ports:
+                    - 5432:5432
+                options: >-
+                    --health-cmd "pg_isready -U stryde -d stryde_spot"
+                    --health-interval 5s
+                    --health-timeout 5s
+                    --health-retries 10
+            redis:
+                image: redis:7-alpine
+                ports:
+                    - 6379:6379
+                options: >-
+                    --health-cmd "redis-cli ping"
+                    --health-interval 5s
+                    --health-timeout 3s
+                    --health-retries 10
+        env:
+            DATABASE_URL: postgres://stryde:stryde@localhost:5432/stryde_spot
+            REDIS_URL: redis://localhost:6379
+            JWT_SECRET: ci-only-test-secret-not-used-outside-tests
+            ENVIRONMENT: test
+            RUST_LOG: warn
+        steps:
+            - uses: actions/checkout@v4
+
+            - name: Install Rust toolchain
+              if: hashFiles('apps/api/Cargo.toml') != ''
+              uses: dtolnay/rust-toolchain@stable
+              with:
+                  components: rustfmt, clippy
+
+            - name: Cache cargo
+              if: hashFiles('apps/api/Cargo.toml') != ''
+              uses: Swatinem/rust-cache@v2
+              with:
+                  workspaces: apps/api
+
+            - name: Check formatting
+              if: hashFiles('apps/api/Cargo.toml') != ''
+              working-directory: apps/api
+              run: cargo fmt --all --check
+
+            - name: Lint
+              if: hashFiles('apps/api/Cargo.toml') != ''
+              working-directory: apps/api
+              run: cargo clippy --all-targets --all-features -- -D warnings
+
+            - name: Migrate
+              if: hashFiles('apps/api/Cargo.toml') != ''
+              working-directory: apps/api
+              run: cargo run -- migrate
+
+            - name: Test
+              if: hashFiles('apps/api/Cargo.toml') != ''
+              working-directory: apps/api
+              run: cargo test --all-features
+
+            - name: Build release binary
+              if: hashFiles('apps/api/Cargo.toml') != ''
+              working-directory: apps/api
+              run: cargo build --release --locked
+
+    web:
+        name: web
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
+
+            - name: Install Bun
+              if: hashFiles('apps/web/package.json') != ''
+              uses: oven-sh/setup-bun@v2
+              with:
+                  bun-version: latest
+
+            - name: Install dependencies
+              if: hashFiles('apps/web/package.json') != ''
+              working-directory: apps/web
+              run: bun install --frozen-lockfile
+
+            - name: Check formatting
+              if: hashFiles('apps/web/package.json') != ''
+              working-directory: apps/web
+              run: bun run format:check
+
+            - name: Lint
+              if: hashFiles('apps/web/package.json') != ''
+              working-directory: apps/web
+              run: bun run lint
+
+            - name: Typecheck
+              if: hashFiles('apps/web/package.json') != ''
+              working-directory: apps/web
+              run: bun run typecheck
+
+            - name: Test
+              if: hashFiles('apps/web/package.json') != ''
+              working-directory: apps/web
+              run: bun test
+
+            - name: Build
+              if: hashFiles('apps/web/package.json') != ''
+              working-directory: apps/web
+              run: bun run build
+              env:
+                  NEXT_PUBLIC_API_URL: http://localhost:8080

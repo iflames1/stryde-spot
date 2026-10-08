@@ -1,0 +1,41 @@
+name: stryde-spot
+
+services:
+    postgres:
+        image: postgres:18-alpine
+        environment:
+            POSTGRES_USER: stryde
+            POSTGRES_PASSWORD: stryde
+            POSTGRES_DB: stryde_spot
+        ports:
+            # Host ports are configurable so the stack can coexist with a
+            # Postgres or Redis already running on this machine.
+            - "${POSTGRES_PORT:-5432}:5432"
+        volumes:
+            # Postgres 18+ images expect the mount at /var/lib/postgresql; the
+            # data directory is version-named beneath it. Mounting the old
+            # `/var/lib/postgresql/data` path makes the image refuse to start.
+            - postgres-data:/var/lib/postgresql
+        healthcheck:
+            test: ["CMD-SHELL", "pg_isready -U stryde -d stryde_spot"]
+            interval: 5s
+            timeout: 5s
+            retries: 10
+            start_period: 10s
+
+    redis:
+        image: redis:7-alpine
+        command: ["redis-server", "--appendonly", "yes"]
+        ports:
+            - "${REDIS_PORT:-6379}:6379"
+        volumes:
+            - redis-data:/data
+        healthcheck:
+            test: ["CMD", "redis-cli", "ping"]
+            interval: 5s
+            timeout: 3s
+            retries: 10
+
+volumes:
+    postgres-data:
+    redis-data:

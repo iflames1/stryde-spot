@@ -1,0 +1,11 @@
+# Ignore everything, then re-include what the build needs.
+# Keeps the Docker build context small and guarantees no `.env` leaks into an image.
+
+*
+!apps/api/Cargo.toml
+!apps/api/Cargo.lock
+!apps/api/Dockerfile
+!apps/api/rust-toolchain.toml
+!apps/api/migrations
+!apps/api/src
+!apps/api/build.rs
