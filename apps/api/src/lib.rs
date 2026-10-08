@@ -8,7 +8,9 @@
 //! is cross-cutting infrastructure that knows nothing about the domain,
 //! `modules` holds the bounded contexts, and `http` is transport.
 
+pub mod authz;
 pub mod config;
+pub mod domain;
 pub mod error;
 pub mod platform;
 pub mod telemetry;

@@ -76,39 +76,41 @@ mod tests {
     use crate::config::EnvSource;
 
     fn config_with(level: &str) -> Config {
-        Config::from_source(
-            EnvSource::from_pairs([
-                ("DATABASE_URL", "postgres://stryde:stryde@localhost:5432/stryde_spot"),
-                ("REDIS_URL", "redis://localhost:6379"),
-                (
-                    "JWT_SECRET",
-                    "a-test-secret-that-is-comfortably-longer-than-thirty-two-bytes",
-                ),
-                ("LOG_LEVEL", level),
-                // Keep the test independent of the ambient environment, which
-                // may have RUST_LOG set by the developer or CI.
-                ("RUST_LOG", ""),
-            ]),
-        )
+        Config::from_source(EnvSource::from_pairs([
+            (
+                "DATABASE_URL",
+                "postgres://stryde:stryde@localhost:5432/stryde_spot",
+            ),
+            ("REDIS_URL", "redis://localhost:6379"),
+            (
+                "JWT_SECRET",
+                "a-test-secret-that-is-comfortably-longer-than-thirty-two-bytes",
+            ),
+            ("LOG_LEVEL", level),
+            // Keep the test independent of the ambient environment, which
+            // may have RUST_LOG set by the developer or CI.
+            ("RUST_LOG", ""),
+        ]))
         .expect("configuration should load")
     }
 
     #[test]
     fn json_output_is_forced_in_production() {
-        let config = Config::from_source(
-            EnvSource::from_pairs([
-                ("DATABASE_URL", "postgres://stryde:stryde@localhost:5432/stryde_spot"),
-                ("REDIS_URL", "redis://localhost:6379"),
-                (
-                    "JWT_SECRET",
-                    "a-production-grade-secret-that-is-long-enough-to-pass",
-                ),
-                ("ENVIRONMENT", "production"),
-                ("API_PUBLIC_URL", "https://api.strydespot.io"),
-                ("API_CORS_ORIGINS", "https://strydespot.io"),
-                ("EMAIL_PROVIDER", "smtp"),
-            ]),
-        )
+        let config = Config::from_source(EnvSource::from_pairs([
+            (
+                "DATABASE_URL",
+                "postgres://stryde:stryde@localhost:5432/stryde_spot",
+            ),
+            ("REDIS_URL", "redis://localhost:6379"),
+            (
+                "JWT_SECRET",
+                "a-production-grade-secret-that-is-long-enough-to-pass",
+            ),
+            ("ENVIRONMENT", "production"),
+            ("API_PUBLIC_URL", "https://api.strydespot.io"),
+            ("API_CORS_ORIGINS", "https://strydespot.io"),
+            ("EMAIL_PROVIDER", "smtp"),
+        ]))
         .expect("configuration should load");
 
         assert!(
