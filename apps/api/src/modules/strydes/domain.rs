@@ -34,6 +34,10 @@ pub enum Trigger {
     /// A contributor gives back work they took on, or an administrator takes it
     /// back.
     Unassign,
+    /// Stop accepting new contributors without cancelling the work.
+    Pause,
+    /// Accept contributors again after a pause.
+    Resume,
     /// The contributor begins work.
     Start,
     /// The contributor hands work in for evaluation.
@@ -77,6 +81,8 @@ impl Trigger {
         Trigger::Assign,
         Trigger::Claim,
         Trigger::Unassign,
+        Trigger::Pause,
+        Trigger::Resume,
         Trigger::Start,
         Trigger::Submit,
         Trigger::BeginValidation,
@@ -103,6 +109,8 @@ impl Trigger {
             Trigger::Assign => "assign",
             Trigger::Claim => "claim",
             Trigger::Unassign => "unassign",
+            Trigger::Pause => "pause",
+            Trigger::Resume => "resume",
             Trigger::Start => "start",
             Trigger::Submit => "submit",
             Trigger::BeginValidation => "begin_validation",
@@ -131,6 +139,11 @@ impl Trigger {
     pub const fn required_action(&self) -> Option<Action> {
         match self {
             Trigger::Publish | Trigger::Relist => Some(Action::StrydePublish),
+            // Both directions of availability. One permission covers them
+            // because both answer the same question — is this Stryde open for
+            // contributors — and splitting them would let an owner pause work
+            // they could not resume.
+            Trigger::Pause | Trigger::Resume => Some(Action::StrydePause),
             Trigger::Cancel => Some(Action::StrydeCancel),
             Trigger::Assign => Some(Action::StrydeAssign),
             Trigger::Claim => Some(Action::StrydeClaim),
@@ -248,8 +261,14 @@ fn next_status(from: StrydeStatus, trigger: Trigger) -> Option<StrydeStatus> {
 
         // Open
         (S::Open, T::Assign) | (S::Open, T::Claim) => Some(S::Assigned),
+        (S::Open, T::Pause) => Some(S::Paused),
         (S::Open, T::Cancel) => Some(S::Cancelled),
         (S::Open, T::Expire) => Some(S::Expired),
+
+        // Paused. Published, but closed to contributors until resumed.
+        (S::Paused, T::Resume) => Some(S::Open),
+        (S::Paused, T::Cancel) => Some(S::Cancelled),
+        (S::Paused, T::Expire) => Some(S::Expired),
 
         // Assigned
         (S::Assigned, T::Start) => Some(S::InProgress),
@@ -423,8 +442,16 @@ mod tests {
         ),
         (StrydeStatus::Open, Trigger::Assign, StrydeStatus::Assigned),
         (StrydeStatus::Open, Trigger::Claim, StrydeStatus::Assigned),
+        (StrydeStatus::Open, Trigger::Pause, StrydeStatus::Paused),
         (StrydeStatus::Open, Trigger::Cancel, StrydeStatus::Cancelled),
         (StrydeStatus::Open, Trigger::Expire, StrydeStatus::Expired),
+        (StrydeStatus::Paused, Trigger::Resume, StrydeStatus::Open),
+        (
+            StrydeStatus::Paused,
+            Trigger::Cancel,
+            StrydeStatus::Cancelled,
+        ),
+        (StrydeStatus::Paused, Trigger::Expire, StrydeStatus::Expired),
         (
             StrydeStatus::Assigned,
             Trigger::Start,
@@ -831,11 +858,58 @@ mod tests {
     }
 
     #[test]
+    fn a_paused_stryde_offers_resumption_and_nothing_else_to_a_contributor() {
+        let available = available_triggers(StrydeStatus::Paused, &facts());
+
+        assert!(available.contains(&Trigger::Resume));
+        assert!(available.contains(&Trigger::Cancel));
+        assert!(available.contains(&Trigger::Expire));
+        assert!(
+            !available.contains(&Trigger::Claim),
+            "a paused Stryde is published but closed to new contributors"
+        );
+        assert!(
+            !available.contains(&Trigger::Assign),
+            "nor should an administrator be able to place someone on it"
+        );
+    }
+
+    #[test]
+    fn pausing_is_not_cancelling() {
+        let facts = facts();
+
+        assert_eq!(
+            transition(StrydeStatus::Open, Trigger::Pause, &facts),
+            Ok(StrydeStatus::Paused)
+        );
+        assert!(
+            !StrydeStatus::Paused.is_terminal(),
+            "a pause must be reversible, or it is just a cancellation"
+        );
+        assert_eq!(
+            transition(StrydeStatus::Paused, Trigger::Resume, &facts),
+            Ok(StrydeStatus::Open)
+        );
+    }
+
+    /// One permission covers both directions, so an owner can never pause work
+    /// they would not be allowed to resume.
+    #[test]
+    fn pausing_and_resuming_share_a_permission() {
+        assert_eq!(
+            Trigger::Pause.required_action(),
+            Trigger::Resume.required_action()
+        );
+        assert_eq!(Trigger::Pause.required_action(), Some(Action::StrydePause));
+    }
+
+    #[test]
     fn available_triggers_describe_an_open_stryde() {
         let available = available_triggers(StrydeStatus::Open, &facts());
 
         assert!(available.contains(&Trigger::Claim));
         assert!(available.contains(&Trigger::Assign));
+        assert!(available.contains(&Trigger::Pause));
         assert!(available.contains(&Trigger::Cancel));
         assert!(available.contains(&Trigger::Expire));
         assert!(

@@ -43,6 +43,8 @@ pub enum Action {
     StrydeCreate,
     StrydeUpdate,
     StrydePublish,
+    /// Stop or resume accepting contributors.
+    StrydePause,
     StrydeCancel,
     StrydeAssign,
     /// A contributor giving back work they took on, or an owner taking it back.
@@ -92,6 +94,7 @@ impl Action {
             Action::StrydeCreate => "stryde.create",
             Action::StrydeUpdate => "stryde.update",
             Action::StrydePublish => "stryde.publish",
+            Action::StrydePause => "stryde.pause",
             Action::StrydeCancel => "stryde.cancel",
             Action::StrydeAssign => "stryde.assign",
             Action::StrydeUnassign => "stryde.unassign",
@@ -178,6 +181,7 @@ pub const ALL: &[Action] = &[
     Action::StrydeCreate,
     Action::StrydeUpdate,
     Action::StrydePublish,
+    Action::StrydePause,
     Action::StrydeCancel,
     Action::StrydeAssign,
     Action::StrydeUnassign,

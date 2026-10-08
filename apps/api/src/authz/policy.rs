@@ -214,7 +214,7 @@ fn authorize_user(
             None => require_org_admin(resource, ctx),
         },
 
-        Action::StrydePublish => require_org_admin(resource, ctx),
+        Action::StrydePublish | Action::StrydePause => require_org_admin(resource, ctx),
 
         // A contributor who has taken work on may abandon it, and the creator
         // may withdraw their own Stryde even after leaving the organization, so
