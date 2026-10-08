@@ -43,36 +43,65 @@ Start at [docs/README.md](./docs/README.md). It indexes the product documents, t
 Requires Docker, Rust (stable), Bun, and `sqlx-cli`.
 
 ```bash
-# 1. Infrastructure
+# 1. Infrastructure (Postgres 18 + Redis 7)
 docker compose up -d
 
 # 2. Environment
 cp .env.example .env
 
-# 3. Migrate
-cd apps/api && sqlx migrate run
+# 3. Confirm what the API understood, before starting anything
+cd apps/api && cargo run -- check-config
 
-# 4. Run the API
-cargo run            # http server on :8080
-cargo run -- worker  # outbox + job worker
+# 4. Run the API (applies migrations at boot outside production)
+cargo run -- serve
 
-# 5. Run the web app
+# 5. Run the outbox and job worker, in a second terminal
+cargo run -- worker
+
+# 6. Run the web app
 cd apps/web && bun install && bun dev
 ```
 
-The API exposes its OpenAPI document at `/api/v1/openapi.json` and, outside production, an interactive reference at `/docs`.
+`check-config` prints the resolved configuration — listen address, CORS origins,
+database pool size, email transport, and whether Google sign-in is configured —
+without printing any secret. It is the fastest way to diagnose a deployment
+problem.
+
+If Postgres or Redis is already listening on 5432 or 6379, set `POSTGRES_PORT`
+and `REDIS_PORT` in `.env` to free ports and point `DATABASE_URL` and `REDIS_URL`
+at them; `docker compose` reads the same file. This is common enough locally that
+the compose file makes the host ports configurable rather than fixing them.
+
+Once running:
+
+| URL | Purpose |
+| :--- | :--- |
+| `GET /health` | Liveness. Does not touch dependencies. |
+| `GET /ready` | Readiness. Checks the database and cache. |
+| `GET /api/v1/chains` | Supported networks (BOT Chain 677 and 968). |
+| `GET /api/v1/openapi.json` | The generated OpenAPI 3.1 document. |
+| `GET /docs` | Interactive reference. Development only. |
 
 ## Verifying a change
 
 ```bash
 # API
-cd apps/api && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+cd apps/api
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test                  # unit tests, no dependencies needed
+cargo test --test http_contract   # integration tests; needs DATABASE_URL and REDIS_URL
+```
 
+```bash
 # Web
 cd apps/web && bun run format:check && bun run lint && bun run typecheck && bun test
 ```
 
-Both suites run in CI and must be green before a branch is mergeable.
+The API's unit tests need nothing but a compiler. The integration suite talks to
+a real Postgres and a real Redis, on the principle that a mocked database tests
+the mock; locally it reads the same `.env` the server does, and CI provides both
+as services. All of it must be green before a branch is mergeable.
 
 ## Contributing
 
