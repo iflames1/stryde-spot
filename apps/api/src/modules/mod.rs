@@ -8,6 +8,7 @@
 
 pub mod activity;
 pub mod auth;
+pub mod organizations;
 pub mod strydes;
 pub mod users;
 pub mod wallets;

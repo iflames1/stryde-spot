@@ -55,10 +55,7 @@ async fn state() -> AppState {
     let cache = Cache::connect(&config.redis.url).expect("a valid cache URL");
     // The connection is lazy, so the integration suite proves it is genuinely
     // reachable rather than merely configured.
-    cache
-        .health()
-        .await
-        .expect("the cache must be reachable");
+    cache.health().await.expect("the cache must be reachable");
 
     let email = Arc::new(LogEmailSender::new(config.email.from.clone()));
 
