@@ -218,8 +218,9 @@ fn authorize_user(
 
         // A contributor who has taken work on may abandon it, and the creator
         // may withdraw their own Stryde even after leaving the organization, so
-        // work is not orphaned.
-        Action::StrydeCancel => {
+        // work is not orphaned. Unassigning follows the same rule for the same
+        // reason: whoever holds the work may give it back.
+        Action::StrydeCancel | Action::StrydeUnassign => {
             if let Some(view) = resource.as_stryde()
                 && (view.is_assigned_to(user_id) || view.created_by == user_id)
             {

@@ -45,6 +45,8 @@ pub enum Action {
     StrydePublish,
     StrydeCancel,
     StrydeAssign,
+    /// A contributor giving back work they took on, or an owner taking it back.
+    StrydeUnassign,
     StrydeClaim,
     StrydeWork,
     /// Applied by the scheduler when a deadline passes.
@@ -92,6 +94,7 @@ impl Action {
             Action::StrydePublish => "stryde.publish",
             Action::StrydeCancel => "stryde.cancel",
             Action::StrydeAssign => "stryde.assign",
+            Action::StrydeUnassign => "stryde.unassign",
             Action::StrydeClaim => "stryde.claim",
             Action::StrydeWork => "stryde.work",
             Action::StrydeExpire => "stryde.expire",
@@ -177,6 +180,7 @@ pub const ALL: &[Action] = &[
     Action::StrydePublish,
     Action::StrydeCancel,
     Action::StrydeAssign,
+    Action::StrydeUnassign,
     Action::StrydeClaim,
     Action::StrydeWork,
     Action::StrydeExpire,
