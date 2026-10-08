@@ -18,6 +18,17 @@
 -- value to a closed set is exactly what ADR 0012 chose `CHECK` constraints over
 -- native enum types for: this is a constraint swap, not a type rewrite.
 
+-- Rotation marks the previous session rather than deleting it, so that
+-- replaying a rotated token is detectable. That needs its own reason: a token
+-- replayed outside the grace window means it was copied, and the whole family
+-- is revoked in response.
+ALTER TABLE sessions DROP CONSTRAINT sessions_revoke_reason_valid;
+ALTER TABLE sessions ADD CONSTRAINT sessions_revoke_reason_valid CHECK (
+    revoke_reason IS NULL OR revoke_reason IN (
+        'logout', 'rotated', 'reuse_detected', 'password_changed', 'admin', 'expired'
+    )
+);
+
 ALTER TABLE strydes DROP CONSTRAINT strydes_status_valid;
 ALTER TABLE strydes ADD CONSTRAINT strydes_status_valid CHECK (
     status IN (

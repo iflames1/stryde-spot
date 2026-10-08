@@ -110,9 +110,7 @@ async fn connect(config: &Config) -> anyhow::Result<(db::Db, Cache)> {
         .await
         .context("connecting to the database")?;
 
-    let cache = Cache::connect(&config.redis.url)
-        .await
-        .context("connecting to the cache")?;
+    let cache = Cache::connect(&config.redis.url).context("configuring the cache")?;
 
     Ok((database, cache))
 }
@@ -135,6 +133,11 @@ async fn serve(config: Config) -> anyhow::Result<()> {
             .await
             .context("applying migrations")?;
     }
+
+    // Prove the cache is reachable now. The connection is lazy, so without this
+    // a deploy with an unreachable Redis would look healthy until the first
+    // sign-in attempt.
+    cache.health().await.context("the cache is not reachable")?;
 
     let email_sender = build_email_sender(&config)?;
     if config.email.provider == stryde_api::config::EmailProvider::Log {

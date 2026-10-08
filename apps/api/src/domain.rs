@@ -591,6 +591,9 @@ text_enum! {
     /// Why a session ended.
     pub enum RevokeReason {
         Logout => "logout",
+        /// Superseded by a newer refresh token in the same family. Kept rather
+        /// than deleted so that a replay is detectable.
+        Rotated => "rotated",
         /// A rotated refresh token was replayed, which means it was copied.
         ReuseDetected => "reuse_detected",
         PasswordChanged => "password_changed",
@@ -670,6 +673,7 @@ mod tests {
             "requirement_mode" => &["automatic", "manual", "hybrid"],
             "revoke_reason" => &[
                 "logout",
+                "rotated",
                 "reuse_detected",
                 "password_changed",
                 "admin",

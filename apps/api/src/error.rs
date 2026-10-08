@@ -241,7 +241,12 @@ impl AppError {
         }
     }
 
-    fn detail(&self) -> String {
+    /// The message a client sees.
+    ///
+    /// Public so tests can assert on what the user is actually told, rather than
+    /// on the enum's `Display`, which is deliberately terse because it also
+    /// appears in internal log context.
+    pub fn detail(&self) -> String {
         match self {
             AppError::Validation(fields) => {
                 if fields.len() == 1 {

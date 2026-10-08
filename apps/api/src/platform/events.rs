@@ -128,7 +128,7 @@ impl AggregateType {
 ///
 /// `System` exists so scheduled transitions are attributable rather than
 /// anonymous — "the deadline passed" must not look like nobody did anything.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ActorType {
     User,

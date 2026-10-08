@@ -52,7 +52,11 @@ async fn state() -> AppState {
     let database = db::connect(&config.database)
         .await
         .expect("the database must be reachable");
-    let cache = Cache::connect(&config.redis.url)
+    let cache = Cache::connect(&config.redis.url).expect("a valid cache URL");
+    // The connection is lazy, so the integration suite proves it is genuinely
+    // reachable rather than merely configured.
+    cache
+        .health()
         .await
         .expect("the cache must be reachable");
 

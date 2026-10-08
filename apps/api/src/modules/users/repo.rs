@@ -1,0 +1,236 @@
+//! User persistence. All SQL for this module lives here.
+
+use std::str::FromStr;
+
+use chrono::{DateTime, Utc};
+use sqlx::Row;
+use uuid::Uuid;
+
+use crate::domain::{PlatformRole, UserStatus};
+use crate::modules::users::domain::{NewUser, ProfileUpdate, User};
+use crate::platform::db::Conn;
+
+/// Columns selected for a user row.
+///
+/// A macro rather than a `const &str` so that `concat!` can fold it into the
+/// `&'static str` that `sqlx::query` requires, keeping the SQL static and the
+/// list in one place.
+macro_rules! user_columns {
+    () => {
+        "id, handle, display_name, avatar_url, bio, primary_email, \
+         email_verified_at, status, platform_role, created_at, updated_at"
+    };
+}
+
+fn map_user(row: &sqlx::postgres::PgRow) -> Result<User, sqlx::Error> {
+    let status: String = row.try_get("status")?;
+    let platform_role: String = row.try_get("platform_role")?;
+
+    Ok(User {
+        id: row.try_get("id")?,
+        handle: row.try_get("handle")?,
+        display_name: row.try_get("display_name")?,
+        avatar_url: row.try_get("avatar_url")?,
+        bio: row.try_get("bio")?,
+        primary_email: row.try_get("primary_email")?,
+        email_verified_at: row.try_get("email_verified_at")?,
+        // A value the schema's CHECK should have prevented. Reported rather than
+        // silently defaulted, because defaulting would hide a schema drift.
+        status: UserStatus::from_db(&status).map_err(|_| unexpected(&status))?,
+        platform_role: PlatformRole::from_str(&platform_role)
+            .map_err(|_| unexpected(&platform_role))?,
+        created_at: row.try_get("created_at")?,
+        updated_at: row.try_get("updated_at")?,
+    })
+}
+
+fn unexpected(value: &str) -> sqlx::Error {
+    sqlx::Error::Decode(format!("unrecognised value `{value}` in a closed column").into())
+}
+
+pub async fn insert(conn: &mut Conn, id: Uuid, new: &NewUser) -> sqlx::Result<User> {
+    let row = sqlx::query(concat!(
+        "INSERT INTO users (id, handle, display_name, primary_email, email_verified_at)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING ",
+        user_columns!()
+    ))
+    .bind(id)
+    .bind(&new.handle)
+    .bind(&new.display_name)
+    .bind(new.primary_email.as_deref())
+    .bind(new.email_verified_at)
+    .fetch_one(&mut *conn)
+    .await?;
+
+    map_user(&row)
+}
+
+pub async fn find_by_id(conn: &mut Conn, id: Uuid) -> sqlx::Result<Option<User>> {
+    let row = sqlx::query(concat!(
+        "SELECT ",
+        user_columns!(),
+        " FROM users WHERE id = $1"
+    ))
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?;
+
+    row.as_ref().map(map_user).transpose()
+}
+
+pub async fn find_by_handle(conn: &mut Conn, handle: &str) -> sqlx::Result<Option<User>> {
+    let row = sqlx::query(concat!(
+        "SELECT ",
+        user_columns!(),
+        " FROM users WHERE handle = lower($1)"
+    ))
+    .bind(handle)
+    .fetch_optional(&mut *conn)
+    .await?;
+
+    row.as_ref().map(map_user).transpose()
+}
+
+/// Find by the sign-in email.
+///
+/// Matches either the account's own address or an identity's, so that a user who
+/// changed their email can still be found by the one they authenticate with.
+pub async fn find_by_email(conn: &mut Conn, email: &str) -> sqlx::Result<Option<User>> {
+    let row = sqlx::query(concat!(
+        "SELECT ",
+        user_columns!(),
+        " FROM users
+         WHERE primary_email = lower($1)
+            OR id IN (SELECT user_id FROM auth_identities WHERE email = lower($1))
+         LIMIT 1"
+    ))
+    .bind(email)
+    .fetch_optional(&mut *conn)
+    .await?;
+
+    row.as_ref().map(map_user).transpose()
+}
+
+/// Whether a handle is already taken.
+pub async fn handle_exists(conn: &mut Conn, handle: &str) -> sqlx::Result<bool> {
+    let exists = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM users WHERE handle = lower($1))",
+    )
+    .bind(handle)
+    .fetch_one(&mut *conn)
+    .await?;
+
+    Ok(exists)
+}
+
+pub async fn apply_profile_update(
+    conn: &mut Conn,
+    id: Uuid,
+    update: &ProfileUpdate,
+) -> sqlx::Result<Option<User>> {
+    let row = sqlx::query(concat!(
+        "UPDATE users
+         SET display_name = COALESCE($2, display_name),
+             bio = CASE WHEN $3 THEN $4 ELSE bio END,
+             avatar_url = CASE WHEN $5 THEN $6 ELSE avatar_url END
+         WHERE id = $1
+         RETURNING ",
+        user_columns!()
+    ))
+    .bind(id)
+    .bind(update.display_name.as_deref())
+    // Two flags distinguish "leave this field alone" from "clear it", which a
+    // single nullable parameter cannot express.
+    .bind(update.bio.is_some())
+    .bind(update.bio.clone().flatten())
+    .bind(update.avatar_url.is_some())
+    .bind(update.avatar_url.clone().flatten())
+    .fetch_optional(&mut *conn)
+    .await?;
+
+    row.as_ref().map(map_user).transpose()
+}
+
+/// Record that the account's own address is verified.
+pub async fn mark_email_verified(conn: &mut Conn, id: Uuid) -> sqlx::Result<Option<User>> {
+    let row = sqlx::query(concat!(
+        "UPDATE users
+         SET email_verified_at = COALESCE(email_verified_at, now())
+         WHERE id = $1
+         RETURNING ",
+        user_columns!()
+    ))
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?;
+
+    row.as_ref().map(map_user).transpose()
+}
+
+/// Set the account's primary email, clearing verification.
+///
+/// Clearing verification is the point: a new address is unverified until the
+/// token sent to it is consumed.
+pub async fn set_primary_email(
+    conn: &mut Conn,
+    id: Uuid,
+    email: &str,
+    verified_at: Option<DateTime<Utc>>,
+) -> sqlx::Result<Option<User>> {
+    let row = sqlx::query(concat!(
+        "UPDATE users SET primary_email = lower($2), email_verified_at = $3
+         WHERE id = $1
+         RETURNING ",
+        user_columns!()
+    ))
+    .bind(id)
+    .bind(email)
+    .bind(verified_at)
+    .fetch_optional(&mut *conn)
+    .await?;
+
+    row.as_ref().map(map_user).transpose()
+}
+
+pub async fn set_status(
+    conn: &mut Conn,
+    id: Uuid,
+    status: UserStatus,
+) -> sqlx::Result<Option<User>> {
+    let row = sqlx::query(concat!(
+        "UPDATE users SET status = $2 WHERE id = $1 RETURNING ",
+        user_columns!()
+    ))
+    .bind(id)
+    .bind(status.as_str())
+    .fetch_optional(&mut *conn)
+    .await?;
+
+    row.as_ref().map(map_user).transpose()
+}
+
+/// A page of users, newest first.
+///
+/// Cursor pagination rather than offset: on a list that changes while it is being
+/// read, an offset silently duplicates and skips rows.
+pub async fn list(
+    conn: &mut Conn,
+    limit: i64,
+    cursor: Option<(DateTime<Utc>, Uuid)>,
+    search: Option<&str>,
+) -> sqlx::Result<Vec<User>> {
+    let rows = sqlx::query(concat!("SELECT ", user_columns!(), " FROM users
+         WHERE ($2::timestamptz IS NULL OR (created_at, id) < ($2, $3))
+           AND ($4::text IS NULL OR handle ILIKE '%' || $4 || '%' OR display_name ILIKE '%' || $4 || '%')
+         ORDER BY created_at DESC, id DESC
+         LIMIT $1"))
+    .bind(limit)
+    .bind(cursor.map(|c| c.0))
+    .bind(cursor.map(|c| c.1))
+    .bind(search)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    rows.iter().map(map_user).collect()
+}
