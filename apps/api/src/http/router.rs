@@ -1,0 +1,249 @@
+//! Router assembly.
+//!
+//! The layer order is deliberate and worth reading top to bottom: the request
+//! context is established first so every later layer can log a request id, the
+//! security headers wrap everything including error responses, and rate limiting
+//! sits before the cheap static surfaces so it cannot be bypassed by hitting
+//! them.
+
+use std::sync::Arc;
+
+use axum::Router;
+use axum::extract::State;
+use axum::http::{HeaderValue, Method, header};
+use axum::response::IntoResponse;
+use axum::routing::get;
+use serde::Serialize;
+use tower_http::cors::{AllowOrigin, CorsLayer};
+use tower_http::trace::TraceLayer;
+
+use crate::config::Environment;
+use crate::http::AppState;
+use crate::http::chains::{Chain, SUPPORTED_CHAINS};
+use crate::platform::db;
+use crate::platform::request;
+
+/// Build the application.
+pub fn build(state: AppState) -> Router {
+    let mut router: Router<AppState> = Router::new()
+        .merge(health_routes())
+        .nest("/api/v1", api_v1());
+
+    if state.config.environment.is_development() {
+        // The interactive reference is a development affordance. Exposing it in
+        // production would publish the full surface to anyone who guesses the
+        // path, which is not information the API needs to volunteer.
+        router = router.merge(docs_routes());
+    }
+
+    // Layers are applied innermost first, so reading this list top to bottom
+    // gives the order a request passes through them on the way out:
+    // rate limit, CORS, tracing, security headers, request context.
+    router
+        // Axum's own 404 and 405 responses have empty bodies. The API's error
+        // contract promises a problem document for every failure, so both are
+        // replaced: a client should never have to special-case "an error that
+        // is not an error document".
+        .fallback(unmatched_route)
+        .method_not_allowed_fallback(method_not_allowed)
+        .with_state(state.clone())
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            crate::http::middleware::rate_limit::middleware,
+        ))
+        .layer(cors_layer(&state))
+        .layer(TraceLayer::new_for_http())
+        .layer(axum::middleware::from_fn_with_state(
+            state.config.environment,
+            crate::http::middleware::security_headers::middleware,
+        ))
+        .layer(axum::middleware::from_fn(request::middleware))
+}
+
+/// An unmatched path.
+async fn unmatched_route() -> crate::error::AppError {
+    crate::error::AppError::not_found("No such endpoint.")
+}
+
+/// A known path, reached with the wrong method.
+async fn method_not_allowed() -> crate::error::AppError {
+    crate::error::AppError::method_not_allowed("That endpoint does not accept this method.")
+}
+
+/// Liveness and readiness.
+///
+/// Kept outside `/api/v1` because a probe is not part of the product's contract
+/// and must never be versioned away from a platform that is asking about this
+/// process.
+fn health_routes() -> Router<AppState> {
+    Router::new()
+        .route("/health", get(liveness))
+        .route("/ready", get(readiness))
+}
+
+fn api_v1() -> Router<AppState> {
+    Router::new()
+        .route("/chains", get(list_chains))
+        .route("/openapi.json", get(openapi))
+}
+
+/// The interactive reference.
+///
+/// The specification is embedded in the page rather than fetched from
+/// `/api/v1/openapi.json`, so the reference works even when the document
+/// endpoint is the thing being debugged.
+fn docs_routes() -> Router<AppState> {
+    let html = Arc::new(utoipa_scalar::Scalar::new(api_document()).to_html());
+
+    Router::new().route(
+        "/docs",
+        get(move || {
+            let html = html.clone();
+            async move { axum::response::Html((*html).clone()) }
+        }),
+    )
+}
+
+/// Liveness: the process is up and able to answer.
+///
+/// Deliberately does not touch dependencies. A liveness probe that fails when
+/// the database is briefly unavailable causes the orchestrator to kill a
+/// perfectly healthy process, which makes an outage worse rather than better.
+async fn liveness() -> impl IntoResponse {
+    axum::Json(serde_json::json!({
+        "status": "ok",
+        "version": env!("CARGO_PKG_VERSION"),
+    }))
+}
+
+/// Readiness: this instance can serve traffic.
+///
+/// This one does check dependencies, because the question it answers is whether
+/// to send traffic here.
+async fn readiness(State(state): State<AppState>) -> impl IntoResponse {
+    let database = db::health(&state.db).await.is_ok();
+    let cache = state.cache.health().await.is_ok();
+
+    let status = if database && cache {
+        axum::http::StatusCode::OK
+    } else {
+        axum::http::StatusCode::SERVICE_UNAVAILABLE
+    };
+
+    (
+        status,
+        axum::Json(serde_json::json!({
+            "status": if status.is_success() { "ready" } else { "not_ready" },
+            "database": database,
+            "cache": cache,
+        })),
+    )
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+struct ChainList {
+    data: Vec<Chain>,
+}
+
+/// Every network the platform serves.
+///
+/// Public and unauthenticated on purpose: a client that does not yet have an
+/// account still needs to know which network to switch to.
+#[utoipa::path(
+    get,
+    path = "/api/v1/chains",
+    tag = "metadata",
+    responses(
+        (status = 200, description = "Supported networks", body = ChainList),
+    ),
+)]
+async fn list_chains() -> impl IntoResponse {
+    axum::Json(ChainList {
+        data: SUPPORTED_CHAINS.to_vec(),
+    })
+}
+
+/// The OpenAPI document, generated from the handler types so it cannot drift
+/// from the implementation.
+#[derive(utoipa::OpenApi)]
+#[openapi(
+    info(
+        title = "StrydeSpot API",
+        description = "Where ecosystem work is discovered, funded, built, verified, completed and paid.\n\n\
+                       The web application consumes this API; external agents and partner projects will \
+                       consume it too. Errors follow RFC 9457 and carry a stable machine-readable `code`.",
+        version = "1.0.0"
+    ),
+    paths(list_chains),
+    components(schemas(
+        Chain,
+        crate::http::chains::NativeCurrency,
+        ChainList,
+        crate::error::ProblemDetails,
+        crate::error::FieldError,
+        crate::domain::StrydeStatus,
+        crate::domain::StrydeKind,
+        crate::domain::RewardAsset,
+        crate::domain::Visibility,
+        crate::domain::ApplicationMode,
+        crate::domain::VerificationProvider,
+        crate::domain::RequirementMode,
+        crate::domain::OrgRole,
+        crate::domain::PlatformRole,
+    ))
+)]
+pub struct ApiDoc;
+
+/// The generated document.
+pub fn api_document() -> utoipa::openapi::OpenApi {
+    <ApiDoc as utoipa::OpenApi>::openapi()
+}
+
+async fn openapi() -> impl IntoResponse {
+    axum::Json(api_document())
+}
+
+/// CORS.
+///
+/// An explicit origin list rather than `any`, because the refresh token travels
+/// in a cookie and a wildcard origin would be a credential-leaking mistake
+/// waiting for someone to enable credentials.
+fn cors_layer(state: &AppState) -> CorsLayer {
+    let origins: Vec<HeaderValue> = state
+        .config
+        .api
+        .cors_origins
+        .iter()
+        .filter_map(|origin| HeaderValue::from_str(origin).ok())
+        .collect();
+
+    CorsLayer::new()
+        .allow_origin(AllowOrigin::list(origins))
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PATCH,
+            Method::PUT,
+            Method::DELETE,
+            Method::OPTIONS,
+        ])
+        .allow_headers([
+            header::AUTHORIZATION,
+            header::CONTENT_TYPE,
+            header::ACCEPT,
+            header::HeaderName::from_static("idempotency-key"),
+            header::HeaderName::from_static(request::REQUEST_ID_HEADER_STR),
+        ])
+        .allow_credentials(true)
+        .max_age(std::time::Duration::from_secs(600))
+}
+
+/// Whether the environment serves the interactive reference.
+pub fn serves_docs(environment: Environment) -> bool {
+    environment.is_development()
+}
+
+/// The whole router as an `Arc`, for tests that want to share one build.
+pub fn build_shared(state: AppState) -> Arc<Router> {
+    Arc::new(build(state))
+}
