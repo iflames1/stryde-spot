@@ -15,7 +15,8 @@ use std::sync::Arc;
 
 use anyhow::Context as _;
 use stryde_api::config::Config;
-use stryde_api::http::{AppState, router};
+use stryde_api::http::bootstrap::{self, Dependencies};
+use stryde_api::http::router;
 use stryde_api::platform::{cache::Cache, clock::SystemClock, db, email, events, jobs};
 use stryde_api::{telemetry, workers};
 
@@ -144,15 +145,15 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         tracing::warn!("emails are written to the log and not delivered");
     }
 
-    let state = AppState::new(
-        config.clone(),
-        database,
+    let state = bootstrap::assemble(Dependencies {
+        config: config.clone(),
+        db: database,
         cache,
-        Arc::new(SystemClock),
-        email_sender.clone(),
-        Arc::new(events::EventBus::empty()),
-        Arc::new(workers::build_registry(email_sender)),
-    );
+        clock: Arc::new(SystemClock),
+        email: email_sender.clone(),
+        events: Arc::new(events::EventBus::empty()),
+        jobs: Arc::new(workers::build_registry(email_sender)),
+    });
 
     let app = router::build(state);
     let address = config.api.socket_addr();

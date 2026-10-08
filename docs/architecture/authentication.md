@@ -49,8 +49,8 @@ Registration is deliberately uniform: an existing email returns the same `201` s
 
 1. Look up by normalised email. If absent, still run a dummy Argon2 verification so response time does not reveal account existence.
 2. Verify the hash; on failure, increment a per-account and per-IP failure counter in Redis and return `401` with a generic message.
-3. If `email_verified_at IS NULL`, return `403` with `email_not_verified` and offer a resend.
-4. Issue a session (see below).
+3. Issue a session (see below). Sign-in is **not** gated on verification: a person should be able to look around straight away. Verification gates *creating work* — an organization that owes money to contributors needs a reachable address behind it — which is enforced on the create paths with a `403` and `email_not_verified`.
+4. On success, issue a session.
 
 **Password reset** — request always returns `202`. If the account exists, enqueue a `password_reset` token (1 h). On completion: revoke every session in the lineage set with reason `password_changed`, and emit `user.password.changed`.
 

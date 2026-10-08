@@ -127,6 +127,18 @@ pub struct SessionResponse {
     pub user: crate::modules::users::domain::OwnProfile,
 }
 
+/// A freshly established session.
+///
+/// The refresh token is deliberately *not* part of the response body: it belongs
+/// in a cookie the client's scripts cannot read. Carrying both here means a
+/// handler cannot accidentally serialise the credential into JSON.
+#[derive(Debug, Clone)]
+pub struct AuthenticatedSession {
+    pub response: SessionResponse,
+    pub refresh_token: String,
+    pub refresh_expires_at: DateTime<Utc>,
+}
+
 /// The response to a registration, which does not sign the user in.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct RegisterResponse {

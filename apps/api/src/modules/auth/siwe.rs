@@ -63,6 +63,9 @@ pub struct PendingChallenge {
 pub struct VerifiedWallet {
     pub address: String,
     pub chain_id: u64,
+    /// What the challenge was issued for. Checked by the caller, because
+    /// otherwise a nonce obtained for linking would also sign a user in.
+    pub purpose: WalletPurpose,
 }
 
 #[derive(Clone)]
@@ -217,6 +220,7 @@ impl SiweService {
         Ok(VerifiedWallet {
             address: pending.address,
             chain_id: pending.chain_id,
+            purpose: pending.purpose,
         })
     }
 

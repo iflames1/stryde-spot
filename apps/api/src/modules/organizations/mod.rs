@@ -5,6 +5,7 @@
 //! exactly one accountable owner and there is one ownership model in the code
 //! rather than two.
 
+pub mod http;
 pub mod repo;
 
 use std::sync::Arc;
@@ -165,8 +166,10 @@ impl OrganizationService {
         &self,
         actor: &Actor,
         request: CreateOrganizationRequest,
+        user: &crate::modules::users::domain::User,
     ) -> AppResult<OrganizationView> {
         let user_id = require_user(actor)?;
+        require_verified_email(user)?;
         let name = validate_org_name(&request.name)?;
         let description = validate_optional(&request.description, 1000, "description")?;
 
@@ -829,6 +832,11 @@ pub async fn authz_context(
     Ok(context)
 }
 
+/// The public view of a project, for callers outside this module.
+pub fn project_view_for(project: &repo::Project, organization: &repo::Organization) -> ProjectView {
+    project_view(project, organization)
+}
+
 fn project_view(project: &repo::Project, organization: &repo::Organization) -> ProjectView {
     ProjectView {
         id: project.id,
@@ -849,6 +857,22 @@ fn require_user(actor: &Actor) -> AppResult<Uuid> {
     actor
         .acting_user()
         .ok_or_else(|| AppError::unauthenticated(codes::NOT_AUTHENTICATED, "Sign in to do that."))
+}
+
+/// Refuse to let an account that has not confirmed its address create work.
+///
+/// Gated here rather than at sign-in: a person should be able to sign in and look
+/// around straight away, but an organization that will owe money to contributors
+/// needs a reachable address behind it.
+fn require_verified_email(user: &crate::modules::users::domain::User) -> AppResult<()> {
+    if user.email_verified_at.is_some() {
+        return Ok(());
+    }
+
+    Err(AppError::forbidden(
+        codes::EMAIL_NOT_VERIFIED,
+        "Confirm your email address before creating work. Check your inbox for the link.",
+    ))
 }
 
 /// The event attribution for an action taken by a user or an agent.

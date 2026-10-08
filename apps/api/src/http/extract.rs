@@ -9,10 +9,10 @@
 //! and a suspended account stops working immediately rather than when its token
 //! happens to expire.
 
-use axum::extract::{FromRequestParts, State};
+use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 
-use crate::authz::{AuthzContext, Actor, Resource};
+use crate::authz::{Actor, AuthzContext, Resource};
 use crate::domain::OrgRole;
 use crate::error::{AppError, AppResult, codes};
 use crate::http::AppState;
@@ -51,9 +51,12 @@ impl Authorized {
         if let Some(organization_id) = resource.organization_id() {
             let mut conn = state.db.acquire().await?;
 
-            if let Some(role) =
-                crate::modules::organizations::repo::role_of(&mut conn, organization_id, self.user.id)
-                    .await?
+            if let Some(role) = crate::modules::organizations::repo::role_of(
+                &mut conn,
+                organization_id,
+                self.user.id,
+            )
+            .await?
             {
                 context = context.with_membership(organization_id, role);
             }
@@ -82,7 +85,7 @@ impl FromRequestParts<AppState> for Authorized {
         // ends access even while its access token is still within its lifetime.
         let session = crate::modules::auth::repo::find_session(&mut conn, claims.sid)
             .await?
-            .ok_or_else(|| ended_session())?;
+            .ok_or_else(ended_session)?;
 
         if session.revoked_at.is_some() {
             return Err(ended_session());
@@ -101,7 +104,7 @@ impl FromRequestParts<AppState> for Authorized {
 
         let user = crate::modules::users::repo::find_by_id(&mut conn, claims.sub)
             .await?
-            .ok_or_else(|| ended_session())?;
+            .ok_or_else(ended_session)?;
 
         if !user.is_active() {
             return Err(AppError::forbidden(
@@ -146,13 +149,17 @@ impl FromRequestParts<AppState> for MaybeActor {
 
 impl MaybeActor {
     pub fn is_authenticated(&self) -> bool {
-        !self.actor.is_anonymous()
+        !self.0.is_anonymous()
     }
 }
 
 /// Extract a bearer token from the `Authorization` header.
 fn bearer_token(parts: &Parts) -> Option<&str> {
-    let raw = parts.headers.get(axum::http::header::AUTHORIZATION)?.to_str().ok()?;
+    let raw = parts
+        .headers
+        .get(axum::http::header::AUTHORIZATION)?
+        .to_str()
+        .ok()?;
 
     let (scheme, token) = raw.split_once(' ')?;
 
@@ -164,7 +171,10 @@ fn bearer_token(parts: &Parts) -> Option<&str> {
 }
 
 fn ended_session() -> AppError {
-    AppError::unauthenticated(codes::SESSION_REVOKED, "Your session has ended. Sign in again.")
+    AppError::unauthenticated(
+        codes::SESSION_REVOKED,
+        "Your session has ended. Sign in again.",
+    )
 }
 
 /// Look up a membership role directly, for handlers that need one specific
@@ -176,7 +186,7 @@ pub async fn membership_role(
 ) -> AppResult<Option<OrgRole>> {
     let mut conn = state.db.acquire().await?;
 
-    crate::modules::organizations::repo::role_of(&mut conn, organization_id, user_id).await
+    Ok(crate::modules::organizations::repo::role_of(&mut conn, organization_id, user_id).await?)
 }
 
 #[cfg(test)]
@@ -204,8 +214,14 @@ mod tests {
     fn the_scheme_is_case_insensitive() {
         // Some clients send `bearer`, and refusing them would be a pointless
         // interoperability failure.
-        assert_eq!(bearer_token(&parts_with(Some("bearer token"))), Some("token"));
-        assert_eq!(bearer_token(&parts_with(Some("BEARER token"))), Some("token"));
+        assert_eq!(
+            bearer_token(&parts_with(Some("bearer token"))),
+            Some("token")
+        );
+        assert_eq!(
+            bearer_token(&parts_with(Some("BEARER token"))),
+            Some("token")
+        );
     }
 
     #[test]
@@ -233,11 +249,4 @@ mod tests {
             Some("token")
         );
     }
-}
-
-/// Keeps the state parameter referenced so the extractor signatures stay honest
-/// about needing it.
-#[allow(dead_code)]
-fn _state_is_used(state: State<AppState>) -> State<AppState> {
-    state
 }

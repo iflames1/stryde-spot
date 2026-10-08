@@ -3,15 +3,17 @@
 use std::net::IpAddr;
 use std::sync::Arc;
 
-use chrono::Duration;
+use chrono::{DateTime, Duration, Utc};
 use uuid::Uuid;
 
 use crate::authz::Actor;
 use crate::domain::{IdentityProvider, RevokeReason, VerificationTokenPurpose};
 use crate::error::{AppError, AppResult, codes};
 use crate::modules::auth::domain::{
-    IdentitySummary, IssuedSession, RegisterResponse, SessionResponse, SessionSummary,
+    AuthenticatedSession, IdentitySummary, IssuedSession, RegisterResponse, SessionResponse,
+    SessionSummary,
 };
+use crate::modules::auth::google::GoogleService;
 use crate::modules::auth::repo::{self, IdentityRow, NewSession, SessionRow};
 use crate::modules::auth::siwe::{SiweService, VerifiedWallet, WalletPurpose};
 use crate::modules::auth::tokens::{
@@ -55,6 +57,7 @@ pub struct AuthService {
     tokens: TokenIssuer,
     siwe: SiweService,
     users: UserService,
+    google: GoogleService,
     /// False when the deployment cannot actually deliver mail, so a response
     /// does not promise an email that will not arrive.
     email_delivers: bool,
@@ -71,6 +74,7 @@ impl AuthService {
         access_ttl: std::time::Duration,
         refresh_ttl: std::time::Duration,
         siwe: SiweService,
+        google: GoogleService,
         email_delivers: bool,
         web_url: String,
     ) -> Self {
@@ -82,6 +86,7 @@ impl AuthService {
             clock,
             siwe,
             users,
+            google,
             email_delivers,
             web_url,
             refresh_lifetime: Duration::from_std(refresh_ttl)
@@ -89,29 +94,167 @@ impl AuthService {
         }
     }
 
-    /// Sign in or sign up with a wallet signature.
-    ///
-    /// One entry point, distinguished by what the caller asked for. A sign-in
-    /// with an unknown address creates an account; a link with an unknown address
-    /// attaches to the one that asked.
-    pub async fn wallet_verify(
+    /// Pair a profile with the session that was just issued.
+    fn authenticated(user: &User, session: IssuedSession) -> AuthenticatedSession {
+        AuthenticatedSession {
+            response: SessionResponse {
+                access_token: session.access_token,
+                expires_at: session.access_expires_at,
+                user: OwnProfile::from(user),
+            },
+            refresh_token: session.refresh_token,
+            refresh_expires_at: session.refresh_expires_at,
+        }
+    }
+
+    /// Issue a challenge for a wallet to sign.
+    pub async fn wallet_challenge(
+        &self,
+        address: &str,
+        chain_id: u64,
+        purpose: WalletPurpose,
+    ) -> AppResult<(String, String, DateTime<Utc>)> {
+        self.siwe.challenge(address, chain_id, purpose).await
+    }
+
+    /// Sign in with a signature, without the stored-account branch.
+    pub async fn wallet_sign_in_with_signature(
         &self,
         message: &str,
         signature: &str,
-        purpose: WalletPurpose,
-        actor: &Actor,
         user_agent: Option<String>,
         ip: Option<IpAddr>,
-    ) -> AppResult<SessionResponse> {
+    ) -> AppResult<AuthenticatedSession> {
         let verified = self.siwe.verify(message, signature).await?;
 
-        match purpose {
-            WalletPurpose::LinkWallet => Err(AppError::bad_request(
+        if verified.purpose != WalletPurpose::SignIn {
+            return Err(AppError::bad_request(
                 "wrong_purpose",
-                "That signature was requested for linking, not for signing in.",
-            )),
-            WalletPurpose::SignIn => self.wallet_sign_in(verified, actor, user_agent, ip).await,
+                "That signature was requested for linking a wallet, not for signing in.",
+            ));
         }
+
+        self.wallet_sign_in(verified, &Actor::Anonymous, user_agent, ip)
+            .await
+    }
+
+    pub async fn google_start(&self, return_to: Option<String>) -> AppResult<String> {
+        self.google.start(return_to).await
+    }
+
+    /// Complete a Google sign-in, creating the account if the subject is new.
+    pub async fn google_callback(
+        &self,
+        state: &str,
+        code: &str,
+        user_agent: Option<String>,
+        ip: Option<IpAddr>,
+    ) -> AppResult<AuthenticatedSession> {
+        let (identity, _return_to) = self.google.complete(state, code).await?;
+
+        let mut tx = self.db.begin().await?;
+
+        // Keyed on the Google subject, never the email: an account whose Google
+        // address changes must stay the same account.
+        let existing =
+            repo::find_identity_by_subject(&mut tx, IdentityProvider::Google, &identity.subject)
+                .await?;
+
+        let (user, identity_id) = match existing {
+            Some(identity) => {
+                repo::touch_identity(&mut tx, identity.id).await?;
+
+                let user = users_repo::find_by_id(&mut tx, identity.user_id)
+                    .await?
+                    .ok_or_else(|| AppError::not_found("That account no longer exists."))?;
+
+                (user, identity.id)
+            }
+            None => {
+                let display_name = identity
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| "StrydeSpot member".to_string());
+
+                // Only an address Google says it verified is recorded, and only
+                // if nothing else holds it.
+                let email = identity.email.clone().filter(|_| identity.email_verified);
+
+                if let Some(email) = &email
+                    && let Some(existing) = users_repo::find_by_email(&mut tx, email).await?
+                {
+                    // Never merge by address. Joining two accounts because they
+                    // share an email is how an account gets taken over, so the
+                    // user is told to sign in the way they already can and link
+                    // Google from settings.
+                    tx.rollback().await?;
+
+                    tracing::info!(
+                        existing_user = %existing.id,
+                        "refused to auto-link a Google sign-in to an existing account"
+                    );
+
+                    return Err(AppError::conflict(
+                        codes::EMAIL_ALREADY_REGISTERED,
+                        "An account already uses that email address. Sign in with it, then link Google from your account settings.",
+                    ));
+                }
+
+                let user = self
+                    .users
+                    .create(
+                        &mut tx,
+                        &display_name,
+                        None,
+                        email.as_deref(),
+                        identity.email_verified,
+                        crate::modules::users::service::SignupMethod::Google,
+                    )
+                    .await?;
+
+                let identity_id = repo::insert_google_identity(
+                    &mut tx,
+                    crate::platform::ids::new_id(),
+                    user.id,
+                    &identity.subject,
+                    email.as_deref(),
+                    identity.email_verified.then(|| self.clock.now()),
+                    serde_json::json!({ "picture": identity.picture.clone() }),
+                )
+                .await?
+                .id;
+
+                crate::platform::events::append(
+                    &mut tx,
+                    DomainEventDraft::new(
+                        EventType::IdentityLinked,
+                        AggregateType::Identity,
+                        user.id,
+                        ActorRef::user(user.id),
+                        serde_json::json!({ "provider": "google" }),
+                    ),
+                )
+                .await?;
+
+                (user, identity_id)
+            }
+        };
+
+        if !user.is_active() {
+            tx.rollback().await?;
+            return Err(AppError::forbidden(
+                codes::ACCOUNT_SUSPENDED,
+                "That account is suspended.",
+            ));
+        }
+
+        let session = self
+            .issue_session(&mut tx, &user, Some(identity_id), None, user_agent, ip)
+            .await?;
+
+        tx.commit().await?;
+
+        Ok(Self::authenticated(&user, session))
     }
 
     async fn wallet_sign_in(
@@ -120,7 +263,7 @@ impl AuthService {
         actor: &Actor,
         user_agent: Option<String>,
         ip: Option<IpAddr>,
-    ) -> AppResult<SessionResponse> {
+    ) -> AppResult<AuthenticatedSession> {
         let mut tx = self.db.begin().await?;
 
         let (user_id, identity_id) = match crate::modules::wallets::repo::find_by_address(
@@ -198,11 +341,7 @@ impl AuthService {
 
         tx.commit().await?;
 
-        Ok(SessionResponse {
-            access_token: session.access_token,
-            expires_at: session.access_expires_at,
-            user: OwnProfile::from(&user),
-        })
+        Ok(Self::authenticated(&user, session))
     }
 
     /// Create the account behind a first wallet sign-in.
@@ -287,6 +426,13 @@ impl AuthService {
         let user_id = *user_id;
 
         let verified = self.siwe.verify(message, signature).await?;
+
+        if verified.purpose != WalletPurpose::LinkWallet {
+            return Err(AppError::bad_request(
+                "wrong_purpose",
+                "That signature was requested for signing in, not for linking a wallet.",
+            ));
+        }
 
         let mut tx = self.db.begin().await?;
 
@@ -471,7 +617,7 @@ impl AuthService {
         password: &str,
         user_agent: Option<String>,
         ip: Option<IpAddr>,
-    ) -> AppResult<SessionResponse> {
+    ) -> AppResult<AuthenticatedSession> {
         let email = crate::modules::users::domain::normalize_email(email)?;
 
         let mut conn = self.db.acquire().await?;
@@ -518,20 +664,16 @@ impl AuthService {
 
         tx.commit().await?;
 
-        Ok(SessionResponse {
-            access_token: session.access_token,
-            expires_at: session.access_expires_at,
-            user: OwnProfile::from(&user),
-        })
+        Ok(Self::authenticated(&user, session))
     }
 
     /// Exchange a refresh token for a new session.
-    pub async fn refresh(
+    pub async fn refresh_with_token(
         &self,
         refresh_token: &str,
         user_agent: Option<String>,
         ip: Option<IpAddr>,
-    ) -> AppResult<SessionResponse> {
+    ) -> AppResult<AuthenticatedSession> {
         let hash = hash_refresh(refresh_token);
 
         let mut tx = self.db.begin().await?;
@@ -574,11 +716,7 @@ impl AuthService {
 
                 tx.commit().await?;
 
-                return Ok(SessionResponse {
-                    access_token: rotated.access_token,
-                    expires_at: rotated.access_expires_at,
-                    user: OwnProfile::from(&user),
-                });
+                return Ok(Self::authenticated(&user, rotated));
             }
 
             let stolen = session.revoke_reason == Some(RevokeReason::Rotated);
@@ -640,11 +778,7 @@ impl AuthService {
 
         tx.commit().await?;
 
-        Ok(SessionResponse {
-            access_token: rotated.access_token,
-            expires_at: rotated.access_expires_at,
-            user: OwnProfile::from(&user),
-        })
+        Ok(Self::authenticated(&user, rotated))
     }
 
     /// Supersede a session with a fresh one in the same lineage.

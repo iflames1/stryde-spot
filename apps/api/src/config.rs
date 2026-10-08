@@ -79,6 +79,10 @@ pub struct ApiConfig {
     pub public_url: String,
     /// Origins allowed by CORS. The web app's origin must be listed here.
     pub cors_origins: Vec<String>,
+    /// Where the web application lives. Used to build the links in
+    /// verification and reset emails, which must point at a page a person can
+    /// open rather than at the API.
+    pub web_url: String,
 }
 
 impl ApiConfig {
@@ -212,6 +216,22 @@ impl Config {
     pub fn from_source(mut src: EnvSource) -> Result<Self, ConfigError> {
         let environment: Environment = src.parse_or("ENVIRONMENT", Environment::Development);
 
+        let cors_origins: Vec<String> = src
+            .or("API_CORS_ORIGINS", "http://localhost:3000")
+            .split(',')
+            .map(|s| s.trim().trim_end_matches('/').to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+
+        // Defaults to the first allowed origin, because the web app is the
+        // thing a user is meant to open and the two are configured together.
+        let web_url = src
+            .optional("WEB_APP_URL")
+            .or_else(|| cors_origins.first().cloned())
+            .unwrap_or_else(|| "http://localhost:3000".to_string())
+            .trim_end_matches('/')
+            .to_string();
+
         let api = ApiConfig {
             host: src.or("API_HOST", "0.0.0.0"),
             port: src.parse_or("API_PORT", 8080u16),
@@ -219,12 +239,8 @@ impl Config {
                 .or("API_PUBLIC_URL", "http://localhost:8080")
                 .trim_end_matches('/')
                 .to_string(),
-            cors_origins: src
-                .or("API_CORS_ORIGINS", "http://localhost:3000")
-                .split(',')
-                .map(|s| s.trim().trim_end_matches('/').to_string())
-                .filter(|s| !s.is_empty())
-                .collect(),
+            cors_origins,
+            web_url,
         };
 
         let database = DatabaseConfig {
