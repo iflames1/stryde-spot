@@ -95,7 +95,7 @@ Consequences:
 - A User with zero `password` and zero `google` identities signed in with a wallet is normal.
 - A wallet's ownership is a *verified claim*, recorded on the wallet, not merely implied by having signed in with it.
 - A `wallet` AuthIdentity references the `Wallet` row it authenticates, so signing in with a wallet and owning a wallet are the same fact, recorded once.
-- `(chain_id, address)` is globally unique, so an address cannot be claimed by two accounts. Claiming an address already linked elsewhere is an explicit, auditable conflict — never a silent merge.
+- An address is unique per chain *family*, so it cannot be claimed by two accounts — including by presenting it on a different EVM chain. Claiming an address already linked elsewhere is an explicit, auditable conflict, never a silent merge.
 
 Future identity work (passkeys, additional OAuth providers, social recovery) extends `AuthIdentity.provider` without touching `User`.
 

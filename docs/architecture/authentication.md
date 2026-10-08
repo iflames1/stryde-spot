@@ -30,7 +30,7 @@ flowchart TD
 Explicit rules:
 
 - **Never auto-merge accounts by email.** If a Google sign-in arrives with an email already used by a password account, and the user is not already signed in, the response asks them to sign in with the existing method and link Google from settings. Silent merges are an account-takeover vector.
-- **Wallet collisions are conflicts, not merges.** If `(chain_id, address)` is already linked to another User, the API returns `409` with a typed error. Resolution is a support/admin flow with an audit record.
+- **Wallet collisions are conflicts, not merges.** If the address is already linked to another User, the API returns `409` with a typed error. Uniqueness is per chain *family*, so presenting the same address on a different EVM chain does not create a second claim. Resolution is a support/admin flow with an audit record.
 - **The nonce is the anti-replay mechanism.** A wallet signature is only valid against a server-issued, single-use, short-lived nonce bound to that address.
 
 ## Email + password
