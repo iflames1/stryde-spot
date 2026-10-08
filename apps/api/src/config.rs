@@ -167,6 +167,15 @@ impl FromStr for EmailProvider {
     }
 }
 
+impl fmt::Display for EmailProvider {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            EmailProvider::Log => "log",
+            EmailProvider::Smtp => "smtp",
+        })
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct JobsConfig {
     /// Identifies this process when it leases an outbox row or a job.

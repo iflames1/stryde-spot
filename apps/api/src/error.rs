@@ -22,6 +22,7 @@ use serde::Serialize;
 pub mod codes {
     pub const VALIDATION_FAILED: &str = "validation_failed";
     pub const MALFORMED_REQUEST: &str = "malformed_request";
+    pub const METHOD_NOT_ALLOWED: &str = "method_not_allowed";
 
     pub const INVALID_CREDENTIALS: &str = "invalid_credentials";
     pub const NOT_AUTHENTICATED: &str = "not_authenticated";
@@ -107,6 +108,10 @@ pub enum AppError {
     #[error("{0}")]
     BadRequest(ErrorCause),
 
+    /// A known path reached with a method it does not accept.
+    #[error("{0}")]
+    MethodNotAllowed(ErrorCause),
+
     #[error("{0}")]
     Unauthenticated(ErrorCause),
 
@@ -142,6 +147,10 @@ pub enum AppError {
 impl AppError {
     pub fn bad_request(code: impl Into<String>, detail: impl Into<String>) -> Self {
         Self::BadRequest(ErrorCause::new(code, detail))
+    }
+
+    pub fn method_not_allowed(detail: impl Into<String>) -> Self {
+        Self::MethodNotAllowed(ErrorCause::new(codes::METHOD_NOT_ALLOWED, detail))
     }
 
     pub fn unauthenticated(code: impl Into<String>, detail: impl Into<String>) -> Self {
@@ -188,6 +197,7 @@ impl AppError {
         match self {
             AppError::Validation(_) => StatusCode::UNPROCESSABLE_ENTITY,
             AppError::BadRequest(_) => StatusCode::BAD_REQUEST,
+            AppError::MethodNotAllowed(_) => StatusCode::METHOD_NOT_ALLOWED,
             AppError::Unauthenticated(_) => StatusCode::UNAUTHORIZED,
             AppError::Forbidden(_) => StatusCode::FORBIDDEN,
             AppError::NotFound(_) => StatusCode::NOT_FOUND,
@@ -203,6 +213,7 @@ impl AppError {
         match self {
             AppError::Validation(_) => codes::VALIDATION_FAILED,
             AppError::BadRequest(c)
+            | AppError::MethodNotAllowed(c)
             | AppError::Unauthenticated(c)
             | AppError::Forbidden(c)
             | AppError::NotFound(c)
@@ -218,6 +229,7 @@ impl AppError {
         match self {
             AppError::Validation(_) => "Validation failed",
             AppError::BadRequest(_) => "Bad request",
+            AppError::MethodNotAllowed(_) => "Method not allowed",
             AppError::Unauthenticated(_) => "Authentication required",
             AppError::Forbidden(_) => "Forbidden",
             AppError::NotFound(_) => "Not found",
@@ -239,6 +251,7 @@ impl AppError {
                 }
             }
             AppError::BadRequest(c)
+            | AppError::MethodNotAllowed(c)
             | AppError::Unauthenticated(c)
             | AppError::Forbidden(c)
             | AppError::NotFound(c)
@@ -442,6 +455,15 @@ mod tests {
         assert!(!rendered.contains("wallets_chain_id_address_key"));
         assert!(!rendered.contains("duplicate key"));
         assert_eq!(body["code"], codes::INTERNAL);
+    }
+
+    #[tokio::test]
+    async fn a_wrong_method_is_reported_as_405() {
+        let error = AppError::method_not_allowed("That endpoint does not accept this method.");
+        let (status, body) = body_of(error).await;
+
+        assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+        assert_eq!(body["code"], codes::METHOD_NOT_ALLOWED);
     }
 
     #[tokio::test]

@@ -7,11 +7,9 @@
 //! pre-deploy task recorded in `docs/README.md`; implementing `EmailSender` for
 //! it is the whole of that task.
 
-use std::fmt;
-
 use async_trait::async_trait;
 
-use crate::config::{Config, EmailConfig, EmailProvider};
+use crate::config::{Config, EmailProvider};
 
 /// A message to deliver.
 #[derive(Debug, Clone)]
@@ -110,13 +108,6 @@ pub fn build_sender(config: &Config) -> anyhow::Result<std::sync::Arc<dyn EmailS
              Add an `EmailSender` implementation in apps/api/src/platform/email.rs and wire it \
              into `build_sender`, or use EMAIL_PROVIDER=log for local development."
         )),
-    }
-}
-
-/// Kept for callers that only need the configured sender's name.
-impl fmt::Display for EmailConfig {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:?} from {}", self.provider, self.from)
     }
 }
 

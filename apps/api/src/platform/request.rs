@@ -14,7 +14,8 @@ use uuid::Uuid;
 
 /// Returned on every response so a user can quote it and support can find the
 /// matching log lines.
-pub const REQUEST_ID_HEADER: HeaderName = HeaderName::from_static("x-request-id");
+pub const REQUEST_ID_HEADER_STR: &str = "x-request-id";
+pub const REQUEST_ID_HEADER: HeaderName = HeaderName::from_static(REQUEST_ID_HEADER_STR);
 
 tokio::task_local! {
     static REQUEST_CONTEXT: RequestContext;
