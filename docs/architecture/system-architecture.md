@@ -53,39 +53,39 @@ The stack rules permit a Next.js-only backend for light CRUD workloads and requi
 
 Putting those in serverless route handlers would mean rebuilding a job runtime and an authorization boundary in the least suitable place. The domain is one process with clear module seams so that if a module ever warrants extraction (most plausibly verification or payments), it moves behind its existing interface.
 
-## Layering inside `api`
+## Layer
 
 ```
 apps/api/src
-├── main.rs            # binary entry: server or worker, selected by env
+├── main.rs            # binary entry: serve, worker, migrate, check-config
+├── lib.rs             # crate root and module tree
 ├── config.rs          # typed configuration, fail-fast validation
+├── domain.rs          # shared kernel of closed value sets (see ADR 0013)
 ├── error.rs           # error taxonomy + HTTP mapping
-├── telemetry.rs       # tracing subscriber, request ids, log redaction
+├── telemetry.rs       # tracing subscriber setup
+├── authz/             # action-based, resource-scoped policy
+│   ├── actor.rs
+│   ├── action.rs
+│   ├── resource.rs
+│   └── policy.rs
 ├── http/              # transport: router, middleware, extractors, OpenAPI
 │   ├── router.rs
-│   ├── middleware/    # auth, request-id, rate limit, security headers, tracing
-│   └── openapi.rs
+│   ├── state.rs
+│   ├── chains.rs
+│   └── middleware/    # request-id, security headers, rate limit
 ├── modules/           # bounded contexts — the only place business rules live
-│   ├── auth/
-│   ├── users/
-│   ├── wallets/
-│   ├── organizations/
-│   ├── projects/
-│   ├── strydes/
-│   └── audit/
-├── platform/          # cross-cutting infrastructure, no business rules
-│   ├── db.rs          # sqlx pool, transaction helpers
-│   ├── events.rs      # domain event envelope, outbox writer, dispatcher
-│   ├── jobs.rs        # job queue, worker loop, backoff, leases
-│   ├── crypto.rs      # password hashing, token generation/hashing
-│   ├── email.rs       # EmailSender trait + implementations
-│   ├── cache.rs       # Redis: rate limits, nonces, ephemeral state
-│   ├── clock.rs       # injectable clock so time-dependent logic is testable
-│   └── ids.rs         # UUIDv7 generation
-└── providers/         # external capabilities behind traits
-    ├── verification/
-    ├── payments/
-    └── integrations/
+│   └── strydes/
+├── workers/           # job handlers; the queue itself is in `platform`
+└── platform/          # cross-cutting infrastructure, no business rules
+    ├── db.rs          # sqlx pool, transactions, migrations
+    ├── cache.rs       # Redis: nonces, rate limits, ephemeral state
+    ├── crypto.rs      # passwords, tokens, wallet signature recovery
+    ├── email.rs       # EmailSender trait + implementations
+    ├── events.rs      # domain event envelope, outbox, dispatcher
+    ├── jobs.rs        # job queue, worker loop, backoff, leases
+    ├── clock.rs       # injectable clock
+    ├── ids.rs         # UUIDv7 generation
+    └── request.rs     # per-request context and middleware
 ```
 
 ### Module anatomy

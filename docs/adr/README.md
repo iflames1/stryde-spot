@@ -16,3 +16,4 @@ Lightweight records for decisions that shape the codebase and would be expensive
 | [0010](./0010-action-based-authorization.md) | Action-based, resource-scoped authorization | Accepted |
 | [0011](./0011-uuidv7-primary-keys.md) | UUIDv7 primary keys | Accepted |
 | [0012](./0012-postgres-check-constraints-over-enums.md) | `CHECK` constraints on text columns instead of native enum types | Accepted |
+| [0013](./0013-shared-value-vocabulary.md) | A shared kernel for closed value sets | Accepted |

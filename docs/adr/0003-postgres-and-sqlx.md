@@ -28,6 +28,28 @@ PostgreSQL as the single durable store, accessed through `sqlx` with compile-tim
 
 **Mitigations**
 
-- CI provisions Postgres so `cargo sqlx prepare` and the integration suite run against a real database, never a mock.
+- CI provisions Postgres so the integration suite runs against a real database, never a mock.
 - Row mapping is confined to `repo.rs`, so the manual cost is paid in one predictable place.
 - The two-step add-and-backfill pattern for destructive changes is documented in [data-model.md](../architecture/data-model.md).
+
+## Addendum — how queries are actually written (Phase 1)
+
+This ADR states the intent to use compile-time-checked queries. What Phase 1
+actually ships is more specific, and recording the difference is the point of an
+addendum:
+
+- **Fixed statements** use `sqlx::query` with explicit `.bind()` calls and
+  explicit row extraction, which keeps the SQL readable in place and free of the
+  macro's inference puzzles when a column is nullable, cast, or computed.
+- **Dynamic statements** — the list endpoints whose filters are optional — use
+  `QueryBuilder`, which is the conventional approach and unavoidable once a
+  `WHERE` clause is assembled at runtime.
+- **Compile-time macros** remain the intent for repository queries as the
+  modules that own them land, at which point the `.sqlx` offline cache is
+  generated and committed so the image builds without a database. The Dockerfile
+  already sets `SQLX_OFFLINE=true` for that moment.
+
+The trade-off being accepted in the meantime: a parameter or column type that
+`Row::get` cannot coerce panics at runtime rather than failing the build. That is
+covered by the integration suite, which exercises every statement that exists,
+rather than by the compiler.
