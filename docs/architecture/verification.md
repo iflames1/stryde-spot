@@ -40,16 +40,21 @@ pub trait VerificationProvider: Send + Sync {
     /// Methods this provider can evaluate, e.g. `pr_merged`, `tx_confirmed`.
     fn supports(&self, method: &str) -> bool;
 
-    /// Whether the check needs an outbound call that may be slow or rate-limited.
-    fn execution(&self) -> Execution { Execution::Async } // Async | Immediate
 
-    /// Evaluate one requirement against one piece of evidence.
+    /// Whether a person judges this rather than a provider.
+    fn is_manual(&self) -> bool { false }
+
+    /// Evaluate one requirement against the evidence submitted for it.
+    ///
+    /// Returns an `Outcome`, not a `Result`. A failure to *check* is a result:
+    /// forcing it through `?` is what makes an implementation describe a provider
+    /// outage as failed work.
     async fn verify(
         &self,
-        ctx: &VerificationContext,
+        ctx: &VerificationContext<'_>,
         requirement: &Requirement,
-        evidence: &Evidence,
-    ) -> Result<VerificationOutcome, VerificationError>;
+        evidence: &[Evidence],
+    ) -> Outcome;
 }
 
 pub struct VerificationOutcome {
@@ -64,7 +69,7 @@ Design constraints this interface encodes:
 
 - **Providers do no authorization and no state transitions.** They answer a question; the engine decides what the answer means.
 - **Providers never write to the database.** The engine persists outcomes, so retries and audits stay coherent.
-- **Failures are typed, not panics.** `VerificationError` distinguishes `Transient` (retry), `Permanent` (fail the requirement), and `Misconfigured` (raise an operational alert, do not blame the contributor).
+- **Failures are typed, not panics.** `VerificationFailure` distinguishes `Transient` (retry), `Permanent` (the requirement is not met), `Misconfigured` (raise an operational alert, do not blame the contributor), and `MissingAuthorization` (ask the contributor to connect an account).
 - **`Inconclusive` is not `Failed`.** A private repository or an expired token must not silently reject a contributor's work; it routes to manual review.
 - **Evidence hashing** lets a requirement be re-verified without trusting stored prose.
 
@@ -85,16 +90,90 @@ The registry is built once at boot from configuration. A `Stryde` referencing a 
 
 | Provider | Methods | Phase | Notes |
 | :--- | :--- | :--- | :--- |
-| `github` | `pr_merged`, `pr_reviewed`, `issue_completed`, `commit_pushed`, `repo_created` | 2 | Requires a linked Integration or a public repo read |
-| `x` | `post_created`, `account_interaction`, `engagement_threshold` | 2 | Requires OAuth-linked X account |
-| `botchain` | `tx_confirmed`, `contract_interaction`, `token_balance`, `address_activity` | 2 | JSON-RPC against 677/968 via `reqwest` |
-| `url` | `url_reachable`, `url_contains`, `url_pattern` | 2 | Cheap, useful for content and docs work |
-| `api` | `endpoint_responds`, `json_path_equals` | 2 | Generic HTTP check with a JSONPath assertion |
-| `file` | `file_uploaded`, `file_hash_matches`, `file_type` | 2 | Object storage |
-| `human` | `manual_approval` | 1 (stub) | Always available; the fallback for everything |
-| `ai` | `ai_assessment` | 3 | A provider like any other, with no special authority |
+| `github` | `pr_merged`, `pr_opened`, `issue_opened`, `pr_reviewed` | 3 | Implemented. Needs a connected GitHub account |
+| `x` | `post_created`, `account_interaction`, `mentions_account` | 3 | Implemented. Needs a connected X account |
+| `human` | `manual_approval` | 2 | Implemented. Always available; the fallback for everything |
+| `botchain` | `tx_confirmed`, `contract_interaction`, `token_balance`, `address_activity` | later | JSON-RPC against 677 / 968 |
+| `url`, `api`, `file` | reachability and content checks | later | Cheap, useful for content and docs work |
+| `ai` | `ai_assessment` | later | A provider like any other, with no special authority |
 
-Phase 1 ships the trait, the registry, an `UnsupportedProvider` default, and a working `human` stub so that the engine is exercisable end-to-end without a single external dependency.
+Phase 3 implements three providers. The `(provider, method)` vocabulary still names
+the rest so a stored value and a registry key remain one closed set, but a
+condition is only *configurable* if something can evaluate it. See "The catalog"
+below, which is where that is decided.
+
+## Four results, not two
+
+The brief names four and the difference between two of them carries the most
+weight:
+
+| Result | Meaning | Retried |
+| :--- | :--- | :--- |
+| `passed` | The condition was verified | No |
+| `failed` | The check ran and the condition is not met | No. The work has to change |
+| `inconclusive` | The check could not be completed | Only if the cause was transient |
+| `pending` | The check has not finished | Yes, with backoff |
+
+**`inconclusive` is not `failed`.** A private repository, an expired token, a rate
+limit or an outage is a fact about us. Collapsing it into `failed` would reject
+somebody's work for a reason they cannot fix and did not cause, so it routes to
+`manual_review` instead and the contributor is told what to do about it.
+
+That distinction is why GitHub's 404 needed handling rather than trusting: a 404
+means "not there" for a public repository and "not visible to us" for a private
+one, and the same status code for both. The repository is asked about first, which
+removes the ambiguity before anything is concluded about its contents.
+
+## The catalog
+
+`modules/verification/params.rs` is one table: every condition, the fields it
+takes, the permissions it needs, which account it needs, and the sentence
+describing it to a contributor. Four things read it and cannot disagree:
+
+- the creator's form, which serves it over `GET /api/v1/verification/conditions`
+- validation at Stryde creation, which refuses a condition nothing can evaluate
+- the contributor's requirement list, which shows the same sentence
+- the engine, which asks it which account a condition needs
+
+Two of those were declared twice during implementation and the integration suite
+proved they could disagree: the catalog said `github/pr_merged` needed a GitHub
+account while the provider said it needed none. The provider trait no longer has
+the method.
+
+## Connected accounts
+
+Credentials live in `provider_connections`, which is deliberately not
+`auth_identities`. An identity is how somebody signs in; a connection is what they
+have allowed us to read. Separate lifetimes, because revoking a GitHub read must
+not remove a way of signing in.
+
+- Tokens are encrypted with ChaCha20-Poly1305 under a key in configuration. A dump
+  of the table yields ciphertext, and no API response has a field for a token.
+- `CREDENTIAL_ENCRYPTION_KEY` is required in production. Deriving one from the JWT
+  secret would make a routine rotation silently strand every stored token.
+- One connection per provider per account, reused across every Stryde. A second
+  StrydeSpot account cannot claim a provider account already connected to another.
+- Reconnecting clears the previous failure and re-runs the flow through consent,
+  which is how an *additional* permission is granted rather than silently
+  reusing a narrower grant.
+
+## Running checks
+
+Verification is queued, not run inside the submit transaction. A Stryde's
+conditions are outbound calls and holding its row lock across them would block
+every other writer. The revision is written as `pending` in the same transaction
+that queues the job, so there is no window in which a submission has no verdict
+and nothing scheduled to produce one.
+
+A decided revision is never re-checked. A later answer cannot be allowed to
+contradict a recorded decision, and re-running a `failed` check on demand would
+let somebody retry until a flaky provider happened to say yes.
+
+## Where this leaves the earlier plan
+
+The policy layer described below is implemented as `all` and `any`, stored on the
+Stryde. `AtLeast(n)` and expression policies are not, and the brief does not ask
+for them.
 
 ## Requirements as data
 
@@ -114,7 +193,25 @@ Validation rules per `(provider, method)` live in a `params` schema owned by the
 
 ## Policy
 
-The policy layer decides how requirement results combine. Phase 1 defines the model; Phase 2 implements evaluation over real runs.
+The policy layer decides how requirement results combine, and it is implemented.
+Two policies: `all`, the default, and `any`.
+
+| Policy | Every required condition | Verdict |
+| :--- | :--- | :--- |
+| `all` | all passed | `requirements_met` |
+| `all` | any failed | `requirements_unmet` |
+| `all` | none failed, some pending | `pending` |
+| `all` | none failed, some inconclusive | `manual_review` |
+| `any` | any passed | `requirements_met` |
+| `any` | none passed, some pending | `pending` |
+| `any` | none passed, none pending, some inconclusive | `manual_review` |
+| `any` | none passed, none pending | `requirements_unmet` |
+
+A failure is decisive under `all` even while another check is still running:
+retrying a condition whose requirement is already unmet only delays the answer.
+A condition with no run at all is treated as `pending`, never as passed, so a
+missing result can never be read as success. Conditions that are not `is_required`
+are recorded and do not decide anything.
 
 ```
 policy:  All | Any | AtLeast(n) | Expression

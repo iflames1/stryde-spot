@@ -6,7 +6,7 @@ The place where ecosystem work moves through one verifiable pipeline:
 
 StrydeSpot is built for the BOT Chain ecosystem. The core unit of work is a **Stryde** — a task, grant, challenge, milestone, or any other unit of ecosystem work with a reward and explicitly verifiable requirements. See [docs/product/stryde-definition.md](./docs/product/stryde-definition.md).
 
-> **Status:** Phase 0 complete (architecture) · Phase 1 complete (foundation) · Phase 2 in progress (Stryde Engine and web app)
+> **Status:** Phase 0 (architecture) · Phase 1 (foundation) · Phase 2 (Stryde Engine) complete · Phase 3 (evidence and integrations) complete
 
 ## Repository layout
 
@@ -34,6 +34,7 @@ Start at [docs/README.md](./docs/README.md). It indexes the product documents, t
 | Web | Next.js (App Router), TypeScript, Tailwind, shadcn/ui, TanStack Query, Zustand |
 | Database | PostgreSQL 18 |
 | Cache / ephemeral | Redis 7 |
+| Verification | Provider traits for GitHub, X and human review, with connected accounts per contributor |
 | Wallet | SIWE (EIP-4361), BOT Chain 677 / 968 |
 | Package manager | `bun` for the web app, `cargo` for the API |
 | Hosting | Railway |
@@ -83,6 +84,8 @@ Once running:
 | `GET /api/v1/strydes` | Discovery. Public, filterable, cursor-paginated. |
 | `POST /api/v1/strydes/{id}/submissions` | Deliver work, or deliver a revision. |
 | `POST /api/v1/submissions/{id}/review` | Approve, reject, or request changes. |
+| `GET /api/v1/verification/conditions` | Every condition a creator can configure. Public. |
+| `GET /api/v1/me/connections` | Accounts connected for verification. No token in any response. |
 | `GET /api/v1/chains` | Supported networks (BOT Chain 677 and 968). |
 | `GET /api/v1/openapi.json` | The generated OpenAPI 3.1 document. |
 | `GET /docs` | Interactive reference. Development only. |

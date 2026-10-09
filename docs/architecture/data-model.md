@@ -304,7 +304,7 @@ Index: `CREATE INDEX background_jobs_ready ON background_jobs (run_at) WHERE sta
 
 Append-only: no `UPDATE` or `DELETE` is performed by application code. Indexes on `(resource_type, resource_id, created_at DESC)` and `(actor_type, actor_id, created_at DESC)`.
 
-## Phase 2 tables (schema defined, not yet migrated)
+## Phase 2 tables
 
 These are documented so that Phase 1 decisions do not have to be revisited. They are **not** part of the Phase 1 migration.
 
@@ -313,17 +313,77 @@ These are documented so that Phase 1 decisions do not have to be revisited. They
 | `applications` | `stryde_id`, `applicant_user_id`, `message`, `status` | partial unique on `(stryde_id, applicant_user_id) WHERE status IN ('pending','accepted')` |
 | `assignments` | `stryde_id`, `assignee_user_id`, `assigned_by`, `status` | partial unique on `(stryde_id, assignee_user_id) WHERE status = 'active'`; unique index enforcing `capacity` exercised in service layer |
 | `submissions` | `assignment_id`, `stryde_id`, `revision`, `status`, `summary`, `content` | `UNIQUE (assignment_id, revision)` |
-| `evidence` | `submission_id`, `requirement_id`, `provider`, `kind`, `uri`, `payload`, `content_hash` | `UNIQUE (submission_id, requirement_id, content_hash)` |
-| `verification_runs` | `evidence_id`, `requirement_id`, `provider`, `status`, `result`, `started_at`, `finished_at` | index on `(status, started_at) WHERE status IN ('pending','running')` |
+| `submission_evidence` | `submission_id`, `requirement_id`, `kind`, `uri`, `payload`, `content_hash` | `CHECK` requiring a link, a payload or `kind = 'text'` |
 | `reviews` | `submission_id`, `reviewer_user_id`, `reviewer_agent_id`, `decision`, `comment` | `CHECK ((reviewer_user_id IS NULL) <> (reviewer_agent_id IS NULL))` |
 | `payment_intents` | `submission_id`, `stryde_id`, `payer_organization_id`, `payee_user_id`, `amount`, `asset`, `chain_id`, `status`, `idempotency_key` | `UNIQUE (idempotency_key)` |
 | `payment_attempts` | `intent_id`, `provider`, `attempt_no`, `status`, `provider_ref`, `error` | `UNIQUE (intent_id, attempt_no)` |
 | `payment_transactions` | `attempt_id`, `kind`, `tx_hash`, `chain_id`, `from_address`, `to_address`, `amount`, `confirmations`, `status`, `confirmed_at` | `UNIQUE (chain_id, tx_hash)` |
-| `integrations` | `owner_type`, `owner_id`, `provider`, `external_account`, `credentials_ciphertext`, `scopes`, `status` | credentials encrypted at rest with a key from the environment |
+| `provider_connections` | see Phase 3 below | — |
 | `agents` | `owner_user_id`, `name`, `handle`, `scopes`, `status`, `revoked_at` | unique `handle` |
 | `agent_tokens` | `agent_id`, `key_hash`, `prefix`, `expires_at`, `revoked_at` | `UNIQUE (key_hash)`; only the prefix is ever displayed |
 | `reputation_events` | `subject_user_id`, `kind`, `delta`, `source_type`, `source_id` | append-only |
 | `notifications` | `user_id`, `kind`, `payload`, `read_at` | index on `(user_id, created_at DESC)` |
+
+## Phase 3 tables
+
+### `provider_connections`
+
+What a contributor has allowed StrydeSpot to read on an external service. Not an
+authentication method, which is why it is a separate table from `auth_identities`
+rather than another `provider` value in it.
+
+| Column | Notes |
+| :--- | :--- |
+| `user_id`, `provider`, `provider_subject` | The provider's own identifier for the account, never the handle: a renamed account is the same account |
+| `handle`, `display_name`, `avatar_url` | For the interface |
+| `scopes` | What was *granted*, not what was asked for. A provider may return less than was requested |
+| `access_token_ct`, `refresh_token_ct`, `token_expires_at` | Ciphertext. ChaCha20-Poly1305 under `CREDENTIAL_ENCRYPTION_KEY`; nothing in the database can read them |
+| `status` | `active`, `expired`, `revoked`. Only `active` may be used |
+| `last_error`, `last_verified_at` | What the interface reports, and what makes a broken connection visible rather than a mystery |
+
+Constraints that are load-bearing:
+
+- `UNIQUE (user_id, provider)` — connecting again refreshes the authorisation. A
+  second row would give one account two GitHub credentials with different scopes
+  and nothing to say which a check should use.
+- `UNIQUE (provider, provider_subject)` — a provider account belongs to one
+  StrydeSpot account. Two accounts sharing one GitHub would make "who did this
+  work" ambiguous, which is the question verification exists to answer.
+- `status <> 'active' OR access_token_ct IS NOT NULL` — an active connection with
+  no token would look authorised and then fail every check with an error blaming
+  the contributor.
+- `(status = 'revoked') = (revoked_at IS NOT NULL)` — the timestamp and the state
+  cannot disagree.
+
+### `verification_runs`
+
+One attempt to answer "does this evidence satisfy this requirement". Append-only in
+practice: a retry writes a new row rather than overwriting the previous outcome, so
+the history of a flaky provider stays visible instead of being flattened into its
+last answer.
+
+| Column | Notes |
+| :--- | :--- |
+| `stryde_id`, `submission_id`, `requirement_id` | What was checked |
+| `evidence_id` | Nullable: some checks read the provider directly and need no submitted artefact |
+| `connection_id` | Which credential was used, kept so a result stays explainable after the connection is replaced or deleted (`ON DELETE SET NULL`) |
+| `provider`, `method`, `attempt` | `UNIQUE (requirement_id, submission_id, attempt)`, which is what stops a queue redelivery producing two rows for one call |
+| `status` | `passed`, `failed`, `inconclusive`, `pending` |
+| `detail` | The provider's reply, verbatim. Deliberately not summarised into prose |
+| `reason` | The contributor-facing explanation. `CHECK` requires one for `failed` |
+| `failure_kind` | `transient`, `permanent`, `misconfigured`, `missing_authorization` |
+| `duration_ms`, `observed_at` | Timing, for the audit |
+
+`submissions.verification_status` carries the combined verdict, written by the same
+transaction that writes the runs. Denormalised on purpose: the reviewer's queue and
+the contributor's own view both need "is this ready to look at" without aggregating
+the runs table on every read.
+
+### `strydes.requirement_policy`
+
+`all` or `any`. Stored on the Stryde rather than derived from the requirements,
+because "all of these" and "any of these" are different asks that happen to share a
+requirement list.
 
 ## Migration policy
 
