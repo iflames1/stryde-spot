@@ -1,0 +1,307 @@
+/**
+ * The API's response shapes.
+ *
+ * Hand-written to mirror the Rust types rather than generated, because the
+ * generated document is a build artifact and these are the shapes the UI is
+ * written against. `lib/api/contract.test.ts` checks the closed value sets
+ * against the API's own vocabulary, so a server-side addition surfaces as a
+ * failing test rather than as an unknown string at runtime.
+ */
+
+export type StrydeStatus =
+    | "draft"
+    | "open"
+    | "paused"
+    | "assigned"
+    | "in_progress"
+    | "submitted"
+    | "validating"
+    | "changes_requested"
+    | "approved"
+    | "rejected"
+    | "payment_pending"
+    | "completed"
+    | "cancelled"
+    | "expired"
+    | "disputed"
+
+export type StrydeKind =
+    | "task"
+    | "bounty"
+    | "grant"
+    | "challenge"
+    | "milestone"
+    | "content"
+    | "research"
+    | "community"
+    | "other"
+
+export type RewardAsset = "none" | "native" | "erc20" | "fiat"
+export type Visibility = "public" | "unlisted"
+export type ApplicationMode = "open" | "approval_required" | "invited"
+export type ApplicationStatus =
+    "pending" | "accepted" | "rejected" | "withdrawn"
+export type AssignmentStatus = "active" | "completed" | "abandoned"
+export type OrgRole = "owner" | "admin" | "member"
+export type PlatformRole = "user" | "admin"
+export type VerificationProvider =
+    "github" | "x" | "botchain" | "url" | "api" | "file" | "human" | "ai"
+export type RequirementMode = "automatic" | "manual" | "hybrid"
+
+/** What a client may ask a Stryde to do. */
+export type Trigger =
+    | "publish"
+    | "cancel"
+    | "assign"
+    | "claim"
+    | "unassign"
+    | "pause"
+    | "resume"
+    | "start"
+    | "submit"
+    | "begin_validation"
+    | "request_changes"
+    | "approve"
+    | "reject"
+    | "resubmit"
+    | "relist"
+    | "expire"
+    | "raise_dispute"
+    | "resolve_for_contributor"
+    | "resolve_against"
+    | "reopen"
+    | "release_payment"
+    | "complete"
+    | "fail_settlement"
+
+export type RewardView = {
+    asset: RewardAsset
+    /** A decimal string, never a number: token amounts must survive JSON. */
+    amount: string | null
+    chain_id: number | null
+    token_address: string | null
+    currency: string | null
+    display: string | null
+}
+
+export type ViewerState = {
+    can_edit: boolean
+    can_publish: boolean
+    is_assignee: boolean
+    has_applied: boolean
+}
+
+export type StrydeView = {
+    id: string
+    project_id: string
+    project_slug: string
+    project_name: string
+    organization_id: string
+    organization_slug: string
+    organization_name: string
+    title: string
+    summary: string | null
+    description: string | null
+    kind: StrydeKind
+    status: StrydeStatus
+    visibility: Visibility
+    application_mode: ApplicationMode
+    capacity: number
+    reward: RewardView
+    deadline_at: string | null
+    published_at: string | null
+    completed_at: string | null
+    version: number
+    created_at: string
+    slots_remaining: number
+    viewer: ViewerState
+    available_triggers: Trigger[]
+}
+
+export type StrydeSummary = {
+    id: string
+    project_slug: string
+    project_name: string
+    organization_slug: string
+    organization_name: string
+    title: string
+    summary: string | null
+    kind: StrydeKind
+    status: StrydeStatus
+    application_mode: ApplicationMode
+    reward: RewardView
+    deadline_at: string | null
+    published_at: string | null
+    slots_remaining: number
+}
+
+export type Page = {
+    next_cursor: string | null
+    has_more: boolean
+    count: number
+}
+
+export type StrydePage = { data: StrydeSummary[]; page: Page }
+
+export type RequirementView = {
+    id: string
+    provider: VerificationProvider
+    method: string
+    params: unknown
+    is_required: boolean
+    mode: RequirementMode
+}
+
+export type ActivityEntry = {
+    id: string
+    kind: string
+    actor_type: "user" | "agent" | "system"
+    actor_id: string | null
+    actor_handle: string | null
+    summary: string
+    detail: unknown
+    created_at: string
+}
+
+export type PublicProfile = {
+    id: string
+    handle: string
+    display_name: string
+    avatar_url: string | null
+    bio: string | null
+    created_at: string
+}
+
+export type OwnProfile = {
+    id: string
+    handle: string
+    display_name: string
+    avatar_url: string | null
+    bio: string | null
+    email: string | null
+    email_verified: boolean
+    status: "active" | "suspended" | "deactivated"
+    platform_role: PlatformRole
+    created_at: string
+}
+
+export type SessionSummary = {
+    id: string
+    user_agent: string | null
+    created_at: string
+    last_used_at: string | null
+    expires_at: string
+    revoked: boolean
+    revoke_reason: string | null
+    current: boolean
+}
+
+export type IdentitySummary = {
+    id: string
+    provider: "password" | "google" | "wallet"
+    label: string | null
+    email_verified: boolean
+    last_used_at: string | null
+    created_at: string
+}
+
+export type WalletView = {
+    id: string
+    chain_id: number
+    address: string
+    short_address: string
+    label: string | null
+    is_primary: boolean
+    verified: boolean
+    created_at: string
+}
+
+export type OwnedOrganization = {
+    id: string
+    slug: string
+    name: string
+    description: string | null
+    logo_url: string | null
+    viewer_role: OrgRole | null
+    created_at: string
+}
+
+export type OrganizationView = OwnedOrganization
+
+export type MemberView = {
+    user_id: string
+    handle: string
+    display_name: string
+    avatar_url: string | null
+    role: OrgRole
+    joined_at: string
+}
+
+export type ProjectView = {
+    id: string
+    organization_id: string
+    organization_slug: string
+    organization_name: string
+    slug: string
+    name: string
+    summary: string | null
+    description: string | null
+    visibility: Visibility
+    status: "draft" | "active" | "archived"
+    created_at: string
+}
+
+export type ApplicationView = {
+    id: string
+    stryde_id: string
+    applicant_user_id: string
+    applicant_handle: string
+    applicant_display_name: string
+    applicant_avatar_url: string | null
+    message: string | null
+    status: ApplicationStatus
+    decision_note: string | null
+    created_at: string
+    decided_at: string | null
+}
+
+export type HeldWork = {
+    stryde_id: string
+    title: string
+    project_slug: string
+    organization_name: string
+    status: StrydeStatus
+    assignment_status: AssignmentStatus
+    reward_display: string | null
+    created_at: string
+}
+
+export type SessionResponse = {
+    access_token: string
+    expires_at: string
+    user: OwnProfile
+}
+
+export type RegisterResponse = {
+    user: OwnProfile
+    verification_email_sent: boolean
+}
+
+export type WalletChallengeResponse = {
+    message: string
+    nonce: string
+    expires_at: string
+    chain_id: number
+}
+
+/** The RFC 9457 problem document the API returns for every failure. */
+export type ProblemDetails = {
+    type: string
+    title: string
+    status: number
+    code: string
+    detail: string
+    instance?: string
+    request_id?: string
+    errors?: { field: string; message: string }[]
+}
