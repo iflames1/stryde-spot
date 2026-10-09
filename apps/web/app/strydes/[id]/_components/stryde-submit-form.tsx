@@ -201,13 +201,6 @@ export function SubmitWorkDialog({
                             </Button>
                         </div>
 
-                        {evidence.length === 0 ? (
-                            <p className="text-sm text-muted-foreground">
-                                Optional, but a reviewer decides faster with a
-                                link than without one.
-                            </p>
-                        ) : null}
-
                         {evidence.map((row, index) => (
                             <EvidenceRow
                                 key={row.key}

@@ -15,8 +15,7 @@ export default function StrydesPage() {
                     Find work
                 </h1>
                 <p className="mt-1.5 text-sm text-muted-foreground">
-                    Every Stryde states what it requires, so you know what
-                    finishing it means before you take it on.
+                    Open work from every project on the network.
                 </p>
             </header>
 

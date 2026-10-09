@@ -70,9 +70,7 @@ export function StrydeRequirements({
                 <p className="max-w-[65ch] text-sm text-muted-foreground">
                     {required.length === 1
                         ? "One requirement has to be met."
-                        : `All ${required.length} requirements have to be met.`}{" "}
-                    Each one is checked the way its provider allows, and you are
-                    told which passed and which did not.
+                        : `All ${required.length} requirements have to be met.`}
                 </p>
             </div>
 
@@ -179,9 +177,8 @@ function RequirementRow({
                         "nothing" four times would be noise. */}
                     {requirement.automatic && requiresEvidence(requirement) ? (
                         <p className="text-xs text-muted-foreground">
-                            Submit a link to it when you deliver, so the check
-                            knows which one to look at. Without one it searches
-                            your recent activity instead.
+                            Submit the link when you deliver. Without one the
+                            check searches your recent activity.
                         </p>
                     ) : null}
                 </div>
@@ -258,7 +255,7 @@ function AccountLine({
     if (!signedIn) {
         return (
             <p className="text-xs text-muted-foreground">
-                You will need to connect {name}
+                Connect {name}
                 {access.length > 0 ? ` to read ${joinWords(access)}` : ""}.
             </p>
         )
@@ -268,7 +265,7 @@ function AccountLine({
         <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="text-muted-foreground">
                 Connect {name}
-                {access.length > 0 ? ` to read ${joinWords(access)}` : ""}.
+                {access.length > 0 ? ` to read ${joinWords(access)}` : ""}
             </span>
             <ConnectAccountButton
                 provider={provider}

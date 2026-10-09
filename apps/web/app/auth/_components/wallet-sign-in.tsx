@@ -156,8 +156,7 @@ export function WalletSignIn({
 
                 {!hasWalletConnect ? (
                     <p className="text-xs text-muted-foreground">
-                        WalletConnect is not configured on this deployment, so
-                        only wallets installed in this browser are listed.
+                        Only wallets installed in this browser are listed.
                     </p>
                 ) : null}
             </div>

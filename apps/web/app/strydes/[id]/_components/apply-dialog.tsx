@@ -63,8 +63,8 @@ export function ApplyDialog({ strydeId }: { strydeId: string }) {
                 <DialogHeader>
                     <DialogTitle>Apply for this work</DialogTitle>
                     <DialogDescription>
-                        The project will decide who takes it on. You can
-                        withdraw your application at any time before then.
+                        The project decides who takes it on. You can withdraw
+                        until then.
                     </DialogDescription>
                 </DialogHeader>
 

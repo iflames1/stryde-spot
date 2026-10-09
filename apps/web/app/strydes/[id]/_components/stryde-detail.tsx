@@ -60,8 +60,8 @@ export function StrydeDetail({ id }: { id: string }) {
         stryde.viewer.is_assignee || stryde.viewer.can_review
 
     return (
-        <div className="grid gap-8 lg:grid-cols-[1fr_320px]">
-            <div className="min-w-0 space-y-8">
+        <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start">
+            <div className="min-w-0 space-y-8 lg:col-start-1 lg:row-start-1">
                 <StrydeHeader stryde={stryde} />
 
                 <StrydeActions
@@ -72,7 +72,14 @@ export function StrydeDetail({ id }: { id: string }) {
                             : undefined
                     }
                 />
+            </div>
 
+            <StrydeAside
+                stryde={stryde}
+                className="lg:col-start-2 lg:row-span-2 lg:row-start-1"
+            />
+
+            <div className="min-w-0 space-y-8 lg:col-start-1 lg:row-start-2">
                 {stryde.description ? (
                     <section className="space-y-2">
                         <h2 className="text-base font-semibold tracking-[-0.01em]">
@@ -101,8 +108,6 @@ export function StrydeDetail({ id }: { id: string }) {
 
                 <StrydeTimeline entries={timeline?.data ?? []} />
             </div>
-
-            <StrydeAside stryde={stryde} />
 
             <SubmitWorkDialog
                 strydeId={id}

@@ -87,8 +87,7 @@ export function VerificationResults({
 
             {report.status === "pending" ? (
                 <p className="text-xs text-muted-foreground">
-                    The checks run against the providers, which takes a moment.
-                    This page will show the results when they are in.
+                    Results appear here when the checks finish.
                 </p>
             ) : null}
 

@@ -37,7 +37,7 @@ export function HeroBoard() {
                 events. */}
             <div
                 aria-hidden
-                className="pointer-events-none absolute -inset-6 -z-10 rounded-[2rem] bg-primary/4 blur-2xl"
+                className="pointer-events-none absolute inset-0 -z-10 rounded-2xl bg-primary/5 blur-xl"
             />
 
             <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
@@ -47,7 +47,7 @@ export function HeroBoard() {
                         data-live
                         className="size-1.5 rounded-full bg-tone-live"
                     />
-                    <p className="text-sm font-medium">Open right now</p>
+                    <p className="text-sm font-medium">Open now</p>
 
                     {!isPending && !error ? (
                         <span
@@ -55,8 +55,8 @@ export function HeroBoard() {
                             className="ml-auto text-xs text-muted-foreground"
                         >
                             {open.length === 0
-                                ? "none yet"
-                                : `${data?.page.has_more ? "more than " : ""}${open.length} listed`}
+                                ? "none"
+                                : `${open.length}${data?.page.has_more ? "+" : ""}`}
                         </span>
                     ) : null}
                 </header>
@@ -66,12 +66,11 @@ export function HeroBoard() {
                         <BoardSkeleton />
                     ) : error ? (
                         <p className="px-4 py-8 text-center text-sm text-muted-foreground">
-                            The listings could not be loaded just now.
+                            Listings are unavailable right now.
                         </p>
                     ) : open.length === 0 ? (
                         <p className="px-4 py-8 text-center text-sm text-muted-foreground">
-                            Nothing is open at this moment. Projects publish new
-                            work here as it comes up.
+                            Nothing is open at the moment.
                         </p>
                     ) : (
                         open.map((stryde) => (
@@ -85,7 +84,7 @@ export function HeroBoard() {
                         href="/strydes"
                         className="text-sm font-medium text-primary transition-opacity hover:opacity-80"
                     >
-                        Browse everything
+                        Browse all work
                     </Link>
                 </footer>
             </div>

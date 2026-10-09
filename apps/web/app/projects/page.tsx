@@ -15,7 +15,7 @@ export default function ProjectsPage() {
                     Projects
                 </h1>
                 <p className="mt-1.5 text-sm text-muted-foreground">
-                    Who is publishing work, and what they are building.
+                    Every organization publishing work on the network.
                 </p>
             </header>
 

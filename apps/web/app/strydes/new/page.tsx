@@ -16,10 +16,6 @@ export default function NewStrydePage() {
                     <h1 className="text-2xl font-semibold tracking-tight">
                         Publish work
                     </h1>
-                    <p className="text-sm text-muted-foreground">
-                        It stays a draft until you publish it, and only a draft
-                        can be edited.
-                    </p>
                 </header>
 
                 <Suspense fallback={<Skeleton className="h-96 w-full" />}>

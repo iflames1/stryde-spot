@@ -109,16 +109,14 @@ export function VerificationComposer({
                     How will this Stryde be verified?
                 </h2>
                 <p className="max-w-[65ch] text-sm text-muted-foreground">
-                    State what finishing this means. StrydeSpot checks what it
-                    can on its own and tells the contributor which conditions
-                    passed; anything it cannot check, you decide by hand.
+                    Anything StrydeSpot can check is checked on delivery. The
+                    rest you decide by hand.
                 </p>
             </div>
 
             {error ? (
                 <p className="rounded-lg border border-border bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
-                    The list of conditions could not be loaded, so verification
-                    cannot be configured here. Reload the page to try again.
+                    Conditions could not be loaded. Reload to try again.
                 </p>
             ) : null}
 
@@ -146,7 +144,7 @@ export function VerificationComposer({
             {conditions.length > 1 ? (
                 <div className="space-y-2 rounded-xl border border-border p-4">
                     <Label>Does the contributor have to do all of these?</Label>
-                    <div className="flex flex-wrap gap-2">
+                    <div className="grid gap-2 sm:grid-cols-2">
                         <PolicyButton
                             active={policy === "all"}
                             onClick={() => onPolicyChange("all")}
@@ -230,7 +228,7 @@ function ConditionEditor({
             </div>
 
             {option && option.fields.length > 0 ? (
-                <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                <div className="mt-4 grid gap-4">
                     {option.fields.map((field) => (
                         <FieldControl
                             key={field.name}
@@ -380,31 +378,42 @@ function ConditionPicker({
         <div className="space-y-4 rounded-xl border border-dashed border-border p-4">
             <p className="text-sm font-medium">Add a condition</p>
 
-            <div className="grid gap-2 sm:grid-cols-3">
+            <div className="grid gap-2">
                 {groups.map((candidate) => {
                     const example = catalog.find(
                         (option) => option.group === candidate
                     )
                     if (!example) return null
 
+                    const active = group === candidate
+
                     return (
                         <button
                             key={candidate}
                             type="button"
                             onClick={() => setGroup(candidate)}
-                            aria-pressed={group === candidate}
+                            aria-pressed={active}
                             className={cn(
-                                "rounded-lg border p-3 text-left transition-colors",
-                                group === candidate
+                                "flex items-start gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors",
+                                active
                                     ? "border-primary bg-primary/5"
                                     : "border-border hover:border-foreground/25"
                             )}
                         >
-                            <span className="block text-sm font-medium">
-                                {example.group_label}
-                            </span>
-                            <span className="mt-1 block text-xs text-muted-foreground">
-                                {example.group_help}
+                            <span
+                                aria-hidden
+                                className={cn(
+                                    "mt-1.5 size-1.5 shrink-0 rounded-full",
+                                    active ? "bg-primary" : "bg-border"
+                                )}
+                            />
+                            <span className="min-w-0">
+                                <span className="block text-sm font-medium">
+                                    {example.group_label}
+                                </span>
+                                <span className="block text-xs text-muted-foreground">
+                                    {example.group_help}
+                                </span>
                             </span>
                         </button>
                     )

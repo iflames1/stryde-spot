@@ -1,11 +1,9 @@
-import Link from "next/link"
-import { SITE_NAME } from "@/lib/seo"
-
 /**
  * The frame around every auth screen.
  *
  * Narrow and centred, with one clear thing to do. Auth pages are where somebody
- * is most likely to give up, so nothing competes for attention.
+ * is most likely to give up, so nothing competes for attention. The header above
+ * already carries the wordmark, so this does not repeat it.
  */
 export function AuthShell({
     title,
@@ -19,18 +17,9 @@ export function AuthShell({
     footer?: React.ReactNode
 }) {
     return (
-        <div className="mx-auto flex min-h-[calc(100svh-3.5rem)] max-w-md flex-col justify-center px-4 py-12">
-            <Link
-                href="/"
-                className="mb-8 text-sm font-semibold tracking-tight"
-            >
-                {SITE_NAME}
-            </Link>
-
-            <div className="space-y-1.5">
-                <h1 className="text-xl font-semibold tracking-tight">
-                    {title}
-                </h1>
+        <div className="mx-auto flex min-h-[calc(100svh-4rem)] max-w-md flex-col justify-center px-4 py-12">
+            <div className="space-y-2">
+                <h1 className="text-2xl font-semibold">{title}</h1>
                 {description ? (
                     <p className="text-sm text-muted-foreground">
                         {description}

@@ -6,11 +6,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { ApiError, projects, strydes, type CreateStrydeInput } from "@/lib/api"
 import { useAuthToken } from "@/stores/auth-store"
-import {
-    STRYDE_KINDS,
-    REWARD_ASSETS,
-    APPLICATION_MODES,
-} from "@/lib/vocabulary"
 import { SUPPORTED_CHAINS } from "@/lib/chains"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -25,6 +20,12 @@ import {
 } from "@/components/ui/select"
 import { EmptyState } from "@/components/states/empty"
 import { ButtonLink } from "@/components/ui/button-link"
+import {
+    APPLICATION_MODES,
+    REWARD_ASSETS,
+    STRYDE_KINDS,
+    labelFor,
+} from "@/lib/vocabulary"
 import {
     VerificationComposer,
     toRequirements,
@@ -116,11 +117,11 @@ export function CreateStrydeForm() {
     if (organizations !== undefined && (projectList ?? []).length === 0) {
         return (
             <EmptyState
-                title="You need a project first"
-                description="Work is published by a project, and a project belongs to an organization."
+                title="No project yet"
+                description="Work is published under a project. Create an organization and a project, then post work against it."
                 action={
                     <ButtonLink href="/dashboard/organizations">
-                        Set one up
+                        Create a project
                     </ButtonLink>
                 }
             />
@@ -185,7 +186,7 @@ export function CreateStrydeForm() {
             <Field
                 label="Title"
                 error={errors.title}
-                hint="What the work is, in a line."
+                hint="The title contributors see."
             >
                 <Input
                     value={title}
@@ -195,11 +196,7 @@ export function CreateStrydeForm() {
                 />
             </Field>
 
-            <Field
-                label="Summary"
-                error={errors.summary}
-                hint="One sentence, shown on cards."
-            >
+            <Field label="Summary" error={errors.summary} hint="One sentence.">
                 <Input
                     value={summary}
                     onChange={(event) => setSummary(event.target.value)}
@@ -226,7 +223,11 @@ export function CreateStrydeForm() {
                         onValueChange={(value) => setKind(value ?? "task")}
                     >
                         <SelectTrigger className="w-full">
-                            <SelectValue />
+                            <SelectValue>
+                                {(value) =>
+                                    labelFor(STRYDE_KINDS, value as never)
+                                }
+                            </SelectValue>
                         </SelectTrigger>
                         <SelectContent>
                             {STRYDE_KINDS.map((option) => (
@@ -252,7 +253,11 @@ export function CreateStrydeForm() {
                         }
                     >
                         <SelectTrigger className="w-full">
-                            <SelectValue />
+                            <SelectValue>
+                                {(value) =>
+                                    labelFor(APPLICATION_MODES, value as never)
+                                }
+                            </SelectValue>
                         </SelectTrigger>
                         <SelectContent>
                             {APPLICATION_MODES.map((option) => (
@@ -288,7 +293,7 @@ export function CreateStrydeForm() {
             <fieldset className="space-y-4">
                 <legend className="text-sm font-medium">Reward</legend>
 
-                <Field label="Paid in" error={errors.reward_asset}>
+                <Field label="What it pays" error={errors.reward_asset}>
                     <Select
                         value={rewardAsset}
                         onValueChange={(value) =>
@@ -296,7 +301,11 @@ export function CreateStrydeForm() {
                         }
                     >
                         <SelectTrigger className="w-full sm:w-64">
-                            <SelectValue />
+                            <SelectValue>
+                                {(value) =>
+                                    labelFor(REWARD_ASSETS, value as never)
+                                }
+                            </SelectValue>
                         </SelectTrigger>
                         <SelectContent>
                             {REWARD_ASSETS.map((option) => (
@@ -375,12 +384,7 @@ export function CreateStrydeForm() {
                             </Field>
                         )}
                     </>
-                ) : (
-                    <p className="text-sm text-muted-foreground">
-                        Work without a reward is fine — grants, community tasks
-                        and reputation building all count.
-                    </p>
-                )}
+                ) : null}
             </fieldset>
 
             <VerificationComposer

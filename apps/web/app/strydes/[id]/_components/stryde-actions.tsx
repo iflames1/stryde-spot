@@ -69,8 +69,7 @@ export function StrydeActions({
                         Sign in
                     </Link>{" "}
                     <span className="text-muted-foreground">
-                        to claim or apply for this work. Browsing needs no
-                        account.
+                        to claim or apply for this work.
                     </span>
                 </p>
             </div>

@@ -31,14 +31,13 @@ export function VerificationPreview() {
     return (
         <section className="border-t border-border py-16">
             <div className="max-w-[60ch]">
-                <h2 className="text-2xl font-semibold tracking-[-0.02em]">
+                <h2 className="text-2xl font-semibold">
                     Requirements that check themselves
                 </h2>
-                <p className="mt-1.5 text-sm text-muted-foreground">
-                    A creator states what finishing the work means. Where a
-                    provider can see it, StrydeSpot checks it and says which
-                    requirement passed. Where nobody can, a person decides and
-                    the reason is recorded.
+                <p className="mt-2 text-sm text-muted-foreground">
+                    GitHub and X activity is checked the moment work is
+                    delivered. Everything else is decided by a person, with the
+                    reason recorded.
                 </p>
             </div>
 
@@ -62,11 +61,6 @@ export function VerificationPreview() {
                     ))
                 )}
             </div>
-
-            <p className="mt-6 text-sm text-muted-foreground">
-                One account, connected once, reused by every Stryde that needs
-                it.
-            </p>
         </section>
     )
 }
