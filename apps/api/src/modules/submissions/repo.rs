@@ -282,6 +282,25 @@ pub async fn supersede(
     row.as_ref().map(map_submission).transpose()
 }
 
+/// The verification verdict recorded on a revision.
+///
+/// Read from the column rather than recomputed from the runs, because the
+/// reviewer's queue and the contributor's own view both read it and neither
+/// should have to aggregate to do so.
+pub async fn verification_status(
+    conn: &mut Conn,
+    submission_id: Uuid,
+) -> sqlx::Result<crate::domain::SubmissionVerification> {
+    let raw: String =
+        sqlx::query_scalar("SELECT verification_status FROM submissions WHERE id = $1")
+            .bind(submission_id)
+            .fetch_one(&mut *conn)
+            .await?;
+
+    crate::domain::SubmissionVerification::from_str(&raw)
+        .map_err(|_| sqlx::Error::Decode(format!("unknown verification status `{raw}`").into()))
+}
+
 /// The handles of the contributors who delivered a set of revisions.
 ///
 /// A history reads as names, and one join beats one query per revision.

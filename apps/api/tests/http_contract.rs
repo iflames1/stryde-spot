@@ -58,16 +58,21 @@ async fn state() -> AppState {
     // reachable rather than merely configured.
     cache.health().await.expect("the cache must be reachable");
 
-    let email = Arc::new(LogEmailSender::new(config.email.from.clone()));
+    let email: Arc<dyn stryde_api::platform::email::EmailSender> =
+        Arc::new(LogEmailSender::new(config.email.from.clone()));
+    let clock: Arc<dyn stryde_api::platform::clock::Clock> = Arc::new(SystemClock);
+
+    let engine =
+        bootstrap::verification_engine(&config, database.clone(), cache.clone(), clock.clone());
 
     bootstrap::assemble(Dependencies {
         config,
         db: database,
         cache,
-        clock: Arc::new(SystemClock),
+        clock,
         email: email.clone(),
         events: Arc::new(EventBus::empty()),
-        jobs: Arc::new(workers::build_registry(email)),
+        jobs: Arc::new(workers::build_registry(email, engine)),
     })
 }
 

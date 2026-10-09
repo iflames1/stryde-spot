@@ -33,6 +33,8 @@ pub struct Services {
     pub applications: Arc<crate::modules::applications::ApplicationService>,
     pub assignments: Arc<crate::modules::assignments::AssignmentService>,
     pub submissions: Arc<crate::modules::submissions::service::SubmissionService>,
+    pub connections: Arc<crate::modules::connections::ConnectionService>,
+    pub verification: Arc<crate::modules::verification::VerificationEngine>,
 }
 
 #[derive(Clone)]
@@ -55,6 +57,8 @@ pub struct AppState {
     pub applications: Arc<crate::modules::applications::ApplicationService>,
     pub assignments: Arc<crate::modules::assignments::AssignmentService>,
     pub submissions: Arc<crate::modules::submissions::service::SubmissionService>,
+    pub connections: Arc<crate::modules::connections::ConnectionService>,
+    pub verification: Arc<crate::modules::verification::VerificationEngine>,
 }
 
 impl AppState {
@@ -86,6 +90,8 @@ impl AppState {
             applications: services.applications,
             assignments: services.assignments,
             submissions: services.submissions,
+            connections: services.connections,
+            verification: services.verification,
         }
     }
 

@@ -215,17 +215,59 @@ pub struct RequirementView {
     pub params: serde_json::Value,
     pub is_required: bool,
     pub mode: RequirementMode,
+    /// What the contributor has to do, in one sentence.
+    ///
+    /// Produced by the same function the creator's preview uses, so the preview
+    /// and the requirement a contributor reads are the same words. A second
+    /// implementation in the client would be a second thing to keep in step, and
+    /// the client is the one that would drift.
+    pub summary: String,
+    /// Whether a provider settles this or a person does. Named so the interface
+    /// can distinguish them without interpreting `mode` itself.
+    pub automatic: bool,
+    /// The account a contributor has to connect, when one is needed.
+    pub connection_required: Option<crate::domain::ConnectionProvider>,
+    /// The permissions a check needs, in plain language, so an incremental
+    /// authorisation can be explained rather than sprung.
+    pub required_access: Vec<String>,
 }
 
 impl From<&Requirement> for RequirementView {
     fn from(requirement: &Requirement) -> Self {
+        let provider = requirement.provider;
+        let method = requirement.method.as_str();
+        let connection =
+            crate::modules::verification::params::requires_connection(provider, method);
+
         Self {
             id: requirement.id,
-            provider: requirement.provider,
+            provider,
             method: requirement.method.clone(),
             params: requirement.params.clone(),
             is_required: requirement.is_required,
             mode: requirement.mode,
+            summary: crate::modules::verification::params::summarise(
+                provider,
+                method,
+                &requirement.params,
+            ),
+            automatic: crate::modules::verification::params::is_automatic(provider, method),
+            connection_required: connection,
+            // Only meaningful when an account is involved: a scope name describes
+            // a permission on a provider, and a manual condition has no provider
+            // to hold one.
+            required_access: match connection {
+                Some(connection) => {
+                    crate::modules::verification::params::required_scopes(provider, method)
+                        .iter()
+                        .map(|scope| {
+                            crate::modules::connections::oauth::describe_scope(connection, scope)
+                                .to_string()
+                        })
+                        .collect()
+                }
+                None => Vec::new(),
+            },
         }
     }
 }
@@ -1077,9 +1119,15 @@ async fn write_requirements(
     for (position, input) in inputs.iter().enumerate() {
         let method = validate_method(&input.method)?;
 
-        // The `(provider, method)` pair is checked against the registry, so a
+        // The `(provider, method)` pair is checked against the catalog, so a
         // Stryde cannot be given a requirement nothing can evaluate.
         lifecycle_provider_check_parts(input.provider, &method)?;
+
+        // The provider owns the shape of its own condition. Validating here rather
+        // than at submission is what keeps an unverifiable Stryde unpublished: a
+        // creator finds out while configuring, not a contributor after working.
+        let params =
+            crate::modules::verification::params::validate(input.provider, &method, &input.params)?;
 
         repo::insert_requirement(
             conn,
@@ -1087,7 +1135,7 @@ async fn write_requirements(
             stryde_id,
             input.provider,
             &method,
-            &input.params,
+            &params,
             input.is_required,
             input.mode,
             position as i32,
@@ -1098,14 +1146,20 @@ async fn write_requirements(
     Ok(())
 }
 
-/// The providers this build can actually evaluate.
+/// Whether this build can check a condition.
 ///
-/// Only `human` in Phase 2: the rest are named in the vocabulary so the stored
-/// value and the registry key are one closed set, but a Stryde that depends on
-/// one would be work nobody can verify. Refusing it at creation is better than
-/// accepting a submission that can never be judged.
-fn supported_providers() -> &'static [VerificationProvider] {
-    &[VerificationProvider::Human]
+/// Answered from the verification catalog, which is the same table the creator's
+/// form is built from. A condition is therefore configurable if and only if
+/// something can evaluate it, and the two cannot drift: there is one list.
+///
+/// Registered unconditionally, including the providers whose OAuth client this
+/// deployment may not have configured. Those are different questions: whether a
+/// *contributor* can connect an account is a deployment decision, while whether a
+/// *condition* exists is a fact about this build. A provider registered only when
+/// configured would make the same Stryde valid on one deployment and invalid on
+/// another, and would refuse a requirement already attached to published work.
+fn supported_providers() -> Vec<VerificationProvider> {
+    crate::modules::verification::registry::default_registry().providers()
 }
 
 fn lifecycle_provider_check(requirement: &Requirement) -> AppResult<()> {
@@ -1113,26 +1167,23 @@ fn lifecycle_provider_check(requirement: &Requirement) -> AppResult<()> {
 }
 
 fn lifecycle_provider_check_parts(provider: VerificationProvider, method: &str) -> AppResult<()> {
+    if crate::modules::verification::params::is_supported(provider, method) {
+        return Ok(());
+    }
+
     if !supported_providers().contains(&provider) {
         return Err(AppError::unprocessable(
             codes::REQUIREMENT_UNSUPPORTED,
-            format!(
-                "StrydeSpot cannot verify `{provider}` requirements yet, so work could never be \
-                 judged against one. Use `human` for now."
-            ),
+            format!("StrydeSpot cannot verify `{provider}` requirements yet."),
         ));
     }
 
-    // A provider accepts a known set of checks. `human` accepts approval;
-    // anything else would be a method nothing implements.
-    if provider == VerificationProvider::Human && method != "manual_approval" {
-        return Err(AppError::field(
-            "method",
-            "A human requirement's method must be `manual_approval`.",
-        ));
-    }
-
-    Ok(())
+    Err(AppError::unprocessable(
+        codes::REQUIREMENT_UNSUPPORTED,
+        format!(
+            "`{provider}` cannot check `{method}`. Choose one of the conditions StrydeSpot offers for it."
+        ),
+    ))
 }
 
 fn validate_method(method: &str) -> AppResult<String> {

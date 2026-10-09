@@ -35,6 +35,33 @@ pub struct Dependencies {
 }
 
 /// Build application state from its dependencies.
+/// The verification engine, built from configuration.
+///
+/// Exposed rather than assembled inside [`assemble`] because the worker needs it
+/// too: verification runs on the queue, so the process that drains the queue has
+/// to be able to construct the same engine the API does.
+pub fn verification_engine(
+    config: &Config,
+    db: Db,
+    cache: Cache,
+    clock: Arc<dyn Clock>,
+) -> Arc<crate::modules::verification::VerificationEngine> {
+    let connections = Arc::new(crate::modules::connections::ConnectionService::new(
+        db.clone(),
+        cache,
+        clock.clone(),
+        config.connections.clone(),
+        config.auth.credential_key.clone(),
+    ));
+
+    Arc::new(crate::modules::verification::VerificationEngine::new(
+        db,
+        crate::modules::verification::registry::default_registry(),
+        connections,
+        clock,
+    ))
+}
+
 pub fn assemble(deps: Dependencies) -> AppState {
     let Dependencies {
         config,
@@ -92,6 +119,20 @@ pub fn assemble(deps: Dependencies) -> AppState {
         crate::modules::submissions::service::SubmissionService::new(db.clone(), clock.clone()),
     );
 
+    // The credential key is passed by value rather than read from config inside
+    // the service, so the service cannot be constructed without one.
+    let connections = Arc::new(crate::modules::connections::ConnectionService::new(
+        db.clone(),
+        cache.clone(),
+        clock.clone(),
+        config.connections.clone(),
+        config.auth.credential_key.clone(),
+    ));
+
+    // One engine, shared with the job registry the caller builds. Two would be
+    // two registries and two connection services doing the same work.
+    let verification = verification_engine(&config, db.clone(), cache.clone(), clock.clone());
+
     AppState::new(
         config,
         db,
@@ -110,6 +151,8 @@ pub fn assemble(deps: Dependencies) -> AppState {
             applications,
             assignments,
             submissions,
+            connections,
+            verification,
         },
     )
 }
@@ -148,15 +191,20 @@ mod tests {
             .connect_lazy(&config.database.url)
             .expect("a valid URL");
 
+        let clock: Arc<dyn Clock> = Arc::new(FixedClock::default());
+        let cache = Cache::connect(&config.redis.url).expect("a valid URL");
+        let email: Arc<dyn crate::platform::email::EmailSender> =
+            Arc::new(LogEmailSender::new("StrydeSpot <no-reply@example.com>"));
+
+        let engine = verification_engine(&config, db.clone(), cache.clone(), clock.clone());
+
         let state = assemble(Dependencies {
             db,
-            cache: Cache::connect(&config.redis.url).expect("a valid URL"),
-            clock: Arc::new(FixedClock::default()),
-            email: Arc::new(LogEmailSender::new("StrydeSpot <no-reply@example.com>")),
+            cache,
+            clock,
+            email: email.clone(),
             events: Arc::new(EventBus::empty()),
-            jobs: Arc::new(crate::workers::build_registry(Arc::new(
-                LogEmailSender::new("StrydeSpot <no-reply@example.com>"),
-            ))),
+            jobs: Arc::new(crate::workers::build_registry(email, engine)),
             config,
         });
 

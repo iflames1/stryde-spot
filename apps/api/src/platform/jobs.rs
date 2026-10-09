@@ -32,6 +32,8 @@ pub enum JobKind {
     SessionReap,
     /// Apply the `expired` transition to Strydes past their deadline.
     StrydeExpire,
+    /// Check a submission's conditions against their providers.
+    VerificationRun,
 }
 
 impl JobKind {
@@ -40,6 +42,7 @@ impl JobKind {
             JobKind::EmailSend => "email.send",
             JobKind::SessionReap => "session.reap",
             JobKind::StrydeExpire => "stryde.expire",
+            JobKind::VerificationRun => "verification.run",
         }
     }
 
@@ -48,6 +51,7 @@ impl JobKind {
             "email.send" => Some(JobKind::EmailSend),
             "session.reap" => Some(JobKind::SessionReap),
             "stryde.expire" => Some(JobKind::StrydeExpire),
+            "verification.run" => Some(JobKind::VerificationRun),
             _ => None,
         }
     }
@@ -449,6 +453,7 @@ mod tests {
             JobKind::EmailSend,
             JobKind::SessionReap,
             JobKind::StrydeExpire,
+            JobKind::VerificationRun,
         ] {
             assert_eq!(JobKind::parse(kind.as_str()), Some(kind));
         }
@@ -463,6 +468,7 @@ mod tests {
             JobKind::EmailSend,
             JobKind::SessionReap,
             JobKind::StrydeExpire,
+            JobKind::VerificationRun,
         ] {
             let name = kind.as_str();
             assert!(name.starts_with(|c: char| c.is_ascii_lowercase()), "{name}");

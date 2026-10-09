@@ -145,6 +145,13 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         tracing::warn!("emails are written to the log and not delivered");
     }
 
+    let verification = bootstrap::verification_engine(
+        &config,
+        database.clone(),
+        cache.clone(),
+        Arc::new(SystemClock),
+    );
+
     let state = bootstrap::assemble(Dependencies {
         config: config.clone(),
         db: database,
@@ -152,7 +159,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         clock: Arc::new(SystemClock),
         email: email_sender.clone(),
         events: Arc::new(events::EventBus::empty()),
-        jobs: Arc::new(workers::build_registry(email_sender)),
+        jobs: Arc::new(workers::build_registry(email_sender, verification)),
     });
 
     let app = router::build(state);
@@ -205,7 +212,13 @@ async fn worker(config: Config) -> anyhow::Result<()> {
     cache.health().await.context("cache is not reachable")?;
 
     let email_sender = build_email_sender(&config)?;
-    let registry = Arc::new(workers::build_registry(email_sender));
+    let verification = bootstrap::verification_engine(
+        &config,
+        database.clone(),
+        cache.clone(),
+        Arc::new(SystemClock),
+    );
+    let registry = Arc::new(workers::build_registry(email_sender, verification));
 
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
 

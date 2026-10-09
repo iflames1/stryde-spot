@@ -110,6 +110,12 @@ mod tests {
             ("API_PUBLIC_URL", "https://api.strydespot.io"),
             ("API_CORS_ORIGINS", "https://strydespot.io"),
             ("EMAIL_PROVIDER", "smtp"),
+            // Production refuses to start without this, because the provider
+            // credentials it protects cannot be recovered if the key changes.
+            (
+                "CREDENTIAL_ENCRYPTION_KEY",
+                "a-production-grade-credential-key-of-its-own",
+            ),
         ]))
         .expect("configuration should load");
 

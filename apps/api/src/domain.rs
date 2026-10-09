@@ -492,6 +492,155 @@ text_enum! {
     }
 }
 
+// ─── Phase 3: connected accounts and verification ─────────────────────────────
+
+text_enum! {
+    /// An external service a contributor can connect for verification.
+    ///
+    /// Deliberately narrower than [`VerificationProvider`]: a provider is
+    /// something that can *judge* evidence, and a connection is something a
+    /// person can *authorise*. They overlap today and need not tomorrow, since a
+    /// provider such as `url` judges a public page and needs no account at all.
+    pub enum ConnectionProvider {
+        Github => "github",
+        X => "x",
+    }
+}
+
+impl ConnectionProvider {
+    /// The name a person recognises.
+    pub fn display_name(&self) -> &'static str {
+        match self {
+            ConnectionProvider::Github => "GitHub",
+            ConnectionProvider::X => "X",
+        }
+    }
+
+    /// What StrydeSpot reads with this connection, in plain language.
+    ///
+    /// Shown to the user before they authorise anything, so the ask is
+    /// legible without reading OAuth scope strings.
+    pub fn access_summary(&self) -> &'static str {
+        match self {
+            ConnectionProvider::Github => {
+                "Repositories, issues and pull requests you can already see. StrydeSpot cannot write to them."
+            }
+            ConnectionProvider::X => {
+                "Posts on your timeline and the posts you interact with. StrydeSpot cannot post for you."
+            }
+        }
+    }
+}
+
+text_enum! {
+    /// Whether a stored authorisation can still be used.
+    pub enum ConnectionStatus {
+        Active => "active",
+        /// The refresh token is gone, so only the user can restore it.
+        Expired => "expired",
+        /// Withdrawn by the user, or refused by the provider.
+        Revoked => "revoked",
+    }
+}
+
+impl ConnectionStatus {
+    /// Whether a check may use this connection.
+    pub fn is_usable(&self) -> bool {
+        matches!(self, ConnectionStatus::Active)
+    }
+}
+
+text_enum! {
+    /// The outcome of one attempt to verify one requirement.
+    ///
+    /// `Inconclusive` is the member that matters. A private repository, an
+    /// expired token or a rate limit is a fact about *us*, not a judgement on the
+    /// contributor's work, and collapsing it into `Failed` would reject work for
+    /// a reason the contributor cannot fix and did not cause.
+    pub enum VerificationStatus {
+        Passed => "passed",
+        Failed => "failed",
+        Inconclusive => "inconclusive",
+        /// A check that has been queued or scheduled a retry.
+        Pending => "pending",
+    }
+}
+
+impl VerificationStatus {
+    /// Whether the result settles the requirement.
+    ///
+    /// Only a settled result contributes to a policy decision; `pending` and
+    /// `inconclusive` hold the submission for another attempt or for a person.
+    pub fn is_settled(&self) -> bool {
+        matches!(
+            self,
+            VerificationStatus::Passed | VerificationStatus::Failed
+        )
+    }
+
+    /// Whether a retry could plausibly produce a different answer.
+    pub fn is_retryable(&self) -> bool {
+        matches!(self, VerificationStatus::Pending)
+    }
+}
+
+text_enum! {
+    /// Why a check did not produce a settled result.
+    ///
+    /// The distinction decides behaviour, not just reporting: `transient` is
+    /// retried, `misconfigured` raises an operational problem and never blames
+    /// the contributor, and `missing_authorization` asks the contributor to
+    /// connect an account.
+    pub enum VerificationFailure {
+        /// A timeout, a rate limit, or a 5xx. Retry.
+        Transient => "transient",
+        /// The provider answered and the answer settles the requirement.
+        Permanent => "permanent",
+        /// Our configuration or credentials are wrong. Never the contributor's.
+        Misconfigured => "misconfigured",
+        /// The contributor has not connected the account this needs.
+        MissingAuthorization => "missing_authorization",
+    }
+}
+
+text_enum! {
+    /// How the individual conditions of a Stryde combine.
+    pub enum RequirementPolicy {
+        /// Every required condition must pass. The default.
+        All => "all",
+        /// At least one required condition must pass.
+        Any => "any",
+    }
+}
+
+text_enum! {
+    /// How much of a submission's verification has been settled.
+    pub enum SubmissionVerification {
+        /// Nothing has been checked. Also the state of a Stryde whose
+        /// requirements need no provider.
+        NotRun => "not_run",
+        /// At least one check is still running or awaiting a retry.
+        Pending => "pending",
+        RequirementsMet => "requirements_met",
+        RequirementsUnmet => "requirements_unmet",
+        /// A person has to decide. Either a check was inconclusive, or a
+        /// requirement is manually judged by design.
+        ManualReview => "manual_review",
+    }
+}
+
+impl SubmissionVerification {
+    /// Whether the engine has finished with this submission.
+    pub fn is_settled(&self) -> bool {
+        matches!(
+            self,
+            SubmissionVerification::RequirementsMet
+                | SubmissionVerification::RequirementsUnmet
+                | SubmissionVerification::ManualReview
+        )
+    }
+}
+
 text_enum! {
     /// A countable thing that happened to a Stryde.
     pub enum ActivityKind {
@@ -725,6 +874,23 @@ mod tests {
                 "completed",
             ],
             "activity_visibility" => &["public", "participants", "private"],
+            "connection_provider" => &["github", "x"],
+            "connection_status" => &["active", "expired", "revoked"],
+            "verification_status" => &["passed", "failed", "inconclusive", "pending"],
+            "verification_failure" => &[
+                "transient",
+                "permanent",
+                "misconfigured",
+                "missing_authorization",
+            ],
+            "requirement_policy" => &["all", "any"],
+            "submission_verification" => &[
+                "not_run",
+                "pending",
+                "requirements_met",
+                "requirements_unmet",
+                "manual_review",
+            ],
             other => panic!("no schema values declared for `{other}`"),
         }
     }
@@ -812,6 +978,30 @@ mod tests {
         assert_matches_schema(
             "activity_kind",
             ActivityKind::ALL.iter().map(|v| v.as_str()),
+        );
+        assert_matches_schema(
+            "connection_provider",
+            ConnectionProvider::ALL.iter().map(|v| v.as_str()),
+        );
+        assert_matches_schema(
+            "connection_status",
+            ConnectionStatus::ALL.iter().map(|v| v.as_str()),
+        );
+        assert_matches_schema(
+            "verification_status",
+            VerificationStatus::ALL.iter().map(|v| v.as_str()),
+        );
+        assert_matches_schema(
+            "verification_failure",
+            VerificationFailure::ALL.iter().map(|v| v.as_str()),
+        );
+        assert_matches_schema(
+            "requirement_policy",
+            RequirementPolicy::ALL.iter().map(|v| v.as_str()),
+        );
+        assert_matches_schema(
+            "submission_verification",
+            SubmissionVerification::ALL.iter().map(|v| v.as_str()),
         );
         assert_matches_schema(
             "activity_visibility",

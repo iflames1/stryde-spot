@@ -64,6 +64,7 @@ pub struct Config {
     pub database: DatabaseConfig,
     pub redis: RedisConfig,
     pub auth: AuthConfig,
+    pub connections: ConnectionsConfig,
     pub email: EmailConfig,
     pub jobs: JobsConfig,
     pub rate_limit: RateLimitConfig,
@@ -117,16 +118,101 @@ pub struct AuthConfig {
     pub refresh_ttl: Duration,
     pub google: GoogleConfig,
     pub siwe: SiweConfig,
+    /// Key material for encrypting stored provider credentials.
+    ///
+    /// Falls back to the JWT secret in development so that a fresh clone runs
+    /// without ceremony; production refuses to start without an explicit value,
+    /// because rotating a signing secret should not silently make every stored
+    /// provider token unreadable.
+    pub credential_key: crate::platform::crypto::CredentialKey,
+}
+
+/// OAuth applications for the providers a contributor can connect.
+///
+/// Each is independent: an operator may configure GitHub and not X, and a
+/// requirement that needs an unconfigured provider is refused at Stryde creation
+/// rather than at submission, when the contributor has already done the work.
+#[derive(Debug, Clone, Default)]
+pub struct ConnectionsConfig {
+    pub github: OAuthClient,
+    pub x: OAuthClient,
+}
+
+impl ConnectionsConfig {
+    /// Which providers this deployment can actually connect.
+    pub fn configured(&self) -> Vec<crate::domain::ConnectionProvider> {
+        let mut providers = Vec::new();
+        if self.github.is_configured() {
+            providers.push(crate::domain::ConnectionProvider::Github);
+        }
+        if self.x.is_configured() {
+            providers.push(crate::domain::ConnectionProvider::X);
+        }
+        providers
+    }
+
+    pub fn for_provider(&self, provider: crate::domain::ConnectionProvider) -> &OAuthClient {
+        match provider {
+            crate::domain::ConnectionProvider::Github => &self.github,
+            crate::domain::ConnectionProvider::X => &self.x,
+        }
+    }
+}
+
+/// One OAuth 2.0 client.
+#[derive(Clone, Default)]
+pub struct OAuthClient {
+    pub client_id: Option<String>,
+    /// Never logged and never returned.
+    pub client_secret: Option<String>,
+    pub redirect_uri: Option<String>,
+}
+
+impl fmt::Debug for OAuthClient {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OAuthClient")
+            .field("client_id", &self.client_id)
+            .field(
+                "client_secret",
+                &self.client_secret.as_ref().map(|_| "[redacted]"),
+            )
+            .field("redirect_uri", &self.redirect_uri)
+            .finish()
+    }
+}
+
+impl OAuthClient {
+    pub fn is_configured(&self) -> bool {
+        self.client_id.is_some() && self.client_secret.is_some() && self.redirect_uri.is_some()
+    }
 }
 
 /// Google OIDC. Absent when the deployment has not configured Google sign-in,
 /// in which case the endpoint reports that the method is unavailable rather
 /// than failing at the redirect.
-#[derive(Debug, Clone, Default)]
+///
+/// `Debug` is written out rather than derived, because `Config` derives it and a
+/// stray `{:?}` on the configuration would otherwise print every client secret in
+/// the process. The client id and redirect URI are not secret and are printed, so
+/// a misconfiguration is still diagnosable from a dump.
+#[derive(Clone, Default)]
 pub struct GoogleConfig {
     pub client_id: Option<String>,
     pub client_secret: Option<String>,
     pub redirect_uri: Option<String>,
+}
+
+impl fmt::Debug for GoogleConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GoogleConfig")
+            .field("client_id", &self.client_id)
+            .field(
+                "client_secret",
+                &self.client_secret.as_ref().map(|_| "[redacted]"),
+            )
+            .field("redirect_uri", &self.redirect_uri)
+            .finish()
+    }
 }
 
 impl GoogleConfig {
@@ -288,6 +374,7 @@ impl Config {
         }
 
         let siwe_domain = host_of(&api.public_url).unwrap_or_else(|| "localhost".to_string());
+        let credential_key = credential_key(&mut src, &jwt_secret, environment);
 
         let auth = AuthConfig {
             jwt_secret,
@@ -301,6 +388,12 @@ impl Config {
                 statement: src.or("SIWE_STATEMENT", "Sign in to StrydeSpot."),
                 nonce_ttl: Duration::from_secs(src.parse_or("SIWE_NONCE_TTL_SECONDS", 300u64)),
             },
+            credential_key,
+        };
+
+        let connections = ConnectionsConfig {
+            github: oauth_client(&mut src, "GITHUB"),
+            x: oauth_client(&mut src, "X"),
         };
 
         let email = EmailConfig {
@@ -336,6 +429,7 @@ impl Config {
             database,
             redis,
             auth,
+            connections,
             email,
             jobs,
             rate_limit,
@@ -349,6 +443,29 @@ impl Config {
         } else {
             Err(ConfigError { errors })
         }
+    }
+
+    /// A development configuration, for tests that need a `Config` and do not
+    /// care what is in it.
+    ///
+    /// Exposed rather than hidden behind `cfg(test)` because it is reachable from
+    /// integration tests too, which are separate crates. It builds no secrets a
+    /// deployment could use, and the values are the ones development already
+    /// defaults to.
+    #[doc(hidden)]
+    pub fn for_tests() -> Config {
+        Config::from_source(EnvSource::from_pairs([
+            (
+                "DATABASE_URL",
+                "postgres://stryde:stryde@localhost:5432/stryde_spot",
+            ),
+            ("REDIS_URL", "redis://localhost:6379"),
+            (
+                "JWT_SECRET",
+                "a-test-secret-that-is-comfortably-longer-than-thirty-two-bytes",
+            ),
+        ]))
+        .expect("a test configuration")
     }
 
     /// Cross-field rules that cannot be checked while reading a single value.
@@ -399,6 +516,67 @@ impl Config {
 
 /// Extract the host (with port, when non-default) from a URL without pulling in
 /// a URL parsing dependency for one call.
+/// Read one OAuth client's three settings.
+///
+/// Partial configuration is an error rather than a silent half-connection: a
+/// GitHub button that fails at GitHub's redirect screen tells the user nothing
+/// and the operator less.
+fn oauth_client(src: &mut EnvSource, prefix: &str) -> OAuthClient {
+    let key = |name: &str| format!("{prefix}_{name}");
+
+    let client = OAuthClient {
+        client_id: src.optional(&key("CLIENT_ID")).filter(|s| !s.is_empty()),
+        client_secret: src
+            .optional(&key("CLIENT_SECRET"))
+            .filter(|s| !s.is_empty()),
+        redirect_uri: src.optional(&key("REDIRECT_URI")).filter(|s| !s.is_empty()),
+    };
+
+    let supplied = [
+        client.client_id.is_some(),
+        client.client_secret.is_some(),
+        client.redirect_uri.is_some(),
+    ]
+    .iter()
+    .filter(|present| **present)
+    .count();
+
+    if supplied != 0 && supplied != 3 {
+        src.push_error(format!(
+            "{prefix}_CLIENT_ID, {prefix}_CLIENT_SECRET and {prefix}_REDIRECT_URI must all be set, or all left empty"
+        ));
+    }
+
+    client
+}
+
+/// Resolve the provider-credential encryption key.
+///
+/// An explicit `CREDENTIAL_ENCRYPTION_KEY` always wins. Without one, development
+/// derives a key from the JWT secret so a fresh clone runs, and production is
+/// refused: deriving from a secret that is expected to rotate would turn a
+/// routine key rotation into a silent loss of every stored provider token.
+fn credential_key(
+    src: &mut EnvSource,
+    jwt_secret: &str,
+    environment: Environment,
+) -> crate::platform::crypto::CredentialKey {
+    match src
+        .optional("CREDENTIAL_ENCRYPTION_KEY")
+        .filter(|value| !value.is_empty())
+    {
+        Some(key) => crate::platform::crypto::CredentialKey::derive(&key),
+        None => {
+            if environment.is_production() {
+                src.push_error(
+                    "CREDENTIAL_ENCRYPTION_KEY must be set in production; stored provider credentials are encrypted with it and cannot be recovered if it changes",
+                );
+            }
+            crate::platform::crypto::CredentialKey::derive(jwt_secret)
+        }
+    }
+}
+
 fn host_of(url: &str) -> Option<String> {
     let rest = url.split_once("://").map(|(_, rest)| rest).unwrap_or(url);
     let authority = rest.split('/').next()?;
@@ -605,6 +783,83 @@ mod tests {
         assert!(joined.contains("localhost"));
         assert!(joined.contains("https"));
         assert!(joined.contains("EMAIL_PROVIDER=log"));
+        assert!(joined.contains("CREDENTIAL_ENCRYPTION_KEY"));
+    }
+
+    #[test]
+    fn production_requires_its_own_credential_key() {
+        // Deriving from the JWT secret would make a routine rotation of the
+        // signing key silently strand every stored provider token, so production
+        // demands a key of its own and says why.
+        let error = Config::from_source(
+            base()
+                .set("ENVIRONMENT", "production")
+                .set(
+                    "JWT_SECRET",
+                    "a-production-grade-secret-that-is-long-enough-to-pass",
+                )
+                .set("API_PUBLIC_URL", "https://api.strydespot.io")
+                .set("API_CORS_ORIGINS", "https://strydespot.io")
+                .set("EMAIL_PROVIDER", "smtp"),
+        )
+        .expect_err("production must not derive a credential key");
+
+        assert!(
+            error
+                .errors
+                .iter()
+                .any(|message| message.contains("CREDENTIAL_ENCRYPTION_KEY")),
+            "{:?}",
+            error.errors
+        );
+    }
+
+    #[test]
+    fn development_runs_without_an_explicit_credential_key() {
+        // A fresh clone must work. The derived key is documented as unsuitable
+        // for production by the check above.
+        let config = Config::from_source(base()).expect("development should load");
+
+        assert_eq!(
+            format!("{:?}", config.auth.credential_key),
+            "CredentialKey([redacted])",
+            "the key must not be printable, even in development"
+        );
+    }
+
+    #[test]
+    fn an_oauth_client_must_be_configured_whole_or_not_at_all() {
+        // Half a client produces a button that fails at the provider's redirect
+        // screen, which tells the user nothing and the operator less.
+        let error = Config::from_source(base().set("GITHUB_CLIENT_ID", "an-id"))
+            .expect_err("a partial client is a configuration error");
+
+        let joined = error.errors.join("\n");
+        assert!(joined.contains("GITHUB_CLIENT_SECRET"), "{joined}");
+        assert!(joined.contains("GITHUB_REDIRECT_URI"), "{joined}");
+    }
+
+    #[test]
+    fn a_fully_configured_oauth_client_is_accepted_and_reported() {
+        let config = Config::from_source(
+            base()
+                .set("GITHUB_CLIENT_ID", "an-id")
+                .set("GITHUB_CLIENT_SECRET", "a-secret")
+                .set("GITHUB_REDIRECT_URI", "http://localhost:8080/cb"),
+        )
+        .expect("a whole client is fine");
+
+        let configured = config.connections.configured();
+        assert_eq!(configured.len(), 1);
+        assert_eq!(configured[0], crate::domain::ConnectionProvider::Github);
+
+        // The line a client secret is never printed must hold in the one place
+        // configuration is dumped.
+        let dump = format!("{config:?}");
+        assert!(
+            !dump.contains("a-secret"),
+            "a client secret must never appear in a configuration dump"
+        );
     }
 
     #[test]
