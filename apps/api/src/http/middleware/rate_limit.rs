@@ -27,6 +27,12 @@ pub enum Class {
     Auth,
     /// Issuing a challenge. Cheap to serve, but abused to exhaust nonces.
     Challenge,
+    /// Maintaining a session by exchanging a refresh token.
+    ///
+    /// Its own class because it is not credential submission: the token is
+    /// already held, and a client refreshes on every page load. Sharing the auth
+    /// budget would sign a person out for using the product.
+    Session,
     Read,
     Write,
 }
@@ -40,6 +46,7 @@ impl Class {
         match self {
             Class::Auth => 10,
             Class::Challenge => 30,
+            Class::Session => 120,
             Class::Read => 300,
             Class::Write => 60,
         }
@@ -47,7 +54,7 @@ impl Class {
 
     pub const fn window(self) -> Duration {
         match self {
-            Class::Auth | Class::Challenge => Duration::from_secs(900),
+            Class::Auth | Class::Challenge | Class::Session => Duration::from_secs(900),
             Class::Read | Class::Write => Duration::from_secs(60),
         }
     }
@@ -56,6 +63,7 @@ impl Class {
         match self {
             Class::Auth => "auth",
             Class::Challenge => "challenge",
+            Class::Session => "session",
             Class::Read => "read",
             Class::Write => "write",
         }
@@ -70,7 +78,9 @@ impl Class {
         let tail = path.rsplit('/').next().unwrap_or("");
 
         match tail {
-            "login" | "register" | "password" | "reset" | "refresh" => Class::Auth,
+            // Refreshing is session maintenance, not credential guessing.
+            "refresh" => Class::Session,
+            "login" | "register" | "password" | "reset" => Class::Auth,
             "challenge" | "verify" => Class::Challenge,
             _ if method == axum::http::Method::GET || method == axum::http::Method::HEAD => {
                 Class::Read
@@ -144,7 +154,6 @@ mod tests {
             "/api/v1/auth/login",
             "/api/v1/auth/register",
             "/api/v1/auth/password/reset",
-            "/api/v1/auth/refresh",
         ] {
             assert_eq!(
                 Class::of(&Method::POST, path),
@@ -152,6 +161,20 @@ mod tests {
                 "{path} must be treated as credential submission"
             );
         }
+    }
+
+    /// Refreshing happens on every page load. Sharing the credential budget would
+    /// sign a signed-in person out for using the product.
+    #[test]
+    fn refreshing_a_session_has_its_own_budget() {
+        assert_eq!(
+            Class::of(&Method::POST, "/api/v1/auth/refresh"),
+            Class::Session
+        );
+        assert!(
+            Class::Session.limit() > Class::Auth.limit(),
+            "session maintenance must not be rationed like guessing a password"
+        );
     }
 
     #[test]
@@ -202,6 +225,7 @@ mod tests {
     fn class_names_are_stable_keys() {
         assert_eq!(Class::Auth.as_str(), "auth");
         assert_eq!(Class::Challenge.as_str(), "challenge");
+        assert_eq!(Class::Session.as_str(), "session");
         assert_eq!(Class::Read.as_str(), "read");
         assert_eq!(Class::Write.as_str(), "write");
     }
