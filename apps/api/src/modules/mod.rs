@@ -12,5 +12,6 @@ pub mod assignments;
 pub mod auth;
 pub mod organizations;
 pub mod strydes;
+pub mod submissions;
 pub mod users;
 pub mod wallets;

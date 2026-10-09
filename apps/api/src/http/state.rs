@@ -32,6 +32,7 @@ pub struct Services {
     pub strydes: Arc<crate::modules::strydes::service::StrydeService>,
     pub applications: Arc<crate::modules::applications::ApplicationService>,
     pub assignments: Arc<crate::modules::assignments::AssignmentService>,
+    pub submissions: Arc<crate::modules::submissions::service::SubmissionService>,
 }
 
 #[derive(Clone)]
@@ -53,6 +54,7 @@ pub struct AppState {
     pub strydes: Arc<crate::modules::strydes::service::StrydeService>,
     pub applications: Arc<crate::modules::applications::ApplicationService>,
     pub assignments: Arc<crate::modules::assignments::AssignmentService>,
+    pub submissions: Arc<crate::modules::submissions::service::SubmissionService>,
 }
 
 impl AppState {
@@ -83,6 +85,7 @@ impl AppState {
             strydes: services.strydes,
             applications: services.applications,
             assignments: services.assignments,
+            submissions: services.submissions,
         }
     }
 

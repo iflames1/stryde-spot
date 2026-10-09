@@ -88,6 +88,9 @@ pub fn assemble(deps: Dependencies) -> AppState {
         db.clone(),
         clock.clone(),
     ));
+    let submissions = Arc::new(
+        crate::modules::submissions::service::SubmissionService::new(db.clone(), clock.clone()),
+    );
 
     AppState::new(
         config,
@@ -106,6 +109,7 @@ pub fn assemble(deps: Dependencies) -> AppState {
             strydes,
             applications,
             assignments,
+            submissions,
         },
     )
 }

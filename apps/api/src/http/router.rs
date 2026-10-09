@@ -94,6 +94,7 @@ fn api_v1() -> Router<AppState> {
 /// Work: discovery is public, everything else needs an account.
 fn stryde_routes() -> Router<AppState> {
     use crate::modules::strydes::http as strydes;
+    use crate::modules::submissions::http as submissions;
 
     Router::new()
         .route("/strydes", get(strydes::search))
@@ -118,6 +119,14 @@ fn stryde_routes() -> Router<AppState> {
         )
         .route("/strydes/{stryde_id}/start", post(strydes::start_work))
         .route("/strydes/{stryde_id}/abandon", post(strydes::abandon_work))
+        .route(
+            "/strydes/{stryde_id}/submissions",
+            get(submissions::list).post(submissions::submit),
+        )
+        .route(
+            "/submissions/{submission_id}/review",
+            post(submissions::review),
+        )
         .route(
             "/applications/{application_id}/accept",
             post(strydes::accept_application),
@@ -333,6 +342,9 @@ async fn list_chains() -> impl IntoResponse {
         crate::modules::strydes::http::create,
         crate::modules::strydes::http::search,
         crate::modules::strydes::http::transition,
+        crate::modules::submissions::http::submit,
+        crate::modules::submissions::http::list,
+        crate::modules::submissions::http::review,
         crate::modules::users::http::get_profile,
         crate::modules::auth::http::register,
         crate::modules::auth::http::verify_email,
@@ -365,6 +377,17 @@ async fn list_chains() -> impl IntoResponse {
         crate::modules::strydes::service::TransitionRequest,
         crate::modules::strydes::domain::Trigger,
         crate::modules::applications::AppliedWith,
+        crate::modules::submissions::SubmissionView,
+        crate::modules::submissions::SubmissionPage,
+        crate::modules::submissions::EvidenceView,
+        crate::modules::submissions::ReviewView,
+        crate::modules::submissions::SubmissionActions,
+        crate::modules::submissions::service::SubmitRequest,
+        crate::modules::submissions::service::EvidenceInput,
+        crate::modules::submissions::service::ReviewRequest,
+        crate::domain::EvidenceKind,
+        crate::domain::ReviewDecision,
+        crate::domain::SubmissionStatus,
         crate::modules::assignments::service::HeldWork,
         crate::modules::users::domain::PublicProfile,
         crate::modules::users::domain::OwnProfile,
