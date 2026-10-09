@@ -33,7 +33,9 @@ export function StrydeApplications({ strydeId }: { strydeId: string }) {
     if (isPending) {
         return (
             <section className="space-y-3">
-                <h2 className="text-sm font-medium">Applicants</h2>
+                <h2 className="text-base font-semibold tracking-[-0.01em]">
+                    Applicants
+                </h2>
                 <Skeleton className="h-20 w-full" />
             </section>
         )
@@ -45,7 +47,7 @@ export function StrydeApplications({ strydeId }: { strydeId: string }) {
 
     return (
         <section className="space-y-3">
-            <h2 className="text-sm font-medium">
+            <h2 className="text-base font-semibold tracking-[-0.01em]">
                 Applicants
                 {pending.length > 0 ? (
                     <span className="ml-2 text-xs font-normal text-muted-foreground">

@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next"
 import { Geist, Geist_Mono } from "next/font/google"
 import { SITE_DESCRIPTION, SITE_NAME, siteOrigin } from "@/lib/seo"
+import { APP_BACKGROUND, APP_BACKGROUND_DARK } from "@/lib/theme"
 import { Providers } from "./providers"
 import { SiteHeader } from "@/components/layout/site-header"
 import { SiteFooter } from "@/components/layout/site-footer"
@@ -31,8 +32,8 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
     themeColor: [
-        { media: "(prefers-color-scheme: light)", color: "#ffffff" },
-        { media: "(prefers-color-scheme: dark)", color: "#0a0a0a" },
+        { media: "(prefers-color-scheme: light)", color: APP_BACKGROUND },
+        { media: "(prefers-color-scheme: dark)", color: APP_BACKGROUND_DARK },
     ],
 }
 

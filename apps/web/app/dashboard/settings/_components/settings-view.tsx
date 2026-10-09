@@ -14,6 +14,7 @@ import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { WalletSignIn } from "@/app/auth/_components/wallet-sign-in"
 import { relativeTime } from "@/lib/format"
+import { ConnectedAccounts } from "./connected-accounts"
 
 /** Account settings: who you are, how you sign in, and the wallets you own. */
 export function SettingsView() {
@@ -24,7 +25,8 @@ export function SettingsView() {
                     Settings
                 </h1>
                 <p className="text-sm text-muted-foreground">
-                    Your account, the ways you sign in, and the wallets you own.
+                    Your account, the ways you sign in, and the accounts you
+                    have connected for verification.
                 </p>
             </header>
 
@@ -32,6 +34,7 @@ export function SettingsView() {
                 <TabsList>
                     <TabsTrigger value="profile">Profile</TabsTrigger>
                     <TabsTrigger value="sign-in">Sign-in methods</TabsTrigger>
+                    <TabsTrigger value="connections">Connected</TabsTrigger>
                     <TabsTrigger value="wallets">Wallets</TabsTrigger>
                     <TabsTrigger value="sessions">Devices</TabsTrigger>
                 </TabsList>
@@ -41,6 +44,9 @@ export function SettingsView() {
                 </TabsContent>
                 <TabsContent value="sign-in" className="pt-6">
                     <IdentitySettings />
+                </TabsContent>
+                <TabsContent value="connections" className="pt-6">
+                    <ConnectedAccounts />
                 </TabsContent>
                 <TabsContent value="wallets" className="pt-6">
                     <WalletSettings />

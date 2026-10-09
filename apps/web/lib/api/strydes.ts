@@ -4,6 +4,9 @@ import { api, buildQuery, type Query } from "./client"
 import type {
     ActivityEntry,
     ApplicationView,
+    ConditionCatalog,
+    ConnectionProvider,
+    ConnectionsResponse,
     EvidenceKind,
     RequirementView,
     ReviewDecision,
@@ -52,6 +55,8 @@ export type CreateStrydeInput = {
     reward_token_address?: string
     reward_currency?: string
     deadline_at?: string
+    /** How the conditions combine. Defaults to requiring all of them. */
+    requirement_policy?: "all" | "any"
     requirements?: RequirementInput[]
 }
 
@@ -243,6 +248,71 @@ export const submissions = {
         api.post<SubmissionView>(
             `/api/v1/submissions/${submissionId}/review`,
             input,
+            { token }
+        ),
+}
+
+// ─── Connected accounts ───────────────────────────────────────────────────────
+
+/**
+ * Accounts connected for verification.
+ *
+ * Not under `auth`, and that separation is the point: `auth.identities` are ways
+ * of signing in, these are permissions to read. A person may have one without the
+ * other, and revoking one must not revoke the other.
+ */
+export const connections = {
+    list: (token: string) =>
+        api.get<ConnectionsResponse>("/api/v1/me/connections", { token }),
+
+    /**
+     * Begin connecting an account.
+     *
+     * Returns where to send the browser rather than redirecting, so the caller can
+     * open a popup and keep the reader where they were.
+     *
+     * `scopes` requests permissions beyond the defaults, which is how a Stryde
+     * that needs to read a private repository asks for exactly that and nothing
+     * more.
+     */
+    start: (provider: ConnectionProvider, token: string, scopes?: string[]) =>
+        api.post<{ authorize_url: string; state: string }>(
+            `/api/v1/me/connections/${provider}/start${buildQuery({
+                scopes: scopes?.join(","),
+            })}`,
+            {},
+            { token }
+        ),
+
+    unlink: (provider: ConnectionProvider, token: string) =>
+        api.delete<void>(`/api/v1/me/connections/${provider}`, { token }),
+}
+
+// ─── Verification ─────────────────────────────────────────────────────────────
+
+export const verification = {
+    /**
+     * Every condition a creator can configure.
+     *
+     * Public, because a contributor deciding whether to take work on needs to
+     * understand what will be asked of them and that should not need an account.
+     * Fetched rather than hard-coded: the catalog is the same table creation
+     * validates against, so the form can only offer what can be checked.
+     */
+    conditions: (options?: { signal?: AbortSignal }) =>
+        api.get<ConditionCatalog>("/api/v1/verification/conditions", options),
+
+    /**
+     * Run a submission's checks again.
+     *
+     * For a condition that was `inconclusive` because a provider was briefly
+     * unavailable. A failed condition is not re-run into a pass: the work itself
+     * has to change, which means a new revision.
+     */
+    reverify: (submissionId: string, token: string) =>
+        api.post<SubmissionView>(
+            `/api/v1/submissions/${submissionId}/verify`,
+            {},
             { token }
         ),
 }

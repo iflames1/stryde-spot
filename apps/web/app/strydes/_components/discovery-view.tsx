@@ -89,7 +89,7 @@ export function DiscoveryView() {
                 )
             ) : (
                 <>
-                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
                         {results.map((stryde) => (
                             <StrydeCard key={stryde.id} stryde={stryde} />
                         ))}
@@ -107,11 +107,9 @@ export function DiscoveryView() {
                         </div>
                     ) : (
                         <p className="pt-2 text-center text-xs text-muted-foreground">
-                            That is all{" "}
                             {results.length === 1
-                                ? "the one"
-                                : `the ${results.length}`}{" "}
-                            Strydes matching those filters.
+                                ? "That is the only Stryde matching those filters."
+                                : `That is all ${results.length} Strydes matching those filters.`}
                         </p>
                     )}
                 </>

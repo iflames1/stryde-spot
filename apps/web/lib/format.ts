@@ -148,7 +148,7 @@ export function deadlineLabel(iso: string | null): string | null {
 export function submissionStatusLabel(status: SubmissionStatus): string {
     switch (status) {
         case "submitted":
-            return "Awaiting review"
+            return "Waiting on a decision"
         case "changes_requested":
             return "Changes requested"
         case "approved":

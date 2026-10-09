@@ -74,7 +74,9 @@ export function ProjectView({ id }: { id: string }) {
 
             {data.description ? (
                 <section className="max-w-2xl space-y-2">
-                    <h2 className="text-sm font-medium">About</h2>
+                    <h2 className="text-base font-semibold tracking-[-0.01em]">
+                        About
+                    </h2>
                     <div className="text-sm whitespace-pre-wrap text-muted-foreground">
                         {data.description}
                     </div>
@@ -83,7 +85,7 @@ export function ProjectView({ id }: { id: string }) {
 
             <section className="space-y-4">
                 <div className="flex items-end justify-between gap-4">
-                    <h2 className="text-sm font-medium">
+                    <h2 className="text-base font-semibold tracking-[-0.01em]">
                         Open work
                         {work.length > 0 ? (
                             <span className="ml-2 font-normal text-muted-foreground">

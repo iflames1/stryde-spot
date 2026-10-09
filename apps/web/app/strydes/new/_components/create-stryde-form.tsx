@@ -25,6 +25,12 @@ import {
 } from "@/components/ui/select"
 import { EmptyState } from "@/components/states/empty"
 import { ButtonLink } from "@/components/ui/button-link"
+import {
+    VerificationComposer,
+    toRequirements,
+    type DraftCondition,
+    type Policy,
+} from "./verification-composer"
 
 /**
  * Publishing work.
@@ -56,6 +62,11 @@ export function CreateStrydeForm() {
     )
     const [rewardCurrency, setRewardCurrency] = useState("USD")
     const [errors, setErrors] = useState<Record<string, string>>({})
+
+    // Verification is its own step, because it is what a creator is most likely
+    // to get wrong and what a contributor is most affected by.
+    const [conditions, setConditions] = useState<DraftCondition[]>([])
+    const [policy, setPolicy] = useState<Policy>("all")
 
     // Every project the viewer can administer, gathered from the organizations
     // they belong to.
@@ -142,17 +153,13 @@ export function CreateStrydeForm() {
                     }
                 }
 
-                // One human check, because it is the only provider this build
-                // can evaluate. Offering the others would create work that can
-                // never be judged.
-                input.requirements = [
-                    {
-                        provider: "human",
-                        method: "manual_approval",
-                        is_required: true,
-                        mode: "manual",
-                    },
-                ]
+                // Whatever the composer assembled. The API validates it
+                // against the same catalog the form was built from, so a
+                // misconfigured condition is refused while creating the Stryde
+                // rather than at submission, when somebody has already done the
+                // work.
+                input.requirements = toRequirements(conditions)
+                input.requirement_policy = policy
 
                 create.mutate(input)
             }}
@@ -376,11 +383,13 @@ export function CreateStrydeForm() {
                 )}
             </fieldset>
 
-            <p className="rounded-lg border border-border bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
-                Submissions are reviewed by a person in this release. Nothing
-                can be published without at least one requirement, so what
-                finishing this means is always stated.
-            </p>
+            <VerificationComposer
+                conditions={conditions}
+                policy={policy}
+                onConditionsChange={setConditions}
+                onPolicyChange={setPolicy}
+                errors={errors}
+            />
 
             {errors.form ? (
                 <p className="text-sm text-destructive" role="alert">

@@ -1,36 +1,38 @@
 import type { Metadata } from "next"
+import Link from "next/link"
 import { SITE_DESCRIPTION, SITE_NAME } from "@/lib/seo"
-import { RecentWork } from "./_components/recent-work"
+import { Reveal } from "@/components/reveal"
 import { ButtonLink } from "@/components/ui/button-link"
+import { HeroBoard } from "./_components/hero-board"
+import { RecentWork } from "./_components/recent-work"
+import { VerificationPreview } from "./_components/verification-preview"
 
 export const metadata: Metadata = {
-    title: `${SITE_NAME} — where ecosystem work gets done`,
+    title: `${SITE_NAME} - where ecosystem work gets done`,
     description: SITE_DESCRIPTION,
 }
 
 /**
  * The landing page.
  *
- * Its job is to explain what this is and get somebody into the work, so the
- * real listings are on it rather than a screenshot of them. Everything below is
- * readable without an account.
+ * Asymmetric rather than centred: the headline takes the left two thirds and the
+ * live board takes the right, so the first thing a visitor reads is a claim and
+ * the second thing they see is the claim being true. The board is real listings
+ * from the API, which is the only kind of visual this page needs.
  */
 export default function HomePage() {
     return (
         <div className="mx-auto max-w-6xl px-4">
-            <section className="border-b border-border py-16 sm:py-24">
-                <div className="max-w-2xl">
-                    <h1 className="text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
-                        Where BOT Chain ecosystem work gets done.
+            <section className="grid gap-12 pt-16 pb-20 lg:grid-cols-[1.15fr_1fr] lg:items-center lg:gap-16 lg:pt-20">
+                <div>
+                    <h1 className="text-4xl font-semibold tracking-[-0.03em] text-balance sm:text-5xl lg:text-[3.5rem] lg:leading-[1.05]">
+                        Ecosystem work, from open call to paid.
                     </h1>
 
-                    <p className="mt-4 text-base text-pretty text-muted-foreground">
-                        StrydeSpot is where work is discovered, funded, built,
-                        verified and paid. Every piece of work — a task, a
-                        grant, a challenge, a milestone — is a{" "}
-                        <span className="text-foreground">Stryde</span>, with
-                        explicitly stated requirements so it is clear what
-                        finishing it means.
+                    <p className="mt-6 max-w-[52ch] text-base text-pretty text-muted-foreground sm:text-lg">
+                        Every piece of work on StrydeSpot is a Stryde: a reward,
+                        and requirements that state exactly what finishing it
+                        means.
                     </p>
 
                     <div className="mt-8 flex flex-wrap items-center gap-3">
@@ -42,25 +44,29 @@ export default function HomePage() {
                             variant="outline"
                             size="lg"
                         >
-                            Offer work
+                            Post work
                         </ButtonLink>
                     </div>
 
-                    <p className="mt-4 text-sm text-muted-foreground">
+                    <p className="mt-5 text-sm text-muted-foreground">
                         Browsing needs no account and no wallet.
                     </p>
                 </div>
+
+                <Reveal delay={80}>
+                    <HeroBoard />
+                </Reveal>
             </section>
 
-            <HowItWorks />
+            <Lifecycle />
 
-            <section className="border-t border-border py-14">
-                <div className="mb-6 flex items-end justify-between gap-4">
+            <section className="border-t border-border py-16">
+                <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
                     <div>
-                        <h2 className="text-lg font-semibold tracking-tight">
+                        <h2 className="text-2xl font-semibold tracking-[-0.02em]">
                             Open work
                         </h2>
-                        <p className="text-sm text-muted-foreground">
+                        <p className="mt-1.5 text-sm text-muted-foreground">
                             The most recent Strydes accepting contributors.
                         </p>
                     </div>
@@ -70,59 +76,101 @@ export default function HomePage() {
                     </ButtonLink>
                 </div>
 
-                <RecentWork />
+                <Reveal>
+                    <RecentWork />
+                </Reveal>
             </section>
+
+            <VerificationPreview />
         </div>
     )
 }
 
-const STEPS = [
+/**
+ * The pipeline, as a sequence rather than a row of cards.
+ *
+ * A four-across grid of equal boxes is the layout every product reaches for and
+ * it flattens a sequence into a set. This is a sequence: each step is ready only
+ * after the one above it, and the connector line is the argument.
+ */
+const PIPELINE = [
     {
-        title: "Discover",
-        body: "Browse open work across every project on the network, and read exactly what a Stryde requires before you take it on.",
+        name: "Discovered",
+        body: "Work is published against a project, with a reward and requirements anybody can read before committing to it.",
     },
     {
-        title: "Take it on",
-        body: "Claim work directly, or apply when a project wants to choose. Your dashboard tracks every Stryde you hold.",
+        name: "Claimed",
+        body: "A contributor takes it on directly, or applies and is chosen. Responsibility moves from the project to a person.",
     },
     {
-        title: "Deliver",
-        body: "Submit work with evidence attached to each requirement, and revise in place if a reviewer asks for changes.",
+        name: "Built",
+        body: "Work is delivered with evidence attached to the requirements it is meant to satisfy, and can be revised.",
     },
     {
-        title: "Get paid",
-        body: "Approved work moves to settlement on BOT Chain, with the whole history recorded and auditable.",
+        name: "Verified",
+        body: "Each requirement is checked: automatically where a provider can see it, by a person where one has to decide.",
+    },
+    {
+        name: "Paid",
+        body: "Approved work is settled on BOT Chain, with the whole history recorded and auditable.",
     },
 ]
 
-function HowItWorks() {
+function Lifecycle() {
     return (
-        <section className="border-b border-border py-14">
-            <h2 className="text-lg font-semibold tracking-tight">
-                How it works
+        <section className="border-t border-border py-16">
+            <h2 className="text-2xl font-semibold tracking-[-0.02em]">
+                What happens to a Stryde
             </h2>
-            <p className="mt-1 text-sm text-muted-foreground">
-                From discovery to payment, with the state of the work visible at
-                every step.
+            <p className="mt-1.5 max-w-[60ch] text-sm text-muted-foreground">
+                The state of the work is visible the whole way down, so a
+                contributor always knows what is happening and what is expected
+                next.
             </p>
 
-            <ol className="mt-8 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
-                {STEPS.map((step, index) => (
-                    <li key={step.title} className="space-y-2">
-                        <div className="flex items-center gap-2">
-                            <span className="flex size-6 items-center justify-center rounded-full border border-border text-xs text-muted-foreground tabular-nums">
-                                {index + 1}
-                            </span>
-                            <span className="text-sm font-medium">
-                                {step.title}
-                            </span>
-                        </div>
-                        <p className="text-sm text-muted-foreground">
+            <ol className="mt-10 space-y-0">
+                {PIPELINE.map((step, index) => (
+                    <li
+                        key={step.name}
+                        className="relative grid gap-1 pb-8 pl-10 last:pb-0 sm:grid-cols-[10rem_1fr] sm:gap-6"
+                    >
+                        {/* The connector runs to the next step and stops at the
+                            last one, because nothing follows it. */}
+                        {index < PIPELINE.length - 1 ? (
+                            <span
+                                aria-hidden
+                                className="absolute top-6 bottom-0 left-[0.6875rem] w-px bg-border"
+                            />
+                        ) : null}
+
+                        <span
+                            aria-hidden
+                            data-numeric
+                            className="absolute top-0 left-0 flex size-6 items-center justify-center rounded-full border border-border bg-background text-xs font-medium text-muted-foreground"
+                        >
+                            {index + 1}
+                        </span>
+
+                        <span className="text-sm font-medium sm:pt-0.5">
+                            {step.name}
+                        </span>
+                        <span className="max-w-[65ch] text-sm text-muted-foreground">
                             {step.body}
-                        </p>
+                        </span>
                     </li>
                 ))}
             </ol>
+
+            <p className="mt-8 text-sm text-muted-foreground">
+                Already building something on BOT Chain?{" "}
+                <Link
+                    href="/auth/sign-up"
+                    className="font-medium text-foreground underline decoration-border underline-offset-4 transition-colors hover:decoration-foreground"
+                >
+                    Post work
+                </Link>
+                .
+            </p>
         </section>
     )
 }
