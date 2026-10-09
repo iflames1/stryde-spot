@@ -9,4 +9,5 @@ pub mod email;
 pub mod events;
 pub mod ids;
 pub mod jobs;
+pub mod pagination;
 pub mod request;

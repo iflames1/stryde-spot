@@ -11,6 +11,14 @@ use crate::config::DatabaseConfig;
 /// The database handle passed to repositories.
 pub type Db = PgPool;
 
+/// A single connection, borrowed from the pool or from a transaction.
+///
+/// Repositories take `&mut PgConnection` rather than the pool so that the same
+/// function works inside a transaction and outside one. A repository that could
+/// only take a pool would force every multi-statement operation to either
+/// abandon atomicity or reimplement the query.
+pub type Conn = sqlx::PgConnection;
+
 /// Connect and verify the connection actually works.
 ///
 /// A pool that is created lazily would let the process start with an unreachable

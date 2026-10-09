@@ -7,12 +7,32 @@
 use std::sync::Arc;
 
 use crate::config::Config;
+use crate::modules::auth::AuthService;
+use crate::modules::auth::tokens::TokenIssuer;
+use crate::modules::organizations::OrganizationService;
+use crate::modules::users::UserService;
+use crate::modules::wallets::WalletService;
 use crate::platform::cache::Cache;
 use crate::platform::clock::Clock;
 use crate::platform::db::Db;
 use crate::platform::email::EmailSender;
 use crate::platform::events::EventBus;
 use crate::platform::jobs::JobRegistry;
+
+/// The service graph, kept separate from [`AppState`] so construction happens in
+/// one place rather than being repeated by every entry point.
+pub struct Services {
+    /// Held separately from the auth service because the request extractor
+    /// verifies tokens before any service is involved.
+    pub tokens: Arc<TokenIssuer>,
+    pub auth: Arc<AuthService>,
+    pub users: Arc<UserService>,
+    pub wallets: Arc<WalletService>,
+    pub organizations: Arc<OrganizationService>,
+    pub strydes: Arc<crate::modules::strydes::service::StrydeService>,
+    pub applications: Arc<crate::modules::applications::ApplicationService>,
+    pub assignments: Arc<crate::modules::assignments::AssignmentService>,
+}
 
 #[derive(Clone)]
 pub struct AppState {
@@ -24,10 +44,19 @@ pub struct AppState {
     pub email: Arc<dyn EmailSender>,
     pub events: Arc<EventBus>,
     pub jobs: Arc<JobRegistry>,
+
+    pub tokens: Arc<TokenIssuer>,
+    pub auth: Arc<AuthService>,
+    pub users: Arc<UserService>,
+    pub wallets: Arc<WalletService>,
+    pub organizations: Arc<OrganizationService>,
+    pub strydes: Arc<crate::modules::strydes::service::StrydeService>,
+    pub applications: Arc<crate::modules::applications::ApplicationService>,
+    pub assignments: Arc<crate::modules::assignments::AssignmentService>,
 }
 
 impl AppState {
-    /// Assemble state from its parts.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         config: Arc<Config>,
         db: Db,
@@ -36,6 +65,7 @@ impl AppState {
         email: Arc<dyn EmailSender>,
         events: Arc<EventBus>,
         jobs: Arc<JobRegistry>,
+        services: Services,
     ) -> Self {
         Self {
             config,
@@ -45,6 +75,14 @@ impl AppState {
             email,
             events,
             jobs,
+            tokens: services.tokens,
+            auth: services.auth,
+            users: services.users,
+            wallets: services.wallets,
+            organizations: services.organizations,
+            strydes: services.strydes,
+            applications: services.applications,
+            assignments: services.assignments,
         }
     }
 

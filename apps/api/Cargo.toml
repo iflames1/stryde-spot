@@ -16,21 +16,23 @@ dotenvy = "0.15.7"
 futures = "0.3.34"
 getrandom = "0.4.3"
 hex = "0.4.3"
-jsonwebtoken = "11.1.0"
+jsonwebtoken = { version = "11.1.0", features = ["rust_crypto"] }
 parking_lot = "0.12.5"
 redis = { version = "1.7.1", features = ["tokio-comp", "connection-manager"] }
-reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["form", "json", "rustls"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 sha2 = "0.11.0"
+siwe = "0.6.1"
 sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "uuid", "chrono", "macros", "migrate", "json"] }
 thiserror = "2.0.21"
+time = { version = "0.3.55", features = ["formatting", "parsing", "macros"] }
 tokio = { version = "1.53.2", features = ["full"] }
 tower = "0.5.3"
 tower-http = { version = "0.7.1", features = ["cors", "trace", "limit", "request-id"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt", "json"] }
-utoipa = "6.0.0"
+utoipa = { version = "6.0.0", features = ["uuid", "chrono"] }
 utoipa-scalar = "0.4.0"
 uuid = { version = "1.27.0", features = ["serde", "v4", "v7"] }
 

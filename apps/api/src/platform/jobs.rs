@@ -105,7 +105,10 @@ pub async fn enqueue(conn: &mut PgConnection, draft: JobDraft) -> sqlx::Result<O
         r#"
         INSERT INTO background_jobs (id, kind, payload, run_at, max_attempts, idempotency_key)
         VALUES ($1, $2, $3, COALESCE($4, now()), $5, $6)
-        ON CONFLICT (idempotency_key) DO NOTHING
+        -- The predicate has to be restated, because the unique index is partial
+        -- and Postgres cannot infer a partial index from the column alone. A
+        -- plain column reference matches no constraint and the insert fails.
+        ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
         "#,
     )
     .bind(id)

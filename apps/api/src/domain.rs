@@ -209,6 +209,9 @@ text_enum! {
     pub enum StrydeStatus {
         Draft => "draft",
         Open => "open",
+        /// Published but not accepting contributors. An owner who wants to stop
+        /// new claims without cancelling the work.
+        Paused => "paused",
         Assigned => "assigned",
         InProgress => "in_progress",
         Submitted => "submitted",
@@ -244,6 +247,9 @@ impl StrydeStatus {
     }
 
     /// Whether contributors may take this Stryde on.
+    ///
+    /// A paused Stryde is published but closed to new work, which is the whole
+    /// distinction between `paused` and `open`.
     pub fn accepts_new_work(&self) -> bool {
         matches!(self, StrydeStatus::Open)
     }
@@ -257,6 +263,7 @@ impl StrydeStatus {
         match value {
             "draft" => Ok(StrydeStatus::Draft),
             "open" => Ok(StrydeStatus::Open),
+            "paused" => Ok(StrydeStatus::Paused),
             "assigned" => Ok(StrydeStatus::Assigned),
             "in_progress" => Ok(StrydeStatus::InProgress),
             "submitted" => Ok(StrydeStatus::Submitted),
@@ -353,10 +360,240 @@ text_enum! {
     }
 }
 
+// ─── Phase 2: participation, delivery, review ─────────────────────────────────
+
+text_enum! {
+    /// Where an application stands.
+    ///
+    /// `withdrawn` is deliberately distinct from `rejected`: a contributor
+    /// changing their mind is not a judgement on them, and the two should not be
+    /// conflated in a contributor's history.
+    pub enum ApplicationStatus {
+        Pending => "pending",
+        Accepted => "accepted",
+        Rejected => "rejected",
+        Withdrawn => "withdrawn",
+    }
+}
+
+impl ApplicationStatus {
+    /// Whether this application still occupies the contributor's one live slot
+    /// on a Stryde.
+    pub fn is_live(&self) -> bool {
+        matches!(
+            self,
+            ApplicationStatus::Pending | ApplicationStatus::Accepted
+        )
+    }
+
+    pub fn is_decided(&self) -> bool {
+        matches!(
+            self,
+            ApplicationStatus::Accepted | ApplicationStatus::Rejected
+        )
+    }
+}
+
+text_enum! {
+    /// Whether a contribution is still expected.
+    pub enum AssignmentStatus {
+        Active => "active",
+        /// The work was approved and finished.
+        Completed => "completed",
+        /// The contributor gave the work back, or an administrator took it back.
+        Abandoned => "abandoned",
+    }
+}
+
+text_enum! {
+    /// How a contributor came to hold the work.
+    ///
+    /// Kept because the difference is operationally meaningful: a claim bypassed
+    /// a review of intent, an accepted application did not.
+    pub enum AssignmentOrigin {
+        Claim => "claim",
+        Application => "application",
+        /// Placed by an administrator, for `invited` Strydes.
+        Direct => "direct",
+    }
+}
+
+text_enum! {
+    /// The state of one submission revision.
+    pub enum SubmissionStatus {
+        /// Awaiting a decision. At most one revision is in this state at a time.
+        Submitted => "submitted",
+        ChangesRequested => "changes_requested",
+        Approved => "approved",
+        Rejected => "rejected",
+        /// Replaced by a later revision without being reviewed. Only possible
+        /// when the contributor withdrew it before a decision.
+        Superseded => "superseded",
+    }
+}
+
+impl SubmissionStatus {
+    /// Whether a reviewer still has to act on this revision.
+    pub fn awaits_decision(&self) -> bool {
+        matches!(self, SubmissionStatus::Submitted)
+    }
+
+    /// Whether the contributor may open a new revision from it.
+    pub fn may_resubmit(&self) -> bool {
+        matches!(self, SubmissionStatus::ChangesRequested)
+    }
+}
+
+text_enum! {
+    /// A reviewer's decision on a submission revision.
+    pub enum ReviewDecision {
+        Approved => "approved",
+        Rejected => "rejected",
+        ChangesRequested => "changes_requested",
+    }
+}
+
+impl ReviewDecision {
+    /// Whether the decision requires the reviewer to explain themselves.
+    ///
+    /// Mirrors the `reviews_negative_decision_explains` constraint, so a request
+    /// is rejected with a field error rather than by the database.
+    pub fn requires_comment(&self) -> bool {
+        matches!(
+            self,
+            ReviewDecision::Rejected | ReviewDecision::ChangesRequested
+        )
+    }
+
+    /// The status the reviewed submission moves to.
+    pub fn resulting_submission_status(&self) -> SubmissionStatus {
+        match self {
+            ReviewDecision::Approved => SubmissionStatus::Approved,
+            ReviewDecision::Rejected => SubmissionStatus::Rejected,
+            ReviewDecision::ChangesRequested => SubmissionStatus::ChangesRequested,
+        }
+    }
+}
+
+text_enum! {
+    /// What shape a piece of evidence is.
+    ///
+    /// Deliberately general. Nothing here is provider-specific: `github_pr` and
+    /// `onchain_tx` are shapes of artefact, not integrations. A verification
+    /// provider reads this and the payload beside it.
+    pub enum EvidenceKind {
+        /// Evidence that is the text itself.
+        Text => "text",
+        Url => "url",
+        File => "file",
+        OnchainTx => "onchain_tx",
+        ApiResponse => "api_response",
+        GithubPr => "github_pr",
+    }
+}
+
+text_enum! {
+    /// A countable thing that happened to a Stryde.
+    pub enum ActivityKind {
+        Created => "created",
+        Updated => "updated",
+        Published => "published",
+        Paused => "paused",
+        Resumed => "resumed",
+        Cancelled => "cancelled",
+        Expired => "expired",
+        Relisted => "relisted",
+        Applied => "applied",
+        ApplicationAccepted => "application_accepted",
+        ApplicationRejected => "application_rejected",
+        ApplicationWithdrawn => "application_withdrawn",
+        Assigned => "assigned",
+        Unassigned => "unassigned",
+        Started => "started",
+        Submitted => "submitted",
+        ChangesRequested => "changes_requested",
+        Rejected => "rejected",
+        Approved => "approved",
+        Disputed => "disputed",
+        Completed => "completed",
+    }
+}
+
+impl ActivityKind {
+    /// The default audience for this kind of activity.
+    ///
+    /// The default is explicit rather than left to each call site, because the
+    /// cost of getting it wrong is private data on a public page.
+    pub fn default_visibility(&self) -> ActivityVisibility {
+        match self {
+            // Public: the shape of the work is public information, even when the
+            // people involved are not named.
+            ActivityKind::Created
+            | ActivityKind::Updated
+            | ActivityKind::Published
+            | ActivityKind::Paused
+            | ActivityKind::Resumed
+            | ActivityKind::Cancelled
+            | ActivityKind::Expired
+            | ActivityKind::Relisted
+            | ActivityKind::Completed => ActivityVisibility::Public,
+
+            // Participants: who applied, who was chosen, who is working. Visible
+            // to the owner and the contributor, not to the open internet. An
+            // application is between the applicant and the owner.
+            ActivityKind::Applied
+            | ActivityKind::ApplicationAccepted
+            | ActivityKind::ApplicationRejected
+            | ActivityKind::ApplicationWithdrawn
+            | ActivityKind::Assigned
+            | ActivityKind::Unassigned
+            | ActivityKind::Started
+            | ActivityKind::Submitted
+            | ActivityKind::ChangesRequested
+            | ActivityKind::Rejected
+            | ActivityKind::Approved
+            | ActivityKind::Disputed => ActivityVisibility::Participants,
+        }
+    }
+
+    /// Whether this kind behaves like a lifecycle transition, so the timeline
+    /// reader can label it consistently.
+    pub fn is_transition(&self) -> bool {
+        !matches!(
+            self,
+            ActivityKind::Created
+                | ActivityKind::Updated
+                | ActivityKind::Applied
+                | ActivityKind::ApplicationWithdrawn
+        )
+    }
+}
+
+text_enum! {
+    /// Who may see an activity entry.
+    pub enum ActivityVisibility {
+        Public => "public",
+        /// The owner and the contributor involved.
+        Participants => "participants",
+        /// The owning organization only.
+        Private => "private",
+    }
+}
+
+impl ActivityVisibility {
+    /// Whether an anonymous visitor may see it.
+    pub fn is_public(&self) -> bool {
+        matches!(self, ActivityVisibility::Public)
+    }
+}
+
 text_enum! {
     /// Why a session ended.
     pub enum RevokeReason {
         Logout => "logout",
+        /// Superseded by a newer refresh token in the same family. Kept rather
+        /// than deleted so that a replay is detectable.
+        Rotated => "rotated",
         /// A rotated refresh token was replayed, which means it was copied.
         ReuseDetected => "reuse_detected",
         PasswordChanged => "password_changed",
@@ -403,6 +640,7 @@ mod tests {
             "stryde_status" => &[
                 "draft",
                 "open",
+                "paused",
                 "assigned",
                 "in_progress",
                 "submitted",
@@ -435,6 +673,7 @@ mod tests {
             "requirement_mode" => &["automatic", "manual", "hybrid"],
             "revoke_reason" => &[
                 "logout",
+                "rotated",
                 "reuse_detected",
                 "password_changed",
                 "admin",
@@ -443,6 +682,49 @@ mod tests {
             "verification_token_purpose" => {
                 &["email_verification", "password_reset", "email_change"]
             }
+            "application_status" => &["pending", "accepted", "rejected", "withdrawn"],
+            "assignment_status" => &["active", "completed", "abandoned"],
+            "assignment_origin" => &["claim", "application", "direct"],
+            "submission_status" => &[
+                "submitted",
+                "changes_requested",
+                "approved",
+                "rejected",
+                "superseded",
+            ],
+            "review_decision" => &["approved", "rejected", "changes_requested"],
+            "evidence_kind" => &[
+                "text",
+                "url",
+                "file",
+                "onchain_tx",
+                "api_response",
+                "github_pr",
+            ],
+            "activity_kind" => &[
+                "created",
+                "updated",
+                "published",
+                "paused",
+                "resumed",
+                "cancelled",
+                "expired",
+                "relisted",
+                "applied",
+                "application_accepted",
+                "application_rejected",
+                "application_withdrawn",
+                "assigned",
+                "unassigned",
+                "started",
+                "submitted",
+                "changes_requested",
+                "rejected",
+                "approved",
+                "disputed",
+                "completed",
+            ],
+            "activity_visibility" => &["public", "participants", "private"],
             other => panic!("no schema values declared for `{other}`"),
         }
     }
@@ -502,6 +784,38 @@ mod tests {
         assert_matches_schema(
             "verification_token_purpose",
             VerificationTokenPurpose::ALL.iter().map(|v| v.as_str()),
+        );
+        assert_matches_schema(
+            "application_status",
+            ApplicationStatus::ALL.iter().map(|v| v.as_str()),
+        );
+        assert_matches_schema(
+            "assignment_status",
+            AssignmentStatus::ALL.iter().map(|v| v.as_str()),
+        );
+        assert_matches_schema(
+            "assignment_origin",
+            AssignmentOrigin::ALL.iter().map(|v| v.as_str()),
+        );
+        assert_matches_schema(
+            "submission_status",
+            SubmissionStatus::ALL.iter().map(|v| v.as_str()),
+        );
+        assert_matches_schema(
+            "review_decision",
+            ReviewDecision::ALL.iter().map(|v| v.as_str()),
+        );
+        assert_matches_schema(
+            "evidence_kind",
+            EvidenceKind::ALL.iter().map(|v| v.as_str()),
+        );
+        assert_matches_schema(
+            "activity_kind",
+            ActivityKind::ALL.iter().map(|v| v.as_str()),
+        );
+        assert_matches_schema(
+            "activity_visibility",
+            ActivityVisibility::ALL.iter().map(|v| v.as_str()),
         );
     }
 
@@ -610,6 +924,97 @@ mod tests {
         assert!(UserStatus::Active.is_active());
         assert!(!UserStatus::Suspended.is_active());
         assert!(!UserStatus::Deactivated.is_active());
+    }
+
+    #[test]
+    fn a_withdrawn_application_is_not_a_rejection() {
+        // A contributor changing their mind should not read as a judgement on
+        // them anywhere the history is shown.
+        assert!(!ApplicationStatus::Withdrawn.is_decided());
+        assert!(ApplicationStatus::Rejected.is_decided());
+        assert!(!ApplicationStatus::Withdrawn.is_live());
+        assert!(ApplicationStatus::Pending.is_live());
+        assert!(ApplicationStatus::Accepted.is_live());
+    }
+
+    #[test]
+    fn a_negative_review_decision_must_explain_itself() {
+        // Mirrors the `reviews_negative_decision_explains` constraint, so the
+        // service can reject the request with a field error rather than letting
+        // the database raise it.
+        assert!(!ReviewDecision::Approved.requires_comment());
+        assert!(ReviewDecision::Rejected.requires_comment());
+        assert!(ReviewDecision::ChangesRequested.requires_comment());
+    }
+
+    #[test]
+    fn each_review_decision_maps_to_the_submission_state_it_produces() {
+        assert_eq!(
+            ReviewDecision::Approved.resulting_submission_status(),
+            SubmissionStatus::Approved
+        );
+        assert_eq!(
+            ReviewDecision::Rejected.resulting_submission_status(),
+            SubmissionStatus::Rejected
+        );
+        assert_eq!(
+            ReviewDecision::ChangesRequested.resulting_submission_status(),
+            SubmissionStatus::ChangesRequested
+        );
+    }
+
+    #[test]
+    fn only_a_change_request_invites_a_resubmission() {
+        assert!(SubmissionStatus::ChangesRequested.may_resubmit());
+        assert!(!SubmissionStatus::Rejected.may_resubmit());
+        assert!(!SubmissionStatus::Approved.may_resubmit());
+        assert!(SubmissionStatus::Submitted.awaits_decision());
+        assert!(!SubmissionStatus::Superseded.awaits_decision());
+    }
+
+    /// The default audience matters because the cost of getting it wrong is
+    /// private data on a public page.
+    #[test]
+    fn activity_about_people_defaults_to_participants_only() {
+        for kind in [
+            ActivityKind::Applied,
+            ActivityKind::Assigned,
+            ActivityKind::Submitted,
+            ActivityKind::Approved,
+            ActivityKind::Rejected,
+        ] {
+            assert_eq!(
+                kind.default_visibility(),
+                ActivityVisibility::Participants,
+                "{kind} names people and must not default to public"
+            );
+            assert!(!kind.default_visibility().is_public());
+        }
+    }
+
+    #[test]
+    fn activity_about_the_work_itself_is_public() {
+        for kind in [
+            ActivityKind::Created,
+            ActivityKind::Published,
+            ActivityKind::Paused,
+            ActivityKind::Resumed,
+            ActivityKind::Cancelled,
+            ActivityKind::Completed,
+        ] {
+            assert!(
+                kind.default_visibility().is_public(),
+                "{kind} describes the work, which is public information"
+            );
+        }
+    }
+
+    #[test]
+    fn creating_and_applying_are_not_treated_as_transitions() {
+        assert!(!ActivityKind::Created.is_transition());
+        assert!(!ActivityKind::Applied.is_transition());
+        assert!(ActivityKind::Published.is_transition());
+        assert!(ActivityKind::Approved.is_transition());
     }
 
     #[test]

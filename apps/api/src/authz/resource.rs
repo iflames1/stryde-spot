@@ -81,16 +81,29 @@ pub struct StrydeView {
     pub created_by: Uuid,
     pub assignee_user_id: Option<Uuid>,
     pub visibility: Visibility,
+    /// Whether the work has been published.
+    ///
+    /// Distinct from `visibility`, and the distinction is the point: visibility
+    /// decides whether a Stryde appears in a *listing*, while publication decides
+    /// whether it may be *read at all*. A draft is private; an unlisted Stryde is
+    /// reachable by anyone holding the link, which is what "unlisted" means.
+    pub published: bool,
     /// True while the definition may still be edited.
     pub editable: bool,
-    /// True while a contributor may take the work on.
+    /// True while a contributor may take the work on themselves. False in
+    /// approval-required and invited modes, where intent has to be reviewed.
     pub claimable: bool,
+    /// True while a contributor may express interest. Wider than `claimable`:
+    /// every published Stryde accepts applications, only an open one accepts a
+    /// claim.
+    pub applicable: bool,
     /// True once a reward is owed. Gates `PaymentRelease`.
     pub reward_owed: bool,
 }
 
 impl StrydeView {
-    pub fn is_public(&self) -> bool {
+    /// Whether this appears in a public listing.
+    pub fn is_listed(&self) -> bool {
         matches!(self.visibility, Visibility::Public)
     }
 
@@ -111,8 +124,10 @@ mod tests {
             created_by: Uuid::now_v7(),
             assignee_user_id: None,
             visibility: Visibility::Public,
+            published: false,
             editable: true,
             claimable: false,
+            applicable: false,
             reward_owed: false,
         }
     }
@@ -154,6 +169,19 @@ mod tests {
     }
 
     #[test]
+    fn a_stryde_can_be_applicable_without_being_claimable() {
+        let mut stryde = a_stryde();
+        stryde.claimable = false;
+        stryde.applicable = true;
+
+        assert!(
+            !stryde.claimable,
+            "approval-required work is not self-claimable"
+        );
+        assert!(stryde.applicable, "but it still accepts applications");
+    }
+
+    #[test]
     fn an_assignment_is_recognised_by_user() {
         let assignee = Uuid::now_v7();
         let stryde = StrydeView {
@@ -166,11 +194,18 @@ mod tests {
     }
 
     #[test]
-    fn visibility_is_read_from_the_view() {
+    fn listing_and_publication_are_different_questions() {
         let mut stryde = a_stryde();
-        assert!(stryde.is_public());
+        assert!(stryde.is_listed());
 
         stryde.visibility = Visibility::Unlisted;
-        assert!(!stryde.is_public());
+        assert!(
+            !stryde.is_listed(),
+            "unlisted work does not appear in a listing"
+        );
+
+        // But an unlisted Stryde that is published is still readable by link.
+        stryde.published = true;
+        assert!(stryde.published);
     }
 }

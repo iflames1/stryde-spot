@@ -12,7 +12,7 @@ use axum::Router;
 use axum::extract::State;
 use axum::http::{HeaderValue, Method, header};
 use axum::response::IntoResponse;
-use axum::routing::get;
+use axum::routing::{delete, get, patch, post};
 use serde::Serialize;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::trace::TraceLayer;
@@ -83,8 +83,162 @@ fn health_routes() -> Router<AppState> {
 
 fn api_v1() -> Router<AppState> {
     Router::new()
+        .merge(metadata_routes())
+        .merge(auth_routes())
+        .merge(account_routes())
+        .merge(user_routes())
+        .merge(organization_routes())
+        .merge(stryde_routes())
+}
+
+/// Work: discovery is public, everything else needs an account.
+fn stryde_routes() -> Router<AppState> {
+    use crate::modules::strydes::http as strydes;
+
+    Router::new()
+        .route("/strydes", get(strydes::search))
+        .route(
+            "/strydes/{stryde_id}",
+            get(strydes::get).patch(strydes::update),
+        )
+        .route(
+            "/strydes/{stryde_id}/transitions",
+            post(strydes::transition),
+        )
+        .route(
+            "/strydes/{stryde_id}/requirements",
+            get(strydes::requirements),
+        )
+        .route("/strydes/{stryde_id}/timeline", get(strydes::timeline))
+        .route("/strydes/{stryde_id}/apply", post(strydes::apply))
+        .route("/strydes/{stryde_id}/claim", post(strydes::claim))
+        .route(
+            "/strydes/{stryde_id}/applications",
+            get(strydes::list_applications),
+        )
+        .route("/strydes/{stryde_id}/start", post(strydes::start_work))
+        .route("/strydes/{stryde_id}/abandon", post(strydes::abandon_work))
+        .route(
+            "/applications/{application_id}/accept",
+            post(strydes::accept_application),
+        )
+        .route(
+            "/applications/{application_id}/reject",
+            post(strydes::reject_application),
+        )
+        .route(
+            "/applications/{application_id}/withdraw",
+            post(strydes::withdraw_application),
+        )
+        .route("/me/applications", get(strydes::my_applications))
+        .route("/me/work", get(strydes::my_work))
+        .route(
+            "/projects/{project_id}/strydes",
+            get(strydes::for_project).post(strydes::create),
+        )
+}
+
+fn metadata_routes() -> Router<AppState> {
+    Router::new()
         .route("/chains", get(list_chains))
         .route("/openapi.json", get(openapi))
+}
+
+/// Sign-in. Rate limited as its own class, because credential submission and a
+/// Stryde list are not the same kind of request.
+fn auth_routes() -> Router<AppState> {
+    use crate::modules::auth::http as auth;
+
+    Router::new()
+        .route("/auth/register", post(auth::register))
+        .route("/auth/verify-email", post(auth::verify_email))
+        .route("/auth/login", post(auth::login))
+        .route("/auth/refresh", post(auth::refresh))
+        .route("/auth/logout", post(auth::logout))
+        .route("/auth/password/forgot", post(auth::forgot_password))
+        .route("/auth/password/reset", post(auth::reset_password))
+        .route("/auth/wallet/challenge", post(auth::wallet_challenge))
+        .route("/auth/wallet/verify", post(auth::wallet_verify))
+        .route("/auth/google/start", get(auth::google_start))
+        .route("/auth/google/callback", get(auth::google_callback))
+}
+
+/// The signed-in user's own account.
+fn account_routes() -> Router<AppState> {
+    use crate::modules::auth::http as auth;
+
+    Router::new()
+        .route("/me", get(auth::me).patch(auth::update_me))
+        .route(
+            "/me/sessions",
+            get(auth::list_sessions).delete(auth::revoke_all_sessions),
+        )
+        .route("/me/sessions/{session_id}", delete(auth::revoke_session))
+        .route("/me/identities", get(auth::list_identities))
+        .route(
+            "/me/identities/{identity_id}",
+            delete(auth::unlink_identity),
+        )
+        .route("/me/wallets", get(auth::list_wallets))
+        .route(
+            "/me/wallets/link/challenge",
+            post(auth::link_wallet_challenge),
+        )
+        .route("/me/wallets/link/verify", post(auth::link_wallet_verify))
+        .route("/me/wallets/{wallet_id}", delete(auth::remove_wallet))
+        .route(
+            "/me/wallets/{wallet_id}/primary",
+            post(auth::set_primary_wallet),
+        )
+}
+
+fn user_routes() -> Router<AppState> {
+    Router::new().route(
+        "/users/{handle}",
+        get(crate::modules::users::http::get_profile),
+    )
+}
+
+fn organization_routes() -> Router<AppState> {
+    use crate::modules::organizations::http as orgs;
+
+    Router::new()
+        .route("/organizations", post(orgs::create_organization))
+        .route("/me/organizations", get(orgs::my_organizations))
+        .route("/organizations/{reference}", get(orgs::get_organization))
+        .route(
+            "/organizations/{reference}/update",
+            patch(orgs::update_organization),
+        )
+        .route(
+            "/organizations/{reference}/archive",
+            post(orgs::archive_organization),
+        )
+        .route(
+            "/organizations/{reference}/members",
+            get(orgs::list_members).post(orgs::add_member),
+        )
+        .route(
+            "/organizations/{reference}/members/{user_id}",
+            delete(orgs::remove_member),
+        )
+        .route(
+            "/organizations/{reference}/members/{user_id}/role",
+            patch(orgs::change_member_role),
+        )
+        .route(
+            "/organizations/{reference}/projects",
+            post(orgs::create_project),
+        )
+        .route("/projects", get(orgs::list_projects))
+        .route(
+            "/projects/{project_id}",
+            get(orgs::get_project).patch(orgs::update_project),
+        )
+        .route(
+            "/projects/{project_id}/archive",
+            post(orgs::archive_project),
+        )
 }
 
 /// The interactive reference.
@@ -174,7 +328,17 @@ async fn list_chains() -> impl IntoResponse {
                        consume it too. Errors follow RFC 9457 and carry a stable machine-readable `code`.",
         version = "1.0.0"
     ),
-    paths(list_chains),
+    paths(
+        list_chains,
+        crate::modules::strydes::http::create,
+        crate::modules::strydes::http::search,
+        crate::modules::strydes::http::transition,
+        crate::modules::users::http::get_profile,
+        crate::modules::auth::http::register,
+        crate::modules::auth::http::verify_email,
+        crate::modules::auth::http::login,
+        crate::modules::auth::http::wallet_challenge,
+    ),
     components(schemas(
         Chain,
         crate::http::chains::NativeCurrency,
@@ -190,6 +354,24 @@ async fn list_chains() -> impl IntoResponse {
         crate::domain::RequirementMode,
         crate::domain::OrgRole,
         crate::domain::PlatformRole,
+        crate::modules::strydes::service::StrydeViewFull,
+        crate::modules::strydes::service::StrydeSummary,
+        crate::modules::strydes::service::StrydePage,
+        crate::modules::strydes::service::RewardView,
+        crate::modules::strydes::service::ViewerState,
+        crate::modules::strydes::service::RequirementView,
+        crate::modules::strydes::service::CreateStrydeRequest,
+        crate::modules::strydes::service::RequirementInput,
+        crate::modules::strydes::service::TransitionRequest,
+        crate::modules::strydes::domain::Trigger,
+        crate::modules::applications::AppliedWith,
+        crate::modules::assignments::service::HeldWork,
+        crate::modules::users::domain::PublicProfile,
+        crate::modules::users::domain::OwnProfile,
+        crate::modules::auth::domain::SessionResponse,
+        crate::modules::auth::domain::RegisterResponse,
+        crate::modules::auth::domain::WalletChallengeResponse,
+        crate::platform::pagination::Page,
     ))
 )]
 pub struct ApiDoc;

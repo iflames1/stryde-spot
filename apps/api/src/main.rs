@@ -15,7 +15,8 @@ use std::sync::Arc;
 
 use anyhow::Context as _;
 use stryde_api::config::Config;
-use stryde_api::http::{AppState, router};
+use stryde_api::http::bootstrap::{self, Dependencies};
+use stryde_api::http::router;
 use stryde_api::platform::{cache::Cache, clock::SystemClock, db, email, events, jobs};
 use stryde_api::{telemetry, workers};
 
@@ -110,9 +111,7 @@ async fn connect(config: &Config) -> anyhow::Result<(db::Db, Cache)> {
         .await
         .context("connecting to the database")?;
 
-    let cache = Cache::connect(&config.redis.url)
-        .await
-        .context("connecting to the cache")?;
+    let cache = Cache::connect(&config.redis.url).context("configuring the cache")?;
 
     Ok((database, cache))
 }
@@ -136,20 +135,25 @@ async fn serve(config: Config) -> anyhow::Result<()> {
             .context("applying migrations")?;
     }
 
+    // Prove the cache is reachable now. The connection is lazy, so without this
+    // a deploy with an unreachable Redis would look healthy until the first
+    // sign-in attempt.
+    cache.health().await.context("the cache is not reachable")?;
+
     let email_sender = build_email_sender(&config)?;
     if config.email.provider == stryde_api::config::EmailProvider::Log {
         tracing::warn!("emails are written to the log and not delivered");
     }
 
-    let state = AppState::new(
-        config.clone(),
-        database,
+    let state = bootstrap::assemble(Dependencies {
+        config: config.clone(),
+        db: database,
         cache,
-        Arc::new(SystemClock),
-        email_sender.clone(),
-        Arc::new(events::EventBus::empty()),
-        Arc::new(workers::build_registry(email_sender)),
-    );
+        clock: Arc::new(SystemClock),
+        email: email_sender.clone(),
+        events: Arc::new(events::EventBus::empty()),
+        jobs: Arc::new(workers::build_registry(email_sender)),
+    });
 
     let app = router::build(state);
     let address = config.api.socket_addr();

@@ -13,6 +13,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use stryde_api::config::{Config, EnvSource};
 use stryde_api::error::codes;
+use stryde_api::http::bootstrap::{self, Dependencies};
 use stryde_api::http::{AppState, router};
 use stryde_api::platform::cache::Cache;
 use stryde_api::platform::clock::SystemClock;
@@ -52,21 +53,22 @@ async fn state() -> AppState {
     let database = db::connect(&config.database)
         .await
         .expect("the database must be reachable");
-    let cache = Cache::connect(&config.redis.url)
-        .await
-        .expect("the cache must be reachable");
+    let cache = Cache::connect(&config.redis.url).expect("a valid cache URL");
+    // The connection is lazy, so the integration suite proves it is genuinely
+    // reachable rather than merely configured.
+    cache.health().await.expect("the cache must be reachable");
 
     let email = Arc::new(LogEmailSender::new(config.email.from.clone()));
 
-    AppState::new(
+    bootstrap::assemble(Dependencies {
         config,
-        database,
+        db: database,
         cache,
-        Arc::new(SystemClock),
-        email.clone(),
-        Arc::new(EventBus::empty()),
-        Arc::new(workers::build_registry(email)),
-    )
+        clock: Arc::new(SystemClock),
+        email: email.clone(),
+        events: Arc::new(EventBus::empty()),
+        jobs: Arc::new(workers::build_registry(email)),
+    })
 }
 
 async fn get(state: &AppState, path: &str) -> axum::response::Response {
