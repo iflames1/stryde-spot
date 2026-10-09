@@ -271,12 +271,38 @@ fn authorize_user(
             "Expiry is applied by the scheduler, not by users.",
         )),
 
+        // The contributor who delivered the work, and the people who judge it.
+        // Not a public read: what somebody submitted, and what a reviewer said
+        // about it, is between them and the organization that owes the reward.
+        Action::SubmissionRead => {
+            if let Some(view) = resource.as_stryde()
+                && view.is_assigned_to(user_id)
+            {
+                return Ok(());
+            }
+            require_org_admin(resource, ctx)
+        }
+
         // ── Phase 2 ───────────────────────────────────────────────────────────
         //
         // A dedicated reviewer grant does not exist yet. Until it does, deciding
         // a review is an organization administrator's job. This is a documented
         // default, not a hidden rule: see `docs/architecture/authorization.md`.
-        Action::ReviewDecide => require_org_admin(resource, ctx),
+        Action::ReviewDecide => {
+            // Nobody decides their own work, however senior they are. Checked
+            // before the role, because the reason a contributor is refused is
+            // that they are the contributor — not that the organization is short
+            // an administrator.
+            if let Some(view) = resource.as_stryde()
+                && view.is_assigned_to(user_id)
+            {
+                return Err(AppError::forbidden(
+                    codes::FORBIDDEN,
+                    "You cannot review your own submission.",
+                ));
+            }
+            require_org_admin(resource, ctx)
+        }
 
         // Settling a reward is never the contributor's decision, and never the
         // reviewer's. It belongs to the organization that owes it.
@@ -769,6 +795,32 @@ mod tests {
                 assigned_stryde.clone(),
                 true,
             ),
+            // Delivered work is readable by the contributor who delivered it and
+            // by the people who judge it, and by nobody else.
+            (
+                User::Assignee,
+                Action::SubmissionRead,
+                assigned_stryde.clone(),
+                true,
+            ),
+            (
+                User::Admin,
+                Action::SubmissionRead,
+                assigned_stryde.clone(),
+                true,
+            ),
+            (
+                User::Member,
+                Action::SubmissionRead,
+                assigned_stryde.clone(),
+                false,
+            ),
+            (
+                User::Outsider,
+                Action::SubmissionRead,
+                assigned_stryde.clone(),
+                false,
+            ),
             // The contributor may abandon their own assignment.
             (
                 User::Assignee,
@@ -1125,5 +1177,35 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Nobody decides their own work. The contributor here is an organization
+    /// owner, so the role would permit the decision and only the self-review
+    /// check stands between them and approving themselves.
+    #[test]
+    fn an_owner_cannot_review_their_own_submission() {
+        let f = Fixture::new();
+
+        let held = f.stryde(|view| {
+            view.assignee_user_id = Some(f.owner);
+        });
+
+        // The same owner, an administrator, is allowed on somebody else's work.
+        let someone_elses = f.stryde(|view| {
+            view.assignee_user_id = Some(f.assignee);
+        });
+
+        assert!(
+            f.check(User::Owner, Action::ReviewDecide, someone_elses)
+                .is_ok(),
+            "an owner must still be able to review a contributor's work"
+        );
+
+        let error = f
+            .check(User::Owner, Action::ReviewDecide, held)
+            .expect_err("a contributor must not review their own submission");
+
+        assert_eq!(error.status(), StatusCode::FORBIDDEN);
+        assert_eq!(error.code(), codes::FORBIDDEN);
     }
 }

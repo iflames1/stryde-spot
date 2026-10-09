@@ -88,6 +88,13 @@ pub struct ViewerState {
     pub is_assignee: bool,
     /// Whether this viewer has a live application.
     pub has_applied: bool,
+    /// Whether this viewer may decide the work delivered against this Stryde.
+    ///
+    /// Present so the interface can offer the review panel and the submission
+    /// history to the two audiences entitled to them, without asking the API and
+    /// being refused. A contributor holding the work is refused here too, by the
+    /// policy rather than by a rule restated in the client.
+    pub can_review: bool,
 }
 
 impl StrydeViewFull {
@@ -171,6 +178,7 @@ impl StrydeViewFull {
                 can_publish: allowed(Action::StrydePublish),
                 is_assignee,
                 has_applied,
+                can_review: allowed(Action::ReviewDecide),
             },
             available_triggers,
         }
@@ -549,7 +557,41 @@ impl StrydeService {
     ) -> AppResult<StrydeViewFull> {
         let mut tx = self.db.begin().await?;
 
-        let row = repo::lock_for_update(&mut tx, stryde_id)
+        self.apply_trigger_within(
+            &mut tx,
+            actor,
+            stryde_id,
+            trigger,
+            expected_version,
+            note,
+            assignee,
+        )
+        .await?;
+
+        tx.commit().await?;
+
+        self.view_by_id(actor, stryde_id).await
+    }
+
+    /// The transition, inside a transaction the caller owns.
+    ///
+    /// Split out from `apply_trigger_inner` so a change that has a cause outside
+    /// the Stryde's own row can be written with its effect. Submitting work is
+    /// the case that matters: the submission and the status it produces have to
+    /// commit together, or a revision exists on a Stryde that still says
+    /// `in_progress` and neither a reviewer nor a contributor can act on it.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn apply_trigger_within(
+        &self,
+        conn: &mut Conn,
+        actor: &Actor,
+        stryde_id: Uuid,
+        trigger: Trigger,
+        expected_version: Option<i32>,
+        note: Option<String>,
+        assignee: Option<Uuid>,
+    ) -> AppResult<()> {
+        let row = repo::lock_for_update(conn, stryde_id)
             .await?
             .ok_or_else(|| AppError::not_found("No such Stryde."))?;
 
@@ -560,19 +602,18 @@ impl StrydeService {
         if let Some(expected) = expected_version
             && row.stryde.version != expected
         {
-            tx.rollback().await?;
             return Err(version_conflict());
         }
 
         let version = row.stryde.version;
 
-        let context = organizations::authz_context(&mut tx, actor, row.organization_id).await?;
+        let context = organizations::authz_context(conn, actor, row.organization_id).await?;
 
         // Named `current_assignee` rather than `assignee`, because the parameter
         // above carries the contributor whose assignment is being closed. A
         // same-named local would shadow it and silently close whichever
         // assignment happened to be active instead of the one asked for.
-        let current_assignee = self.assignee_of(&mut tx, stryde_id).await?;
+        let current_assignee = self.assignee_of(conn, stryde_id).await?;
         let viewer = actor.acting_user();
 
         let resource = resource_of(
@@ -595,11 +636,11 @@ impl StrydeService {
         // Two transitions carry a precondition the state machine cannot express,
         // because it is about rows other than the Stryde.
         if trigger == Trigger::Publish {
-            self.assert_publishable(&mut tx, stryde_id).await?;
+            self.assert_publishable(conn, stryde_id).await?;
         }
 
         if matches!(trigger, Trigger::Submit | Trigger::Resubmit) {
-            self.assert_work_attached(&mut tx, stryde_id).await?;
+            self.assert_work_attached(conn, stryde_id).await?;
         }
 
         let facts = TransitionFacts::new(row.stryde.has_reward(), row.stryde.application_mode);
@@ -608,7 +649,7 @@ impl StrydeService {
             .map_err(|error: TransitionError| error.into_app_error(stryde_id))?;
 
         let updated = repo::apply_transition(
-            &mut tx,
+            conn,
             stryde_id,
             version,
             applied.to,
@@ -622,7 +663,7 @@ impl StrydeService {
         match trigger {
             Trigger::Assign | Trigger::Claim => {
                 crate::modules::assignments::service::record_assignment(
-                    &mut tx,
+                    conn,
                     &row,
                     actor,
                     self.clock.now(),
@@ -634,7 +675,7 @@ impl StrydeService {
                 // multi-slot Stryde keeps its other contributors.
                 Some(user_id) => {
                     crate::modules::assignments::service::close_one(
-                        &mut tx,
+                        conn,
                         stryde_id,
                         user_id,
                         crate::domain::AssignmentStatus::Abandoned,
@@ -643,7 +684,7 @@ impl StrydeService {
                 }
                 None => {
                     crate::modules::assignments::service::close_assignment(
-                        &mut tx,
+                        conn,
                         stryde_id,
                         crate::domain::AssignmentStatus::Abandoned,
                     )
@@ -652,7 +693,7 @@ impl StrydeService {
             },
             Trigger::Complete => {
                 crate::modules::assignments::service::close_assignment(
-                    &mut tx,
+                    conn,
                     stryde_id,
                     crate::domain::AssignmentStatus::Completed,
                 )
@@ -665,7 +706,7 @@ impl StrydeService {
         let summary = describe_transition(trigger, note.as_deref());
 
         activity::record(
-            &mut tx,
+            conn,
             stryde_id,
             kind,
             actor,
@@ -679,7 +720,7 @@ impl StrydeService {
         .await?;
 
         append_event(
-            &mut tx,
+            conn,
             match trigger {
                 Trigger::Publish | Trigger::Relist => EventType::StrydePublished,
                 Trigger::Cancel | Trigger::ResolveAgainst => EventType::StrydeCancelled,
@@ -696,9 +737,7 @@ impl StrydeService {
         )
         .await?;
 
-        tx.commit().await?;
-
-        self.view_by_id(actor, stryde_id).await
+        Ok(())
     }
 
     /// Refuse to submit a Stryde with no work attached to it.
@@ -1010,7 +1049,10 @@ impl StrydeService {
 }
 
 /// Build the authorization resource for a Stryde row.
-fn resource_of(row: &StrydeRow, actor: &Actor, is_assignee: bool) -> Resource {
+/// The Stryde facts the policy consults, for a caller that has just locked the
+/// row. Shared because a Stryde is authorized about from more than one module,
+/// and a second copy of this mapping is a second place for it to drift.
+pub(crate) fn resource_of(row: &StrydeRow, actor: &Actor, is_assignee: bool) -> Resource {
     Resource::Stryde(Box::new(StrydeView {
         id: row.stryde.id,
         project_id: row.stryde.project_id,

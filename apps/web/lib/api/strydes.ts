@@ -4,9 +4,13 @@ import { api, buildQuery, type Query } from "./client"
 import type {
     ActivityEntry,
     ApplicationView,
+    EvidenceKind,
     RequirementView,
+    ReviewDecision,
     StrydePage,
     StrydeView,
+    SubmissionPage,
+    SubmissionView,
     Trigger,
 } from "./types"
 
@@ -170,3 +174,75 @@ export const myWork = (token: string) =>
     api.get<{ data: import("./types").HeldWork[] }>("/api/v1/me/work", {
         token,
     })
+
+// ─── Delivery and review ──────────────────────────────────────────────────────
+
+export type EvidenceInput = {
+    requirement_id?: string | null
+    kind: EvidenceKind
+    label?: string | null
+    uri?: string | null
+    payload?: Record<string, unknown>
+}
+
+export type SubmitWorkInput = {
+    summary: string
+    content?: string | null
+    evidence?: EvidenceInput[]
+}
+
+export type ReviewInput = {
+    decision: ReviewDecision
+    comment?: string | null
+}
+
+/**
+ * Delivering work, and deciding it.
+ *
+ * Not under `strydes` because the review path is addressed by submission rather
+ * than by Stryde: a decision is about one revision, and the Stryde's status is a
+ * consequence of it rather than the thing being changed.
+ */
+export const submissions = {
+    /**
+     * Deliver work against a Stryde.
+     *
+     * The same call serves a first submission and a resubmission. Which one it is
+     * follows from the Stryde's status, so nothing here asks the caller to know.
+     */
+    submit: (strydeId: string, input: SubmitWorkInput, token: string) =>
+        api.post<SubmissionView>(
+            `/api/v1/strydes/${strydeId}/submissions`,
+            input,
+            { token }
+        ),
+
+    /**
+     * Every revision delivered against a Stryde, newest first.
+     *
+     * Refused for anyone who is neither the contributor nor a reviewer, so the
+     * caller has to have decided to show this before asking.
+     */
+    list: (
+        strydeId: string,
+        options?: {
+            token?: string | null
+            limit?: number
+            signal?: AbortSignal
+        }
+    ) =>
+        api.get<SubmissionPage>(
+            `/api/v1/strydes/${strydeId}/submissions${buildQuery({
+                limit: options?.limit,
+            })}`,
+            options
+        ),
+
+    /** Record a decision on one revision. */
+    review: (submissionId: string, input: ReviewInput, token: string) =>
+        api.post<SubmissionView>(
+            `/api/v1/submissions/${submissionId}/review`,
+            input,
+            { token }
+        ),
+}

@@ -57,6 +57,12 @@ pub enum Action {
     // ── Phase 2, declared so the matrix is complete ───────────────────────────
     StrydeApply,
     SubmissionCreate,
+    /// Reading the work delivered against a Stryde.
+    ///
+    /// Not a browsable read and deliberately not in `is_read()`: submissions and
+    /// the decisions on them are visible to the contributor who made them and to
+    /// the people who judge them, and to nobody else.
+    SubmissionRead,
     ReviewDecide,
     PaymentRelease,
     DisputeRaise,
@@ -104,6 +110,7 @@ impl Action {
 
             Action::StrydeApply => "stryde.apply",
             Action::SubmissionCreate => "submission.create",
+            Action::SubmissionRead => "submission.read",
             Action::ReviewDecide => "review.decide",
             Action::PaymentRelease => "payment.release",
             Action::DisputeRaise => "dispute.raise",
@@ -190,6 +197,7 @@ pub const ALL: &[Action] = &[
     Action::StrydeExpire,
     Action::StrydeApply,
     Action::SubmissionCreate,
+    Action::SubmissionRead,
     Action::ReviewDecide,
     Action::PaymentRelease,
     Action::DisputeRaise,

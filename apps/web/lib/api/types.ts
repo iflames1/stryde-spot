@@ -89,6 +89,8 @@ export type ViewerState = {
     can_publish: boolean
     is_assignee: boolean
     has_applied: boolean
+    /** Whether this viewer may decide the work delivered against this Stryde. */
+    can_review: boolean
 }
 
 export type StrydeView = {
@@ -304,4 +306,62 @@ export type ProblemDetails = {
     instance?: string
     request_id?: string
     errors?: { field: string; message: string }[]
+}
+
+// ─── Delivery and review ──────────────────────────────────────────────────────
+
+export type SubmissionStatus =
+    "submitted" | "changes_requested" | "approved" | "rejected" | "superseded"
+
+export type ReviewDecision = "approved" | "rejected" | "changes_requested"
+
+/**
+ * What shape a piece of evidence is.
+ *
+ * Deliberately general: a GitHub pull request and an on-chain transaction are
+ * shapes of artefact, not integrations, and adding a verifier that reads them
+ * does not change this list.
+ */
+export type EvidenceKind =
+    "text" | "url" | "file" | "onchain_tx" | "api_response" | "github_pr"
+
+export type EvidenceView = {
+    id: string
+    requirement_id: string | null
+    kind: EvidenceKind
+    label: string | null
+    uri: string | null
+    payload: Record<string, unknown>
+    created_at: string
+}
+
+export type ReviewView = {
+    id: string
+    decision: ReviewDecision
+    comment: string | null
+    reviewer_user_id: string | null
+    reviewer_handle: string | null
+    reviewer_display_name: string | null
+    created_at: string
+}
+
+/** One revision of delivered work. */
+export type SubmissionView = {
+    id: string
+    stryde_id: string
+    revision: number
+    submitted_by: string
+    submitted_by_handle: string | null
+    summary: string
+    content: string | null
+    status: SubmissionStatus
+    created_at: string
+    evidence: EvidenceView[]
+    review: ReviewView | null
+    actions: { can_review: boolean }
+}
+
+export type SubmissionPage = {
+    data: SubmissionView[]
+    page: Page
 }

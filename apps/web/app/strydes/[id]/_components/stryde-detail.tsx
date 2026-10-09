@@ -1,5 +1,6 @@
 "use client"
 
+import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { strydes } from "@/lib/api"
 import { useAuthToken } from "@/stores/auth-store"
@@ -11,6 +12,8 @@ import { StrydeActions } from "./stryde-actions"
 import { StrydeTimeline } from "./stryde-timeline"
 import { StrydeAside } from "./stryde-aside"
 import { StrydeApplications } from "./stryde-applications"
+import { StrydeSubmissions } from "./stryde-submissions"
+import { SubmitWorkDialog } from "./stryde-submit-form"
 
 /**
  * One Stryde.
@@ -22,6 +25,7 @@ import { StrydeApplications } from "./stryde-applications"
  */
 export function StrydeDetail({ id }: { id: string }) {
     const token = useAuthToken()
+    const [submitting, setSubmitting] = useState(false)
 
     const {
         data: stryde,
@@ -49,12 +53,25 @@ export function StrydeDetail({ id }: { id: string }) {
     if (error)
         return <ErrorState error={error} onRetry={() => void refetch()} />
 
+    // Delivered work is between the contributor and the reviewers. The API
+    // refuses the history to anyone else, so asking for it on behalf of a
+    // visitor would be a request made to be refused.
+    const seesSubmissions =
+        stryde.viewer.is_assignee || stryde.viewer.can_review
+
     return (
         <div className="grid gap-8 lg:grid-cols-[1fr_320px]">
             <div className="min-w-0 space-y-8">
                 <StrydeHeader stryde={stryde} />
 
-                <StrydeActions stryde={stryde} />
+                <StrydeActions
+                    stryde={stryde}
+                    onSubmitWork={
+                        stryde.viewer.is_assignee
+                            ? () => setSubmitting(true)
+                            : undefined
+                    }
+                />
 
                 {stryde.description ? (
                     <section className="space-y-2">
@@ -67,6 +84,14 @@ export function StrydeDetail({ id }: { id: string }) {
 
                 <StrydeRequirements requirements={requirements?.data ?? []} />
 
+                {seesSubmissions ? (
+                    <StrydeSubmissions
+                        stryde={stryde}
+                        requirements={requirements?.data ?? []}
+                        onSubmitWork={() => setSubmitting(true)}
+                    />
+                ) : null}
+
                 {stryde.viewer.can_edit ||
                 stryde.available_triggers.includes("assign") ? (
                     <StrydeApplications strydeId={id} />
@@ -76,6 +101,14 @@ export function StrydeDetail({ id }: { id: string }) {
             </div>
 
             <StrydeAside stryde={stryde} />
+
+            <SubmitWorkDialog
+                strydeId={id}
+                requirements={requirements?.data ?? []}
+                open={submitting}
+                onOpenChange={setSubmitting}
+                resubmitting={stryde.status === "changes_requested"}
+            />
         </div>
     )
 }

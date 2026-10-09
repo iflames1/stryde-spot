@@ -80,6 +80,9 @@ Once running:
 | :--- | :--- |
 | `GET /health` | Liveness. Does not touch dependencies. |
 | `GET /ready` | Readiness. Checks the database and cache. |
+| `GET /api/v1/strydes` | Discovery. Public, filterable, cursor-paginated. |
+| `POST /api/v1/strydes/{id}/submissions` | Deliver work, or deliver a revision. |
+| `POST /api/v1/submissions/{id}/review` | Approve, reject, or request changes. |
 | `GET /api/v1/chains` | Supported networks (BOT Chain 677 and 968). |
 | `GET /api/v1/openapi.json` | The generated OpenAPI 3.1 document. |
 | `GET /docs` | Interactive reference. Development only. |
@@ -91,9 +94,12 @@ Once running:
 cd apps/api
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
-cargo test                  # unit tests, no dependencies needed
-cargo test --test http_contract   # integration tests; needs DATABASE_URL and REDIS_URL
+cargo test --all-targets    # unit + integration; integration needs DATABASE_URL and REDIS_URL
 ```
+
+`cargo test` alone runs the unit tests, which need nothing but a compiler. The
+integration suites — `http_contract`, `engine` and `submissions` — need the
+database and the cache, so start the infrastructure first.
 
 ```bash
 # Web
@@ -101,9 +107,9 @@ cd apps/web
 bun run format:check && bun run lint && bun run typecheck && bun run build
 ```
 
-The API's unit tests need nothing but a compiler. The integration suite talks to
-a real Postgres and a real Redis, on the principle that a mocked database tests
-the mock; locally it reads the same `.env` the server does.
+The integration suite talks to a real Postgres and a real Redis, on the principle
+that a mocked database tests the mock; locally it reads the same `.env` the server
+does.
 
 The web app has no unit tests yet, so `bun run build` stands in for them: it type
 checks every route and prerenders the static ones, which is where a broken import
