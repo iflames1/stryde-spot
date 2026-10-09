@@ -592,11 +592,14 @@ impl StrydeService {
 
         crate::authz::policy::authorize(actor, action, &resource, &context)?;
 
-        // Publishing is the one trigger with a precondition the state machine
-        // cannot express, because it is about the requirements rather than the
-        // Stryde.
+        // Two transitions carry a precondition the state machine cannot express,
+        // because it is about rows other than the Stryde.
         if trigger == Trigger::Publish {
             self.assert_publishable(&mut tx, stryde_id).await?;
+        }
+
+        if matches!(trigger, Trigger::Submit | Trigger::Resubmit) {
+            self.assert_work_attached(&mut tx, stryde_id).await?;
         }
 
         let facts = TransitionFacts::new(row.stryde.has_reward(), row.stryde.application_mode);
@@ -696,6 +699,35 @@ impl StrydeService {
         tx.commit().await?;
 
         self.view_by_id(actor, stryde_id).await
+    }
+
+    /// Refuse to submit a Stryde with no work attached to it.
+    ///
+    /// A Stryde in `submitted` with nothing behind it is a state a reviewer
+    /// cannot act on and a contributor cannot revise, so the transition is
+    /// refused until an actual submission exists. This is the guard that keeps
+    /// the status from running ahead of the record it describes; submissions
+    /// themselves arrive with the review flow, and until then this is what stops
+    /// the state being reached by asking for it directly.
+    async fn assert_work_attached(&self, conn: &mut Conn, stryde_id: Uuid) -> AppResult<()> {
+        let pending: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+                 SELECT 1 FROM submissions
+                 WHERE stryde_id = $1 AND status = 'submitted'
+             )",
+        )
+        .bind(stryde_id)
+        .fetch_one(&mut *conn)
+        .await?;
+
+        if !pending {
+            return Err(AppError::unprocessable(
+                codes::INVALID_TRANSITION,
+                "There is nothing to review yet. Attach your work before submitting.",
+            ));
+        }
+
+        Ok(())
     }
 
     /// Refuse to publish work that could never be verified.

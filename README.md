@@ -6,7 +6,7 @@ The place where ecosystem work moves through one verifiable pipeline:
 
 StrydeSpot is built for the BOT Chain ecosystem. The core unit of work is a **Stryde** — a task, grant, challenge, milestone, or any other unit of ecosystem work with a reward and explicitly verifiable requirements. See [docs/product/stryde-definition.md](./docs/product/stryde-definition.md).
 
-> **Status:** Phase 0 complete (architecture) · Phase 1 in progress (foundation)
+> **Status:** Phase 0 complete (architecture) · Phase 1 complete (foundation) · Phase 2 in progress (Stryde Engine and web app)
 
 ## Repository layout
 
@@ -19,7 +19,7 @@ stryde-spot/
 │   ├── product/      Product definition, Stryde, lifecycle, MVP boundary
 │   ├── architecture/ Domain, data, auth, authz, verification, payments, events, API
 │   └── adr/          Architecture decision records
-└── .github/workflows CI
+└── .github/workflows CI (see "Verifying a change")
 ```
 
 ## Documentation
@@ -59,7 +59,9 @@ cargo run -- serve
 cargo run -- worker
 
 # 6. Run the web app
-cd apps/web && bun install && bun dev
+cd apps/web
+cp .env.example .env.local
+bun install && bun dev
 ```
 
 `check-config` prints the resolved configuration — listen address, CORS origins,
@@ -95,13 +97,23 @@ cargo test --test http_contract   # integration tests; needs DATABASE_URL and RE
 
 ```bash
 # Web
-cd apps/web && bun run format:check && bun run lint && bun run typecheck && bun test
+cd apps/web
+bun run format:check && bun run lint && bun run typecheck && bun run build
 ```
 
 The API's unit tests need nothing but a compiler. The integration suite talks to
 a real Postgres and a real Redis, on the principle that a mocked database tests
-the mock; locally it reads the same `.env` the server does, and CI provides both
-as services. All of it must be green before a branch is mergeable.
+the mock; locally it reads the same `.env` the server does.
+
+The web app has no unit tests yet, so `bun run build` stands in for them: it type
+checks every route and prerenders the static ones, which is where a broken import
+or an unguarded `useSearchParams` shows up.
+
+**Verification is local.** GitHub Actions is disabled on this account, so the
+workflows in `.github/workflows` do not run; a run started from here fails at
+startup with `startup_failure` before any job begins. That makes the commands
+above, not a green check, the evidence that a branch is sound — and it makes
+running them a precondition of merging rather than a formality.
 
 ## Contributing
 
