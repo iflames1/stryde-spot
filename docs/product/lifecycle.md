@@ -39,7 +39,7 @@ The Stryde lifecycle is a server-owned state machine. The frontend renders state
 | `in_progress` | `submitted` | `submit` | `submission.create` (assignee) |
 | `in_progress` | `cancelled` | `cancel` | `stryde.edit` |
 | `in_progress` | `disputed` | `dispute` | `dispute.raise` |
-| `submitted` | `validating` | automatic on submission | system |
+| `submitted` | `validating` | automatic, where evaluation begins | system |
 | `validating` | `changes_requested` | `request_changes` | `review.decide` |
 | `validating` | `approved` | `approve` | `review.decide` |
 | `validating` | `rejected` | `reject` | `review.decide` |
@@ -67,6 +67,24 @@ Every other pair is rejected. Notably: a Stryde cannot be force-completed, canno
 4. **System transitions are still audited.** Deadline expiry attributes the actor to `system`, not to nobody.
 5. **Guards are explicit.** A transition may carry a precondition (for example, `approved → payment_pending` requires an approved Submission and a reward). Guards return a typed error, never a silent no-op.
 6. **Timestamps are recorded.** Each of `published_at`, `assigned_at`, `submitted_at`, `completed_at`, `cancelled_at` is written when its state is first entered.
+
+## Where the review sits
+
+`submitted` is a state the Stryde rests in, not a staging post. A contributor whose
+work is waiting on a person sees `submitted`, and that is the truth: nobody is
+evaluating it yet. `validating` is entered when evaluation actually begins.
+
+In Phase 2 the evaluator is a person, so `validating` is entered and left inside
+the transaction that records a decision — the Stryde never rests there, because
+nothing rests in a state it passes through in the act of deciding. The state is
+not skipped: `approve`, `reject` and `request_changes` are only reachable from
+`validating`, and one of them is what a reviewer performs. What the transition
+table guarantees is that a decision cannot be reached without passing through
+evaluation, and it still holds.
+
+When verification providers arrive, `begin_validation` moves to wherever they
+start their work — the row above already says `system` — and the review flow is
+unchanged by the move.
 
 ## Diagram
 

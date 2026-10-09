@@ -66,7 +66,11 @@
 │   ├── DELETE /{id}                 # draft only
 │   ├── GET    /{id}/requirements
 │   ├── POST   /{id}/transitions     # the only way status changes
+│   ├── GET    /{id}/submissions     # every revision, participants only
+│   ├── POST   /{id}/submissions     # deliver work, or deliver a revision
 │   └── GET    /{id}/history         # status + audit trail
+├── /submissions
+│   └── POST   /{id}/review          # approve, reject, or request changes
 ├── /chains                          # public chain metadata (677 / 968)
 ├── /openapi.json
 └── /health, /ready
@@ -80,6 +84,46 @@ POST /api/v1/strydes/{id}/transitions
 ```
 
 `version` is required, making every transition an optimistic compare-and-swap. Two concurrent transitions cannot both succeed.
+
+### Delivery and review
+
+Delivering work and deciding it are not transitions the client asks for. They are
+two use cases that each write their own row and then move the Stryde, in one
+transaction, so the record and the status cannot disagree about what happened.
+
+```json
+POST /api/v1/strydes/{id}/submissions
+{
+  "summary": "Wrote the settlement doc",
+  "content": "Covers the failure path too.",
+  "evidence": [
+    { "kind": "url", "label": "Draft", "uri": "https://example.com/draft" }
+  ]
+}
+```
+
+The same call serves a first submission and a resubmission. Which one it is
+follows from the Stryde's status, so a client cannot ask for the wrong one. At
+most one revision may be awaiting a decision at a time; a second is `409`, because
+two open revisions would both be "the current one" and a reviewer could approve the
+one the contributor replaced.
+
+```json
+POST /api/v1/submissions/{id}/review
+{ "decision": "changes_requested", "comment": "Add the retry path." }
+```
+
+`rejected` and `changes_requested` require a comment: a refusal without a reason
+is not actionable feedback. `approved` means the work is accepted, which is not the
+same as paid — settling the reward is a later phase, and the Stryde stops at
+`approved` until it exists.
+
+Submissions are **not** a public read. They are visible to the contributor who
+delivered the work and to the people who judge it — `submission.read` — and the
+history is refused rather than emptied for anyone else, because an empty list
+would suggest there is nothing when the truth is that it is not theirs to see. The
+reviewer's words are participants-only in the activity timeline as well, so
+feedback is recorded without being published.
 
 ## Conventions
 
