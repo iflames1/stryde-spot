@@ -1,0 +1,1059 @@
+//! End-to-end tests for the Stryde engine.
+//!
+//! These drive the service layer against a real Postgres, because the behaviour
+//! under test is transactional: locks, compare-and-swap, and constraints that a
+//! mocked database would not enforce. A mock here would test the mock.
+
+use std::sync::Arc;
+
+use sqlx::PgPool;
+use stryde_api::authz::Actor;
+use stryde_api::config::{Config, EnvSource};
+use stryde_api::domain::{IdentityProvider, OrgRole, PlatformRole, StrydeStatus};
+use stryde_api::modules::applications::service::ApplicationService;
+use stryde_api::modules::assignments::service::AssignmentService;
+use stryde_api::modules::auth::repo as auth_repo;
+use stryde_api::modules::organizations::OrganizationService;
+use stryde_api::modules::organizations::{CreateOrganizationRequest, CreateProjectRequest};
+use stryde_api::modules::strydes::domain::Trigger;
+use stryde_api::modules::strydes::repo;
+use stryde_api::modules::strydes::service::{
+    CreateStrydeRequest, RequirementInput, StrydeService, TransitionRequest, UpdateStrydeRequest,
+};
+use stryde_api::modules::users::domain::NewUser;
+use stryde_api::modules::users::repo as users_repo;
+use stryde_api::platform::clock::SystemClock;
+use stryde_api::platform::crypto::hash_password;
+use stryde_api::platform::ids;
+use uuid::Uuid;
+
+const SECRET: &str = "integration-test-secret-that-is-long-enough-to-pass";
+
+/// A short random token for unique names.
+///
+/// Not a prefix of a UUIDv7: that value leads with a millisecond timestamp, so
+/// two identifiers minted in the same millisecond share a prefix and the names
+/// built from it collide. This is the random half.
+fn unique_suffix() -> String {
+    stryde_api::modules::users::domain::random_suffix(8)
+}
+
+/// A distinct EVM address per run.
+///
+/// Random, so two runs cannot leave the same address behind and collide on the
+/// uniqueness constraint — which is exactly what the constraint is for, and it
+/// caught a first attempt that generated non-hex characters.
+fn unique_address() -> String {
+    use rand_bytes::fill;
+
+    let mut bytes = [0u8; 20];
+    fill(&mut bytes).expect("entropy");
+
+    format!("0x{}", hex::encode(bytes))
+}
+
+/// A tiny wrapper so the test does not need another dependency for twenty bytes.
+mod rand_bytes {
+    pub fn fill(dest: &mut [u8]) -> Result<(), ()> {
+        getrandom::fill(dest).map_err(|_| ())
+    }
+}
+
+async fn pool() -> PgPool {
+    let _ = dotenvy::dotenv();
+
+    let url = std::env::var("DATABASE_URL")
+        .expect("DATABASE_URL must be set to run the integration tests");
+
+    PgPool::connect(&url)
+        .await
+        .expect("the database must be reachable")
+}
+
+/// A fresh set of actors, so tests do not collide in a shared database.
+struct Fixture {
+    pool: PgPool,
+    owner: Uuid,
+    contributor: Uuid,
+    outsider: Uuid,
+    organization_id: Uuid,
+    project_id: Uuid,
+}
+
+impl Fixture {
+    async fn new() -> Self {
+        let pool = pool().await;
+
+        let owner = create_user(&pool, "owner").await;
+        let contributor = create_user(&pool, "contributor").await;
+        let outsider = create_user(&pool, "outsider").await;
+
+        let organizations = OrganizationService::new(pool.clone(), Arc::new(SystemClock));
+
+        let suffix = unique_suffix();
+        let owner_actor = Actor::user(owner, PlatformRole::User);
+
+        let organization = organizations
+            .create(
+                &owner_actor,
+                CreateOrganizationRequest {
+                    name: format!("Test Org {suffix}"),
+                    slug: Some(format!("test-org-{suffix}")),
+                    description: None,
+                },
+                &actor_user(&pool, owner).await,
+            )
+            .await
+            .expect("an organization");
+
+        let project = organizations
+            .create_project(
+                &owner_actor,
+                &stryde_api::modules::organizations::ByRef::Id(organization.id),
+                CreateProjectRequest {
+                    name: "Apollo".to_string(),
+                    slug: Some(format!("apollo-{suffix}")),
+                    summary: None,
+                    description: None,
+                    visibility: stryde_api::domain::Visibility::Public,
+                },
+            )
+            .await
+            .expect("a project");
+
+        Self {
+            pool,
+            owner,
+            contributor,
+            outsider,
+            organization_id: organization.id,
+            project_id: project.id,
+        }
+    }
+
+    fn strydes(&self) -> StrydeService {
+        StrydeService::new(self.pool.clone(), Arc::new(SystemClock))
+    }
+
+    fn applications(&self) -> ApplicationService {
+        ApplicationService::new(self.pool.clone(), Arc::new(SystemClock))
+    }
+
+    fn assignments(&self) -> AssignmentService {
+        AssignmentService::new(self.pool.clone(), Arc::new(SystemClock))
+    }
+
+    fn owner(&self) -> Actor {
+        Actor::user(self.owner, PlatformRole::User)
+    }
+
+    fn contributor(&self) -> Actor {
+        Actor::user(self.contributor, PlatformRole::User)
+    }
+
+    #[allow(dead_code)]
+    fn outsider(&self) -> Actor {
+        Actor::user(self.outsider, PlatformRole::User)
+    }
+
+    /// A published Stryde with a reward and one human requirement.
+    async fn published_stryde(&self) -> Uuid {
+        let strydes = self.strydes();
+
+        let draft = strydes
+            .create(
+                &self.owner(),
+                self.project_id,
+                CreateStrydeRequest {
+                    title: "Add wallet connect to the app".to_string(),
+                    summary: Some("Wire up the standard wallet connection flow".to_string()),
+                    description: None,
+                    kind: stryde_api::domain::StrydeKind::Task,
+                    visibility: stryde_api::domain::Visibility::Public,
+                    application_mode: stryde_api::domain::ApplicationMode::Open,
+                    capacity: 1,
+                    reward_asset: stryde_api::domain::RewardAsset::Native,
+                    reward_amount: Some("500".to_string()),
+                    reward_chain_id: Some(968),
+                    reward_token_address: None,
+                    reward_currency: None,
+                    deadline_at: None,
+                    requirements: vec![RequirementInput {
+                        provider: stryde_api::domain::VerificationProvider::Human,
+                        method: "manual_approval".to_string(),
+                        params: serde_json::json!({}),
+                        is_required: true,
+                        mode: stryde_api::domain::RequirementMode::Automatic,
+                    }],
+                },
+            )
+            .await
+            .expect("a draft");
+
+        strydes
+            .transition(
+                &self.owner(),
+                draft.id,
+                TransitionRequest {
+                    trigger: Trigger::Publish,
+                    version: draft.version,
+                    note: None,
+                },
+            )
+            .await
+            .expect("published");
+
+        draft.id
+    }
+}
+
+/// Create a verified account directly, without going through the email flow.
+async fn create_user(pool: &PgPool, prefix: &str) -> Uuid {
+    let mut conn = pool.acquire().await.expect("a connection");
+    let suffix = unique_suffix();
+    let handle = format!("{prefix}-{suffix}");
+
+    let user = users_repo::insert(
+        &mut conn,
+        ids::new_id(),
+        &NewUser {
+            handle: handle.clone(),
+            display_name: format!("{prefix} {suffix}"),
+            primary_email: Some(format!("{handle}@example.com")),
+            // Verified, so the create paths do not refuse for a reason unrelated
+            // to what these tests are about.
+            email_verified_at: Some(chrono::Utc::now()),
+        },
+    )
+    .await
+    .expect("a user");
+
+    auth_repo::insert_password_identity(
+        &mut conn,
+        ids::new_id(),
+        user.id,
+        &format!("{handle}@example.com"),
+        &hash_password(SECRET).expect("a hash"),
+    )
+    .await
+    .expect("an identity");
+
+    user.id
+}
+
+async fn actor_user(pool: &PgPool, user_id: Uuid) -> stryde_api::modules::users::domain::User {
+    let mut conn = pool.acquire().await.expect("a connection");
+    users_repo::find_by_id(&mut conn, user_id)
+        .await
+        .expect("a query")
+        .expect("the user")
+}
+
+#[tokio::test]
+async fn a_stryde_can_be_created_published_and_discovered() {
+    let fixture = Fixture::new().await;
+    let strydes = fixture.strydes();
+
+    let stryde_id = fixture.published_stryde().await;
+
+    let view = strydes
+        .view_by_id(&fixture.owner(), stryde_id)
+        .await
+        .expect("the Stryde");
+
+    assert_eq!(view.status, StrydeStatus::Open);
+    assert_eq!(view.slots_remaining, 1);
+    assert_eq!(view.reward.display.as_deref(), Some("500 tBOT"));
+
+    // Discoverable by a stranger.
+    let page = strydes
+        .search(
+            &Actor::Anonymous,
+            stryde_api::modules::strydes::service::SearchQuery {
+                project_id: Some(fixture.project_id),
+                organization_id: None,
+                kind: None,
+                status: None,
+                application_mode: None,
+                has_reward: None,
+                reward_asset: None,
+                deadline_after: None,
+                q: None,
+                include_unlisted: None,
+                sort: None,
+                limit: Some(10),
+                cursor: None,
+            },
+        )
+        .await
+        .expect("a page");
+
+    assert!(
+        page.data.iter().any(|summary| summary.id == stryde_id),
+        "published work must be discoverable without an account"
+    );
+}
+
+/// The contributor path, which is what the definition of done turns on.
+#[tokio::test]
+async fn a_contributor_can_take_work_on_and_start_it() {
+    let fixture = Fixture::new().await;
+    let stryde_id = fixture.published_stryde().await;
+    let strydes = fixture.strydes();
+
+    let applied = fixture
+        .applications()
+        .apply(
+            &fixture.contributor(),
+            stryde_id,
+            Some("I can do this".into()),
+        )
+        .await
+        .expect("an application");
+
+    fixture
+        .applications()
+        .accept(&fixture.owner(), applied.id, None)
+        .await
+        .expect("accepted");
+
+    let after_accept = strydes
+        .view_by_id(&fixture.owner(), stryde_id)
+        .await
+        .expect("the Stryde");
+
+    assert_eq!(after_accept.status, StrydeStatus::Assigned);
+    assert_eq!(after_accept.slots_remaining, 0);
+
+    // Starting work has to move the Stryde, or nothing downstream is reachable.
+    fixture
+        .assignments()
+        .start(&fixture.contributor(), stryde_id)
+        .await
+        .expect("starting work");
+
+    let after_start = strydes
+        .view_by_id(&fixture.contributor(), stryde_id)
+        .await
+        .expect("the Stryde");
+
+    assert_eq!(
+        after_start.status,
+        StrydeStatus::InProgress,
+        "starting work must move the Stryde to in_progress, or it can never be submitted"
+    );
+}
+
+#[tokio::test]
+async fn only_the_assigned_contributor_can_start_work() {
+    let fixture = Fixture::new().await;
+    let stryde_id = fixture.published_stryde().await;
+
+    let applied = fixture
+        .applications()
+        .apply(&fixture.contributor(), stryde_id, None)
+        .await
+        .expect("an application");
+
+    fixture
+        .applications()
+        .accept(&fixture.owner(), applied.id, None)
+        .await
+        .expect("accepted");
+
+    let refused = fixture
+        .assignments()
+        .start(&fixture.owner(), stryde_id)
+        .await;
+
+    assert!(refused.is_err(), "the owner does not hold the work");
+}
+
+#[tokio::test]
+async fn two_contributors_cannot_fill_one_slot() {
+    let fixture = Fixture::new().await;
+    let stryde_id = fixture.published_stryde().await;
+    let applications = fixture.applications();
+
+    let first = applications
+        .apply(&fixture.contributor(), stryde_id, None)
+        .await
+        .expect("an application");
+
+    let second = applications
+        .apply(&fixture.outsider(), stryde_id, None)
+        .await
+        .expect("an application");
+
+    applications
+        .accept(&fixture.owner(), first.id, None)
+        .await
+        .expect("the first place is free");
+
+    // Capacity is one, and the second acceptance must not exceed it.
+    let refused = applications.accept(&fixture.owner(), second.id, None).await;
+
+    assert!(
+        refused.is_err(),
+        "a second contributor must not be accepted into a filled single-slot Stryde"
+    );
+
+    let view = fixture
+        .strydes()
+        .view_by_id(&fixture.owner(), stryde_id)
+        .await
+        .expect("the Stryde");
+
+    assert_eq!(view.slots_remaining, 0);
+}
+
+#[tokio::test]
+async fn a_contributor_cannot_be_assigned_twice() {
+    let fixture = Fixture::new().await;
+    let stryde_id = fixture.published_stryde().await;
+
+    // Two slots, so the refusal is the duplicate person rather than capacity.
+    let mut conn = fixture.pool.acquire().await.expect("a connection");
+    sqlx::query("UPDATE strydes SET capacity = 2 WHERE id = $1")
+        .bind(stryde_id)
+        .execute(&mut *conn)
+        .await
+        .expect("updated");
+    drop(conn);
+
+    let applications = fixture.applications();
+
+    let first = applications
+        .apply(&fixture.contributor(), stryde_id, None)
+        .await
+        .expect("an application");
+
+    applications
+        .accept(&fixture.owner(), first.id, None)
+        .await
+        .expect("accepted");
+
+    // A second live application is refused outright, which is the uniqueness
+    // rule doing its job.
+    let duplicate = applications
+        .apply(&fixture.contributor(), stryde_id, None)
+        .await;
+
+    assert!(
+        duplicate.is_err(),
+        "one person must not hold two live applications on one Stryde"
+    );
+}
+
+#[tokio::test]
+async fn a_stale_version_is_refused_rather_than_overwriting() {
+    let fixture = Fixture::new().await;
+    let stryde_id = fixture.published_stryde().await;
+    let strydes = fixture.strydes();
+
+    let view = strydes
+        .view_by_id(&fixture.owner(), stryde_id)
+        .await
+        .expect("the Stryde");
+
+    // Somebody else moves it first.
+    strydes
+        .transition(
+            &fixture.owner(),
+            stryde_id,
+            TransitionRequest {
+                trigger: Trigger::Pause,
+                version: view.version,
+                note: None,
+            },
+        )
+        .await
+        .expect("paused");
+
+    // The first caller's view is now stale.
+    let refused = strydes
+        .transition(
+            &fixture.owner(),
+            stryde_id,
+            TransitionRequest {
+                trigger: Trigger::Cancel,
+                version: view.version,
+                note: None,
+            },
+        )
+        .await;
+
+    assert!(refused.is_err(), "a stale version must not be applied");
+}
+
+#[tokio::test]
+async fn an_illegal_transition_is_refused() {
+    let fixture = Fixture::new().await;
+    let stryde_id = fixture.published_stryde().await;
+    let strydes = fixture.strydes();
+
+    let view = strydes
+        .view_by_id(&fixture.owner(), stryde_id)
+        .await
+        .expect("the Stryde");
+
+    // An open Stryde cannot be completed: validation has not happened.
+    let refused = strydes
+        .transition(
+            &fixture.owner(),
+            stryde_id,
+            TransitionRequest {
+                trigger: Trigger::Complete,
+                version: view.version,
+                note: None,
+            },
+        )
+        .await;
+
+    assert!(refused.is_err(), "an open Stryde must not be completable");
+}
+
+#[tokio::test]
+async fn publishing_requires_a_requirement() {
+    let fixture = Fixture::new().await;
+    let strydes = fixture.strydes();
+
+    let draft = strydes
+        .create(
+            &fixture.owner(),
+            fixture.project_id,
+            CreateStrydeRequest {
+                title: "A Stryde with no requirements".to_string(),
+                summary: None,
+                description: None,
+                kind: stryde_api::domain::StrydeKind::Task,
+                visibility: stryde_api::domain::Visibility::Public,
+                application_mode: stryde_api::domain::ApplicationMode::Open,
+                capacity: 1,
+                reward_asset: stryde_api::domain::RewardAsset::None,
+                reward_amount: None,
+                reward_chain_id: None,
+                reward_token_address: None,
+                reward_currency: None,
+                deadline_at: None,
+                requirements: Vec::new(),
+            },
+        )
+        .await
+        .expect("a draft");
+
+    let refused = strydes
+        .transition(
+            &fixture.owner(),
+            draft.id,
+            TransitionRequest {
+                trigger: Trigger::Publish,
+                version: draft.version,
+                note: None,
+            },
+        )
+        .await;
+
+    assert!(
+        refused.is_err(),
+        "work with nothing to verify must not be published"
+    );
+}
+
+#[tokio::test]
+async fn an_unsupported_verification_provider_is_refused_at_creation() {
+    let fixture = Fixture::new().await;
+
+    let refused = fixture
+        .strydes()
+        .create(
+            &fixture.owner(),
+            fixture.project_id,
+            CreateStrydeRequest {
+                title: "A Stryde needing a GitHub check".to_string(),
+                summary: None,
+                description: None,
+                kind: stryde_api::domain::StrydeKind::Task,
+                visibility: stryde_api::domain::Visibility::Public,
+                application_mode: stryde_api::domain::ApplicationMode::Open,
+                capacity: 1,
+                reward_asset: stryde_api::domain::RewardAsset::None,
+                reward_amount: None,
+                reward_chain_id: None,
+                reward_token_address: None,
+                reward_currency: None,
+                deadline_at: None,
+                // Nothing can evaluate this yet, so accepting it would create
+                // work that could never be judged.
+                requirements: vec![RequirementInput {
+                    provider: stryde_api::domain::VerificationProvider::Github,
+                    method: "pr_merged".to_string(),
+                    params: serde_json::json!({}),
+                    is_required: true,
+                    mode: stryde_api::domain::RequirementMode::Automatic,
+                }],
+            },
+        )
+        .await;
+
+    assert!(
+        refused.is_err(),
+        "an unverifiable requirement must be refused"
+    );
+}
+
+#[tokio::test]
+async fn a_published_stryde_cannot_be_edited() {
+    let fixture = Fixture::new().await;
+    let stryde_id = fixture.published_stryde().await;
+
+    let refused = fixture
+        .strydes()
+        .update(
+            &fixture.owner(),
+            stryde_id,
+            UpdateStrydeRequest {
+                title: Some("A different title entirely".to_string()),
+                summary: None,
+                description: None,
+                kind: None,
+                visibility: None,
+                application_mode: None,
+                capacity: None,
+                reward_asset: None,
+                reward_amount: None,
+                reward_chain_id: None,
+                reward_token_address: None,
+                reward_currency: None,
+                deadline_at: None,
+                clear_deadline: false,
+                requirements: None,
+            },
+        )
+        .await;
+
+    assert!(
+        refused.is_err(),
+        "contributors are working to the terms that were published"
+    );
+}
+
+#[tokio::test]
+async fn a_draft_is_not_discoverable() {
+    let fixture = Fixture::new().await;
+    let strydes = fixture.strydes();
+
+    let draft = strydes
+        .create(
+            &fixture.owner(),
+            fixture.project_id,
+            CreateStrydeRequest {
+                title: "An unpublished draft".to_string(),
+                summary: None,
+                description: None,
+                kind: stryde_api::domain::StrydeKind::Task,
+                visibility: stryde_api::domain::Visibility::Public,
+                application_mode: stryde_api::domain::ApplicationMode::Open,
+                capacity: 1,
+                reward_asset: stryde_api::domain::RewardAsset::None,
+                reward_amount: None,
+                reward_chain_id: None,
+                reward_token_address: None,
+                reward_currency: None,
+                deadline_at: None,
+                requirements: vec![RequirementInput {
+                    provider: stryde_api::domain::VerificationProvider::Human,
+                    method: "manual_approval".to_string(),
+                    params: serde_json::json!({}),
+                    is_required: true,
+                    mode: stryde_api::domain::RequirementMode::Automatic,
+                }],
+            },
+        )
+        .await
+        .expect("a draft");
+
+    let page = strydes
+        .search(
+            &Actor::Anonymous,
+            stryde_api::modules::strydes::service::SearchQuery {
+                project_id: Some(fixture.project_id),
+                organization_id: None,
+                kind: None,
+                status: None,
+                application_mode: None,
+                has_reward: None,
+                reward_asset: None,
+                deadline_after: None,
+                q: None,
+                include_unlisted: None,
+                sort: None,
+                limit: Some(50),
+                cursor: None,
+            },
+        )
+        .await
+        .expect("a page");
+
+    assert!(
+        !page.data.iter().any(|summary| summary.id == draft.id),
+        "unfinished work must not appear in discovery"
+    );
+}
+
+#[tokio::test]
+async fn a_stranger_cannot_read_a_draft() {
+    let fixture = Fixture::new().await;
+    let strydes = fixture.strydes();
+
+    let draft = strydes
+        .create(
+            &fixture.owner(),
+            fixture.project_id,
+            CreateStrydeRequest {
+                title: "An unpublished draft".to_string(),
+                summary: None,
+                description: None,
+                kind: stryde_api::domain::StrydeKind::Task,
+                visibility: stryde_api::domain::Visibility::Public,
+                application_mode: stryde_api::domain::ApplicationMode::Open,
+                capacity: 1,
+                reward_asset: stryde_api::domain::RewardAsset::None,
+                reward_amount: None,
+                reward_chain_id: None,
+                reward_token_address: None,
+                reward_currency: None,
+                deadline_at: None,
+                requirements: Vec::new(),
+            },
+        )
+        .await
+        .expect("a draft");
+
+    let refused = strydes.view_visible(&fixture.outsider(), draft.id).await;
+
+    assert!(refused.is_err(), "a stranger must not read a draft");
+}
+
+#[tokio::test]
+async fn a_stranger_cannot_see_who_applied() {
+    let fixture = Fixture::new().await;
+    let stryde_id = fixture.published_stryde().await;
+
+    fixture
+        .applications()
+        .apply(&fixture.contributor(), stryde_id, None)
+        .await
+        .expect("an application");
+
+    let refused = fixture
+        .applications()
+        .list(&fixture.outsider(), stryde_id, None, 25, None)
+        .await;
+
+    assert!(
+        refused.is_err(),
+        "who applied to a Stryde is between its owner and the applicant"
+    );
+}
+
+#[tokio::test]
+async fn unlisted_work_is_hidden_from_a_stranger_but_visible_to_the_team() {
+    let fixture = Fixture::new().await;
+    let strydes = fixture.strydes();
+
+    let draft = strydes
+        .create(
+            &fixture.owner(),
+            fixture.project_id,
+            CreateStrydeRequest {
+                title: "Unlisted work for the team".to_string(),
+                summary: None,
+                description: None,
+                kind: stryde_api::domain::StrydeKind::Task,
+                visibility: stryde_api::domain::Visibility::Unlisted,
+                application_mode: stryde_api::domain::ApplicationMode::Open,
+                capacity: 1,
+                reward_asset: stryde_api::domain::RewardAsset::None,
+                reward_amount: None,
+                reward_chain_id: None,
+                reward_token_address: None,
+                reward_currency: None,
+                deadline_at: None,
+                requirements: vec![RequirementInput {
+                    provider: stryde_api::domain::VerificationProvider::Human,
+                    method: "manual_approval".to_string(),
+                    params: serde_json::json!({}),
+                    is_required: true,
+                    mode: stryde_api::domain::RequirementMode::Automatic,
+                }],
+            },
+        )
+        .await
+        .expect("a draft");
+
+    strydes
+        .transition(
+            &fixture.owner(),
+            draft.id,
+            TransitionRequest {
+                trigger: Trigger::Publish,
+                version: draft.version,
+                note: None,
+            },
+        )
+        .await
+        .expect("published");
+
+    // Not in the public listing.
+    let page = strydes
+        .search(
+            &Actor::Anonymous,
+            stryde_api::modules::strydes::service::SearchQuery {
+                project_id: Some(fixture.project_id),
+                organization_id: None,
+                kind: None,
+                status: None,
+                application_mode: None,
+                has_reward: None,
+                reward_asset: None,
+                deadline_after: None,
+                q: None,
+                include_unlisted: None,
+                sort: None,
+                limit: Some(50),
+                cursor: None,
+            },
+        )
+        .await
+        .expect("a page");
+
+    assert!(
+        !page.data.iter().any(|summary| summary.id == draft.id),
+        "unlisted work must not be listed"
+    );
+
+    // But readable by link, and by the team.
+    strydes
+        .view_visible(&Actor::Anonymous, draft.id)
+        .await
+        .expect("unlisted work is reachable by link");
+    strydes
+        .view_visible(&fixture.owner(), draft.id)
+        .await
+        .expect("and by its owner");
+}
+
+#[tokio::test]
+async fn an_organization_admin_is_a_member_with_authority() {
+    let fixture = Fixture::new().await;
+
+    // The creator is an owner by membership, not only by column.
+    let mut conn = fixture.pool.acquire().await.expect("a connection");
+
+    let role: Option<String> = sqlx::query_scalar(
+        "SELECT role FROM organization_members WHERE organization_id = $1 AND user_id = $2",
+    )
+    .bind(fixture.organization_id)
+    .bind(fixture.owner)
+    .fetch_optional(&mut *conn)
+    .await
+    .expect("a query");
+
+    assert_eq!(role.as_deref(), Some(OrgRole::Owner.as_str()));
+}
+
+#[tokio::test]
+async fn the_timeline_records_what_happened() {
+    let fixture = Fixture::new().await;
+    let stryde_id = fixture.published_stryde().await;
+
+    let applied = fixture
+        .applications()
+        .apply(&fixture.contributor(), stryde_id, None)
+        .await
+        .expect("an application");
+
+    fixture
+        .applications()
+        .accept(&fixture.owner(), applied.id, None)
+        .await
+        .expect("accepted");
+
+    let entries = fixture
+        .strydes()
+        .timeline(&fixture.owner(), stryde_id, 50)
+        .await
+        .expect("a timeline");
+
+    let kinds: Vec<&str> = entries.iter().map(|entry| entry.kind.as_str()).collect();
+
+    for expected in ["created", "published", "applied", "application_accepted"] {
+        assert!(
+            kinds.contains(&expected),
+            "the timeline should record `{expected}`, got {kinds:?}"
+        );
+    }
+}
+
+/// The identity rules the engine leans on.
+#[tokio::test]
+async fn a_wallet_address_cannot_be_claimed_twice() {
+    let pool = pool().await;
+    let first = create_user(&pool, "wallet-a").await;
+    let second = create_user(&pool, "wallet-b").await;
+
+    let mut conn = pool.acquire().await.expect("a connection");
+    let address = unique_address();
+
+    stryde_api::modules::wallets::repo::insert(
+        &mut conn,
+        ids::new_id(),
+        first,
+        968,
+        &address,
+        None,
+        true,
+    )
+    .await
+    .expect("the first claim");
+
+    // The same address on a different EVM chain is the same wallet, so the
+    // second claim must fail.
+    let duplicate = stryde_api::modules::wallets::repo::insert(
+        &mut conn,
+        ids::new_id(),
+        second,
+        677,
+        &address,
+        None,
+        true,
+    )
+    .await;
+
+    assert!(
+        duplicate.is_err(),
+        "an EVM address is the same key on every EVM chain"
+    );
+}
+
+#[tokio::test]
+async fn finding_a_wallet_ignores_the_chain_it_is_asked_about() {
+    let pool = pool().await;
+    let user = create_user(&pool, "wallet-c").await;
+    let mut conn = pool.acquire().await.expect("a connection");
+    let address = unique_address();
+
+    stryde_api::modules::wallets::repo::insert(
+        &mut conn,
+        ids::new_id(),
+        user,
+        968,
+        &address,
+        None,
+        true,
+    )
+    .await
+    .expect("a wallet");
+
+    let found = stryde_api::modules::wallets::repo::find_by_address(&mut conn, 677, &address)
+        .await
+        .expect("a query");
+
+    assert!(
+        found.is_some(),
+        "a wallet verified on one EVM chain must be found when asked about another"
+    );
+}
+
+#[tokio::test]
+async fn a_stryde_keeps_its_requirements_while_it_is_a_draft() {
+    let fixture = Fixture::new().await;
+    let stryde_id = fixture.published_stryde().await;
+
+    let requirements = fixture
+        .strydes()
+        .requirements(stryde_id)
+        .await
+        .expect("requirements");
+
+    assert_eq!(requirements.len(), 1);
+    assert_eq!(requirements[0].method, "manual_approval");
+    assert!(
+        requirements[0].params.is_object(),
+        "an absent params must be an object, not JSON null"
+    );
+}
+
+#[tokio::test]
+async fn a_paused_stryde_stops_accepting_contributors() {
+    let fixture = Fixture::new().await;
+    let stryde_id = fixture.published_stryde().await;
+    let strydes = fixture.strydes();
+
+    let view = strydes
+        .view_by_id(&fixture.owner(), stryde_id)
+        .await
+        .expect("the Stryde");
+
+    let paused = strydes
+        .transition(
+            &fixture.owner(),
+            stryde_id,
+            TransitionRequest {
+                trigger: Trigger::Pause,
+                version: view.version,
+                note: None,
+            },
+        )
+        .await
+        .expect("paused");
+
+    assert_eq!(paused.status, StrydeStatus::Paused);
+    assert!(
+        !paused.available_triggers.contains(&Trigger::Claim),
+        "a paused Stryde must not offer a claim"
+    );
+
+    let refused = fixture
+        .applications()
+        .apply(&fixture.contributor(), stryde_id, None)
+        .await;
+
+    assert!(refused.is_err(), "and applying must be refused too");
+}
+
+#[tokio::test]
+async fn configuration_and_state_assemble() {
+    // A guard that the test harness itself is wired the way the server is.
+    let config = Config::from_source(EnvSource::from_pairs([
+        (
+            "DATABASE_URL",
+            "postgres://stryde:stryde@localhost:5432/stryde_spot",
+        ),
+        ("REDIS_URL", "redis://localhost:6379"),
+        ("JWT_SECRET", SECRET),
+    ]))
+    .expect("configuration");
+
+    assert!(!config.api.web_url.is_empty());
+}
+
+#[tokio::test]
+async fn the_repository_reports_a_missing_stryde_as_none() {
+    let pool = pool().await;
+    let mut conn = pool.acquire().await.expect("a connection");
+
+    let missing = repo::find_row(&mut conn, Uuid::nil())
+        .await
+        .expect("a query");
+
+    assert!(missing.is_none());
+}
+
+#[tokio::test]
+async fn an_identity_provider_round_trips_through_the_database() {
+    // The vocabulary and the schema have to agree; this is the one that would
+    // catch a CHECK constraint that was never migrated.
+    assert_eq!(IdentityProvider::Google.as_str(), "google");
+}

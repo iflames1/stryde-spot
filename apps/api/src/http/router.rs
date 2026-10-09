@@ -88,6 +88,54 @@ fn api_v1() -> Router<AppState> {
         .merge(account_routes())
         .merge(user_routes())
         .merge(organization_routes())
+        .merge(stryde_routes())
+}
+
+/// Work: discovery is public, everything else needs an account.
+fn stryde_routes() -> Router<AppState> {
+    use crate::modules::strydes::http as strydes;
+
+    Router::new()
+        .route("/strydes", get(strydes::search))
+        .route(
+            "/strydes/{stryde_id}",
+            get(strydes::get).patch(strydes::update),
+        )
+        .route(
+            "/strydes/{stryde_id}/transitions",
+            post(strydes::transition),
+        )
+        .route(
+            "/strydes/{stryde_id}/requirements",
+            get(strydes::requirements),
+        )
+        .route("/strydes/{stryde_id}/timeline", get(strydes::timeline))
+        .route("/strydes/{stryde_id}/apply", post(strydes::apply))
+        .route("/strydes/{stryde_id}/claim", post(strydes::claim))
+        .route(
+            "/strydes/{stryde_id}/applications",
+            get(strydes::list_applications),
+        )
+        .route("/strydes/{stryde_id}/start", post(strydes::start_work))
+        .route("/strydes/{stryde_id}/abandon", post(strydes::abandon_work))
+        .route(
+            "/applications/{application_id}/accept",
+            post(strydes::accept_application),
+        )
+        .route(
+            "/applications/{application_id}/reject",
+            post(strydes::reject_application),
+        )
+        .route(
+            "/applications/{application_id}/withdraw",
+            post(strydes::withdraw_application),
+        )
+        .route("/me/applications", get(strydes::my_applications))
+        .route("/me/work", get(strydes::my_work))
+        .route(
+            "/projects/{project_id}/strydes",
+            get(strydes::for_project).post(strydes::create),
+        )
 }
 
 fn metadata_routes() -> Router<AppState> {
@@ -280,7 +328,17 @@ async fn list_chains() -> impl IntoResponse {
                        consume it too. Errors follow RFC 9457 and carry a stable machine-readable `code`.",
         version = "1.0.0"
     ),
-    paths(list_chains),
+    paths(
+        list_chains,
+        crate::modules::strydes::http::create,
+        crate::modules::strydes::http::search,
+        crate::modules::strydes::http::transition,
+        crate::modules::users::http::get_profile,
+        crate::modules::auth::http::register,
+        crate::modules::auth::http::verify_email,
+        crate::modules::auth::http::login,
+        crate::modules::auth::http::wallet_challenge,
+    ),
     components(schemas(
         Chain,
         crate::http::chains::NativeCurrency,
@@ -296,6 +354,24 @@ async fn list_chains() -> impl IntoResponse {
         crate::domain::RequirementMode,
         crate::domain::OrgRole,
         crate::domain::PlatformRole,
+        crate::modules::strydes::service::StrydeViewFull,
+        crate::modules::strydes::service::StrydeSummary,
+        crate::modules::strydes::service::StrydePage,
+        crate::modules::strydes::service::RewardView,
+        crate::modules::strydes::service::ViewerState,
+        crate::modules::strydes::service::RequirementView,
+        crate::modules::strydes::service::CreateStrydeRequest,
+        crate::modules::strydes::service::RequirementInput,
+        crate::modules::strydes::service::TransitionRequest,
+        crate::modules::strydes::domain::Trigger,
+        crate::modules::applications::AppliedWith,
+        crate::modules::assignments::service::HeldWork,
+        crate::modules::users::domain::PublicProfile,
+        crate::modules::users::domain::OwnProfile,
+        crate::modules::auth::domain::SessionResponse,
+        crate::modules::auth::domain::RegisterResponse,
+        crate::modules::auth::domain::WalletChallengeResponse,
+        crate::platform::pagination::Page,
     ))
 )]
 pub struct ApiDoc;

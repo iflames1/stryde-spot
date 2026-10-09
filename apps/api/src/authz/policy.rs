@@ -112,10 +112,11 @@ fn authorize_anonymous(action: Action, resource: &Resource) -> AppResult<()> {
         // caller before reaching here, so anything that arrives is public.
         Action::UserRead | Action::OrganizationRead | Action::ProjectRead => Ok(()),
 
+        // Readable if it has been published. An unlisted Stryde is reachable by
+        // whoever holds the link — that is what "unlisted" means — and only a
+        // draft is withheld from a stranger.
         Action::StrydeRead => match resource.as_stryde() {
-            Some(view) if view.is_public() => Ok(()),
-            // Not public. The caller should have answered 404; if it did not,
-            // refusing is still correct.
+            Some(view) if view.published => Ok(()),
             Some(_) => Err(hidden()),
             None => Ok(()),
         },
@@ -229,11 +230,25 @@ fn authorize_user(
             require_org_admin(resource, ctx)
         }
 
-        Action::StrydeClaim | Action::StrydeApply => match resource.as_stryde() {
+        // Claiming and applying are different acts. Claiming takes the work on
+        // directly and needs a self-service Stryde; applying expresses interest
+        // and is available on any published one.
+        Action::StrydeClaim => match resource.as_stryde() {
             Some(view) if view.claimable => Ok(()),
             Some(_) => Err(AppError::unprocessable(
                 codes::INVALID_TRANSITION,
-                "This Stryde is not open for contributors.",
+                "This Stryde is not open for contributors to claim directly.",
+            )),
+            None => Err(AppError::internal(anyhow::anyhow!(
+                "`{action}` requires a Stryde resource"
+            ))),
+        },
+
+        Action::StrydeApply => match resource.as_stryde() {
+            Some(view) if view.applicable => Ok(()),
+            Some(_) => Err(AppError::unprocessable(
+                codes::INVALID_TRANSITION,
+                "This Stryde is not accepting contributors.",
             )),
             None => Err(AppError::internal(anyhow::anyhow!(
                 "`{action}` requires a Stryde resource"
@@ -306,7 +321,7 @@ fn can_see_stryde(
     user_id: Uuid,
     ctx: &AuthzContext,
 ) -> bool {
-    view.is_public()
+    view.published
         || view.created_by == user_id
         || view.is_assigned_to(user_id)
         || ctx.is_member_of(view.organization_id)
@@ -465,8 +480,10 @@ mod tests {
                 created_by: self.creator,
                 assignee_user_id: None,
                 visibility: Visibility::Public,
+                published: true,
                 editable: true,
                 claimable: false,
+                applicable: false,
                 reward_owed: false,
             }
         }
@@ -505,7 +522,10 @@ mod tests {
         let f = Fixture::new();
         let org = Resource::organization(f.org);
         let project = f.project_resource();
-        let open_stryde = f.stryde(|view| view.claimable = true);
+        let open_stryde = f.stryde(|view| {
+            view.claimable = true;
+            view.applicable = true;
+        });
         let draft_stryde = f.stryde(|_| {});
         let assigned_stryde = f.stryde(|view| {
             view.assignee_user_id = Some(f.assignee);
@@ -899,41 +919,64 @@ mod tests {
         assert_eq!(junior.status(), StatusCode::FORBIDDEN);
     }
 
+    /// Visibility decides *listing*; publication decides *readability*. An
+    /// unlisted Stryde is reachable by whoever holds the link — that is what
+    /// "unlisted" means — and a draft is withheld from everybody but its author
+    /// and its organization.
     #[test]
-    fn unlisted_strydes_are_invisible_to_strangers_and_visible_to_the_team() {
+    fn an_unlisted_stryde_is_readable_by_link_but_a_draft_is_not() {
         let f = Fixture::new();
+
         let unlisted = f.stryde(|view| {
             view.visibility = Visibility::Unlisted;
+            view.published = true;
             view.claimable = true;
+        });
+
+        let draft = f.stryde(|view| {
+            view.published = false;
+            view.editable = true;
         });
 
         assert!(
             f.check(User::Anonymous, Action::StrydeRead, unlisted.clone())
-                .is_err()
-        );
-        assert!(
-            f.check(User::Outsider, Action::StrydeRead, unlisted.clone())
-                .is_err()
+                .is_ok(),
+            "an unlisted Stryde is reachable by link, not withheld"
         );
         assert!(
             f.check(User::Member, Action::StrydeRead, unlisted.clone())
-                .is_ok(),
-            "an organization member can see their own unlisted work"
+                .is_ok()
         );
         assert!(
             f.check(User::Assignee, Action::StrydeRead, unlisted)
-                .is_ok(),
-            "a contributor must not lose sight of their own assignment"
+                .is_ok()
+        );
+
+        assert!(
+            f.check(User::Anonymous, Action::StrydeRead, draft.clone())
+                .is_err(),
+            "a draft is private"
+        );
+        assert!(
+            f.check(User::Outsider, Action::StrydeRead, draft.clone())
+                .is_err()
+        );
+        assert!(
+            f.check(User::Member, Action::StrydeRead, draft).is_ok(),
+            "the organization can see its own unfinished work"
         );
     }
 
     #[test]
-    fn a_hidden_resource_is_reported_as_missing_rather_than_forbidden() {
+    fn a_private_resource_is_reported_as_missing_rather_than_forbidden() {
         let f = Fixture::new();
-        let unlisted = f.stryde(|view| view.visibility = Visibility::Unlisted);
+        let draft = f.stryde(|view| {
+            view.published = false;
+            view.editable = true;
+        });
 
         let error = f
-            .check(User::Outsider, Action::StrydeRead, unlisted)
+            .check(User::Outsider, Action::StrydeRead, draft)
             .expect_err("must be denied");
 
         assert_eq!(
@@ -1069,6 +1112,7 @@ mod tests {
         for action in crate::authz::action::ALL {
             let resource = f.stryde(|view| {
                 view.visibility = Visibility::Unlisted;
+                view.published = true;
                 view.editable = false;
             });
             let outcome = authorize(&actor, *action, &resource, &ctx);

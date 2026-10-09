@@ -7,6 +7,9 @@
 //! placeholders for.
 
 pub mod domain;
+pub mod http;
+pub mod repo;
+pub mod service;
 
 pub use domain::{
     Applied, TransitionError, TransitionFacts, Trigger, apply, available_triggers, permits,

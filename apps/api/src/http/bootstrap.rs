@@ -76,6 +76,18 @@ pub fn assemble(deps: Dependencies) -> AppState {
     let users = Arc::new(UserService::new(db.clone(), clock.clone()));
     let wallets = Arc::new(WalletService::new(db.clone()));
     let organizations = Arc::new(OrganizationService::new(db.clone(), clock.clone()));
+    let strydes = Arc::new(crate::modules::strydes::service::StrydeService::new(
+        db.clone(),
+        clock.clone(),
+    ));
+    let applications = Arc::new(crate::modules::applications::ApplicationService::new(
+        db.clone(),
+        clock.clone(),
+    ));
+    let assignments = Arc::new(crate::modules::assignments::AssignmentService::new(
+        db.clone(),
+        clock.clone(),
+    ));
 
     AppState::new(
         config,
@@ -91,6 +103,9 @@ pub fn assemble(deps: Dependencies) -> AppState {
             users,
             wallets,
             organizations,
+            strydes,
+            applications,
+            assignments,
         },
     )
 }

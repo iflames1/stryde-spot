@@ -29,6 +29,9 @@ pub struct Services {
     pub users: Arc<UserService>,
     pub wallets: Arc<WalletService>,
     pub organizations: Arc<OrganizationService>,
+    pub strydes: Arc<crate::modules::strydes::service::StrydeService>,
+    pub applications: Arc<crate::modules::applications::ApplicationService>,
+    pub assignments: Arc<crate::modules::assignments::AssignmentService>,
 }
 
 #[derive(Clone)]
@@ -47,6 +50,9 @@ pub struct AppState {
     pub users: Arc<UserService>,
     pub wallets: Arc<WalletService>,
     pub organizations: Arc<OrganizationService>,
+    pub strydes: Arc<crate::modules::strydes::service::StrydeService>,
+    pub applications: Arc<crate::modules::applications::ApplicationService>,
+    pub assignments: Arc<crate::modules::assignments::AssignmentService>,
 }
 
 impl AppState {
@@ -74,6 +80,9 @@ impl AppState {
             users: services.users,
             wallets: services.wallets,
             organizations: services.organizations,
+            strydes: services.strydes,
+            applications: services.applications,
+            assignments: services.assignments,
         }
     }
 

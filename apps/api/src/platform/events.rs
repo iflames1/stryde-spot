@@ -54,6 +54,12 @@ pub enum EventType {
     StrydeCancelled,
     StrydeExpired,
     StrydeRequirementAdded,
+    StrydeUpdated,
+    ApplicationCreated,
+    ApplicationAccepted,
+    AssignmentStarted,
+    SubmissionCreated,
+    ReviewCompleted,
 }
 
 impl EventType {
@@ -86,6 +92,12 @@ impl EventType {
             EventType::StrydeCancelled => "stryde.cancelled",
             EventType::StrydeExpired => "stryde.expired",
             EventType::StrydeRequirementAdded => "stryde.requirement.added",
+            EventType::StrydeUpdated => "stryde.updated",
+            EventType::ApplicationCreated => "application.created",
+            EventType::ApplicationAccepted => "application.accepted",
+            EventType::AssignmentStarted => "assignment.started",
+            EventType::SubmissionCreated => "submission.created",
+            EventType::ReviewCompleted => "review.completed",
         }
     }
 }

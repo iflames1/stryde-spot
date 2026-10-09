@@ -382,6 +382,23 @@ pub async fn find_project(conn: &mut Conn, id: Uuid) -> sqlx::Result<Option<Proj
     row.as_ref().map(map_project).transpose()
 }
 
+/// Load a project and the organization that owns it, for callers that need both
+/// to make an ownership decision.
+pub async fn load_project_with_org(
+    conn: &mut Conn,
+    project_id: Uuid,
+) -> crate::error::AppResult<(Project, Organization)> {
+    let project = find_project(conn, project_id)
+        .await?
+        .ok_or_else(|| crate::error::AppError::not_found("No such project."))?;
+
+    let organization = find_organization(conn, project.organization_id)
+        .await?
+        .ok_or_else(|| crate::error::AppError::not_found("No such project."))?;
+
+    Ok((project, organization))
+}
+
 pub async fn find_project_by_slug(
     conn: &mut Conn,
     organization_id: Uuid,

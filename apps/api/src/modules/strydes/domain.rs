@@ -21,7 +21,14 @@ use crate::domain::{ApplicationMode, StrydeStatus};
 use crate::error::{AppError, codes};
 
 /// Something that moves a Stryde.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+///
+/// Serialised on the wire because it is what a client sends to request a
+/// transition, and described in the OpenAPI document so a client can offer the
+/// actions that exist rather than guess and be refused.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, utoipa::ToSchema,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum Trigger {
     /// Publish a draft, fixing its terms.
     Publish,
