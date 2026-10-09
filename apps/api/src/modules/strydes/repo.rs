@@ -121,6 +121,21 @@ pub struct NewStryde {
     pub deadline_at: Option<DateTime<Utc>>,
 }
 
+/// Record how a Stryde's conditions combine.
+pub async fn set_requirement_policy(
+    conn: &mut Conn,
+    stryde_id: Uuid,
+    policy: crate::domain::RequirementPolicy,
+) -> sqlx::Result<()> {
+    sqlx::query("UPDATE strydes SET requirement_policy = $2 WHERE id = $1")
+        .bind(stryde_id)
+        .bind(policy.as_str())
+        .execute(&mut *conn)
+        .await?;
+
+    Ok(())
+}
+
 /// Fields a draft may have changed. `None` leaves the field alone; the nested
 /// `Option` on a nullable field distinguishes "clear it" from "leave it".
 #[derive(Debug, Clone, Default)]

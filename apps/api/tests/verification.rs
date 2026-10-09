@@ -257,6 +257,7 @@ impl Fixture {
                     reward_token_address: None,
                     reward_currency: None,
                     deadline_at: None,
+                    requirement_policy: RequirementPolicy::All,
                     requirements: vec![RequirementInput {
                         provider: VerificationProvider::Github,
                         method: "pr_merged".to_string(),
@@ -444,6 +445,39 @@ async fn submitting_queues_verification_and_marks_the_revision_pending() {
         1,
         "exactly one check should have been queued for this revision"
     );
+}
+
+/// The response to the submission that queued the checks.
+///
+/// Regression: the report was built only from recorded runs, so a revision whose
+/// checks had just been queued answered with nothing at all. A contributor was
+/// told their work was being checked by the response saying nothing about it.
+#[tokio::test]
+async fn the_submission_that_queued_the_checks_reports_that_they_are_pending() {
+    let fixture = Fixture::new().await;
+    let stryde_id = fixture.work_in_progress(RequirementMode::Automatic).await;
+
+    let submission = fixture
+        .submissions()
+        .submit(
+            &fixture.contributor(),
+            stryde_id,
+            SubmitRequest {
+                summary: "Done".to_string(),
+                content: None,
+                evidence: Vec::new(),
+            },
+        )
+        .await
+        .expect("a submission");
+
+    let report = submission
+        .verification
+        .expect("a queued check has to be reported as pending, not as nothing");
+
+    assert_eq!(report.status, SubmissionVerification::Pending);
+    assert!(report.conditions.is_empty(), "nothing has been checked yet");
+    assert!(!report.any_failed);
 }
 
 #[tokio::test]
@@ -768,6 +802,7 @@ async fn a_policy_of_any_is_satisfied_by_one_condition_among_several() {
                 reward_token_address: None,
                 reward_currency: None,
                 deadline_at: None,
+                requirement_policy: RequirementPolicy::All,
                 requirements: vec![
                     RequirementInput {
                         provider: VerificationProvider::Github,

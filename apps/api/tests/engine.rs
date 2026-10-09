@@ -9,7 +9,9 @@ use std::sync::Arc;
 use sqlx::PgPool;
 use stryde_api::authz::Actor;
 use stryde_api::config::{Config, EnvSource};
-use stryde_api::domain::{IdentityProvider, OrgRole, PlatformRole, StrydeStatus};
+use stryde_api::domain::{
+    IdentityProvider, OrgRole, PlatformRole, RequirementPolicy, StrydeStatus,
+};
 use stryde_api::modules::applications::service::ApplicationService;
 use stryde_api::modules::assignments::service::AssignmentService;
 use stryde_api::modules::auth::repo as auth_repo;
@@ -178,6 +180,7 @@ impl Fixture {
                     reward_token_address: None,
                     reward_currency: None,
                     deadline_at: None,
+                    requirement_policy: RequirementPolicy::All,
                     requirements: vec![RequirementInput {
                         provider: stryde_api::domain::VerificationProvider::Human,
                         method: "manual_approval".to_string(),
@@ -536,6 +539,7 @@ async fn publishing_requires_a_requirement() {
                 reward_token_address: None,
                 reward_currency: None,
                 deadline_at: None,
+                requirement_policy: RequirementPolicy::All,
                 requirements: Vec::new(),
             },
         )
@@ -585,6 +589,7 @@ async fn an_unsupported_verification_provider_is_refused_at_creation() {
                 deadline_at: None,
                 // Nothing can evaluate this yet, so accepting it would create
                 // work that could never be judged.
+                requirement_policy: RequirementPolicy::All,
                 requirements: vec![RequirementInput {
                     provider: stryde_api::domain::VerificationProvider::Github,
                     method: "pr_merged".to_string(),
@@ -661,6 +666,7 @@ async fn a_draft_is_not_discoverable() {
                 reward_token_address: None,
                 reward_currency: None,
                 deadline_at: None,
+                requirement_policy: RequirementPolicy::All,
                 requirements: vec![RequirementInput {
                     provider: stryde_api::domain::VerificationProvider::Human,
                     method: "manual_approval".to_string(),
@@ -724,6 +730,7 @@ async fn a_stranger_cannot_read_a_draft() {
                 reward_token_address: None,
                 reward_currency: None,
                 deadline_at: None,
+                requirement_policy: RequirementPolicy::All,
                 requirements: Vec::new(),
             },
         )
@@ -780,6 +787,7 @@ async fn unlisted_work_is_hidden_from_a_stranger_but_visible_to_the_team() {
                 reward_token_address: None,
                 reward_currency: None,
                 deadline_at: None,
+                requirement_policy: RequirementPolicy::All,
                 requirements: vec![RequirementInput {
                     provider: stryde_api::domain::VerificationProvider::Human,
                     method: "manual_approval".to_string(),

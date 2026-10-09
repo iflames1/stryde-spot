@@ -15,8 +15,8 @@ use uuid::Uuid;
 use crate::authz::{Action, Actor, Resource, StrydeView};
 use crate::domain::ActivityKind;
 use crate::domain::{
-    ApplicationMode, RequirementMode, RewardAsset, StrydeKind, StrydeStatus, VerificationProvider,
-    Visibility,
+    ApplicationMode, RequirementMode, RequirementPolicy, RewardAsset, StrydeKind, StrydeStatus,
+    VerificationProvider, Visibility,
 };
 use crate::error::{AppError, AppResult, codes};
 use crate::modules::activity;
@@ -327,8 +327,17 @@ pub struct CreateStrydeRequest {
     pub reward_token_address: Option<String>,
     pub reward_currency: Option<String>,
     pub deadline_at: Option<DateTime<Utc>>,
+    /// How the conditions combine. Defaults to requiring all of them, because a
+    /// creator who configured three conditions almost always means all three, and
+    /// the alternative has to be chosen deliberately.
+    #[serde(default = "default_policy")]
+    pub requirement_policy: RequirementPolicy,
     #[serde(default)]
     pub requirements: Vec<RequirementInput>,
+}
+
+fn default_policy() -> RequirementPolicy {
+    RequirementPolicy::All
 }
 
 fn default_visibility() -> Visibility {
@@ -446,6 +455,10 @@ impl StrydeService {
         .await?;
 
         write_requirements(&mut tx, stryde.id, &request.requirements).await?;
+
+        // Written as part of creation rather than defaulted, so the stored policy
+        // is the one the creator chose at the moment they chose it.
+        repo::set_requirement_policy(&mut tx, stryde.id, request.requirement_policy).await?;
 
         activity::record(
             &mut tx,

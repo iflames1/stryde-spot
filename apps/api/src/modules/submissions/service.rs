@@ -162,7 +162,8 @@ impl SubmissionService {
         //
         // The idempotency key is the submission, so a retried request cannot queue
         // the same check twice.
-        self.enqueue_verification(&mut tx, stryde_id, submission.id, user_id)
+        let verdict = self
+            .enqueue_verification(&mut tx, stryde_id, submission.id, user_id)
             .await?;
 
         append_event(
@@ -177,8 +178,19 @@ impl SubmissionService {
         )
         .await?;
 
+        // The revision read above carries the verdict it had when it was written,
+        // which was `not_run`. The verdict this request decided is the one to
+        // report, so it is passed in rather than re-read: a second query would
+        // only be able to confirm what is already known.
         let view = self
-            .assemble(&mut tx, actor, &row, &context, vec![submission])
+            .assemble(
+                &mut tx,
+                actor,
+                &row,
+                &context,
+                vec![submission],
+                Some(verdict),
+            )
             .await?
             .pop()
             .ok_or_else(vanished)?;
@@ -199,7 +211,8 @@ impl SubmissionService {
         stryde_id: Uuid,
         submission_id: Uuid,
         contributor: Uuid,
-    ) -> AppResult<()> {
+    ) -> AppResult<crate::domain::SubmissionVerification> {
+        use crate::domain::SubmissionVerification;
         let requirements = verification_repo::requirements_for(conn, stryde_id).await?;
 
         if requirements.is_empty() {
@@ -208,17 +221,17 @@ impl SubmissionService {
             verification_repo::set_submission_state(
                 conn,
                 submission_id,
-                crate::domain::SubmissionVerification::ManualReview,
+                SubmissionVerification::ManualReview,
             )
             .await?;
 
-            return Ok(());
+            return Ok(SubmissionVerification::ManualReview);
         }
 
         verification_repo::set_submission_state(
             conn,
             submission_id,
-            crate::domain::SubmissionVerification::Pending,
+            SubmissionVerification::Pending,
         )
         .await?;
 
@@ -236,7 +249,7 @@ impl SubmissionService {
         )
         .await?;
 
-        Ok(())
+        Ok(SubmissionVerification::Pending)
     }
 
     /// One revision, for a caller that has already authorised the read.
@@ -265,7 +278,7 @@ impl SubmissionService {
             &context,
         )?;
 
-        self.assemble(&mut conn, actor, &row, &context, vec![submission])
+        self.assemble(&mut conn, actor, &row, &context, vec![submission], None)
             .await?
             .pop()
             .ok_or_else(vanished)
@@ -314,7 +327,7 @@ impl SubmissionService {
         submissions.truncate(page.count);
 
         let data = self
-            .assemble(&mut conn, actor, &row, &context, submissions)
+            .assemble(&mut conn, actor, &row, &context, submissions, None)
             .await?;
 
         Ok(SubmissionPage { data, page })
@@ -430,7 +443,7 @@ impl SubmissionService {
         .await?;
 
         let view = self
-            .assemble(&mut tx, actor, &row, &context, vec![decided])
+            .assemble(&mut tx, actor, &row, &context, vec![decided], None)
             .await?
             .pop()
             .ok_or_else(vanished)?;
@@ -486,6 +499,7 @@ impl SubmissionService {
         row: &StrydeRow,
         context: &AuthzContext,
         submissions: Vec<Submission>,
+        verdict: Option<crate::domain::SubmissionVerification>,
     ) -> AppResult<Vec<SubmissionView>> {
         if submissions.is_empty() {
             return Ok(Vec::new());
@@ -541,7 +555,11 @@ impl SubmissionService {
                     created_at: submission.created_at,
                     evidence: evidence.remove(&submission.id).unwrap_or_default(),
                     review: decisions.remove(&submission.id),
-                    verification: verification_of(&verification, submission.id),
+                    verification: verification_of(
+                        &verification,
+                        submission.id,
+                        verdict.unwrap_or(submission.verification_status),
+                    ),
                     actions: SubmissionActions {
                         can_review: awaiting && may_decide,
                     },
@@ -559,12 +577,25 @@ impl SubmissionService {
 fn verification_of(
     runs: &HashMap<Uuid, Vec<crate::modules::verification::repo::Run>>,
     submission_id: Uuid,
+    stored: crate::domain::SubmissionVerification,
 ) -> Option<crate::modules::submissions::VerificationReport> {
-    let runs = runs.get(&submission_id)?;
+    use crate::domain::SubmissionVerification;
 
-    Some(crate::modules::submissions::VerificationReport::from(
-        runs.as_slice(),
-    ))
+    // `not_run` is the only state with nothing to report: the Stryde has no
+    // conditions, so nothing will ever run.
+    //
+    // Every other state gets a report, even before any run exists. A submission
+    // whose checks were just queued has a verdict of `pending` and no results yet,
+    // and answering with nothing would tell the contributor their work is being
+    // checked by staying silent about it.
+    if stored == SubmissionVerification::NotRun {
+        return None;
+    }
+
+    Some(match runs.get(&submission_id) {
+        Some(runs) => crate::modules::submissions::VerificationReport::from(runs.as_slice()),
+        None => crate::modules::submissions::VerificationReport::pending(stored),
+    })
 }
 
 /// Whether the actor holds this work.

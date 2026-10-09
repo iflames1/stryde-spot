@@ -72,6 +72,21 @@ pub struct VerificationReport {
     pub any_failed: bool,
 }
 
+impl VerificationReport {
+    /// A report for a submission whose checks are queued and have not run yet.
+    ///
+    /// Carries no conditions, because none have been recorded, and the stored
+    /// verdict, because that is what was actually decided: the checks will run.
+    pub fn pending(status: SubmissionVerification) -> Self {
+        Self {
+            status,
+            conditions: Vec::new(),
+            awaiting_review: 0,
+            any_failed: false,
+        }
+    }
+}
+
 impl From<&[crate::modules::verification::repo::Run]> for VerificationReport {
     fn from(runs: &[crate::modules::verification::repo::Run]) -> Self {
         let conditions: Vec<ConditionResult> = runs.iter().map(ConditionResult::from).collect();
