@@ -38,7 +38,7 @@ For implementation work: [system-architecture](./architecture/system-architectur
 
 ## Unresolved decisions
 
-Deliberately left open, each with a default that Phase 1 proceeds on:
+Deliberately left open, each with a default the current phase proceeds on:
 
 | Question | Default Phase 1 proceeds with | Revisit when |
 | :--- | :--- | :--- |
@@ -46,5 +46,6 @@ Deliberately left open, each with a default that Phase 1 proceeds on:
 | Production hosting for `web` | Railway, alongside the API | Before first production deploy |
 | Whether to require email verification before any write | Yes for writes; reads allowed immediately after sign-in | If onboarding friction proves too high |
 | Reputation algorithm | No scoring; events only | Phase 3 |
-| Payment rails | Direct transfer first, escrow later | Phase 2 |
+| Payment rails | Direct transfer first, escrow later | The payments phase — Phase 2 deliberately ends at `approved` |
 | Whether Organizations are mandatory for solo creators | Yes — a solo creator gets a one-member Organization | If it proves to be friction |
+| A WalletConnect project id | Unset, so injected wallets only; the wallet sheet says so rather than offering a connector that cannot connect | Before the first deploy that expects mobile or other-chain wallets |
