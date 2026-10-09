@@ -28,7 +28,14 @@ import { ApplyDialog } from "./apply-dialog"
  * else. A second implementation of the rules here would be a second thing to
  * keep in step, and the one that drifts would be the one users see.
  */
-export function StrydeActions({ stryde }: { stryde: StrydeView }) {
+export function StrydeActions({
+    stryde,
+    onSubmitWork,
+}: {
+    stryde: StrydeView
+    /** Present only for the contributor holding the work. */
+    onSubmitWork?: () => void
+}) {
     const token = useAuthToken()
     const signedIn = useIsSignedIn()
 
@@ -86,6 +93,19 @@ export function StrydeActions({ stryde }: { stryde: StrydeView }) {
             <div className="flex flex-wrap items-center gap-2 rounded-sm border border-border bg-primary/5 px-4 py-3">
                 <p className="mr-auto text-sm">This work is yours.</p>
 
+                {/* Absent while a revision is under review: one may wait at a
+                    time, so the button would only produce a refusal. */}
+                {onSubmitWork &&
+                stryde.status !== "approved" &&
+                stryde.status !== "rejected" &&
+                stryde.status !== "submitted" ? (
+                    <Button size="sm" onClick={onSubmitWork}>
+                        {stryde.status === "changes_requested"
+                            ? "Send a revision"
+                            : "Submit work"}
+                    </Button>
+                ) : null}
+
                 {visible.map((trigger) => (
                     <TransitionButton
                         key={trigger}
@@ -135,9 +155,10 @@ export function StrydeActions({ stryde }: { stryde: StrydeView }) {
  * contributor-facing page should show, and the rest are either automatic or
  * belong to a review flow that has its own screen.
  *
- * `submit` is absent until submissions exist: the API refuses it without work
- * attached, so offering the button would only produce an error a person cannot
- * act on.
+ * `submit` is absent because delivering work is a form rather than a button
+ * press — it needs a summary and whatever evidence backs it — and the API
+ * refuses it without those. Requesting changes, approving and rejecting are
+ * likewise part of the review panel below the work, not the header.
  */
 const ACTIONS: Trigger[] = [
     "publish",
@@ -153,7 +174,6 @@ const LABELS: Partial<Record<Trigger, string>> = {
     pause: "Pause",
     resume: "Reopen",
     start: "Start work",
-    submit: "Submit work",
     unassign: "Give back",
     cancel: "Cancel",
 }

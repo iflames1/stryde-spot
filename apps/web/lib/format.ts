@@ -6,7 +6,13 @@
  * worth more than 2^53.
  */
 
-import type { RewardView, StrydeStatus } from "@/lib/api"
+import type {
+    EvidenceKind,
+    RewardView,
+    ReviewDecision,
+    StrydeStatus,
+    SubmissionStatus,
+} from "@/lib/api"
 
 /** A reward, phrased for a person. */
 export function rewardLabel(reward: RewardView): string {
@@ -130,6 +136,58 @@ export function deadlineLabel(iso: string | null): string | null {
 
     if (deadline < Date.now()) return "Deadline passed"
     return `Due ${relativeTime(iso).replace("in ", "in ")}`
+}
+
+/**
+ * The state of one delivered revision.
+ *
+ * Separate from a Stryde's status because they answer different questions: a
+ * Stryde is `submitted` while a particular revision is `approved`, and a
+ * contributor tracking their own work cares about the revision.
+ */
+export function submissionStatusLabel(status: SubmissionStatus): string {
+    switch (status) {
+        case "submitted":
+            return "Awaiting review"
+        case "changes_requested":
+            return "Changes requested"
+        case "approved":
+            return "Approved"
+        case "rejected":
+            return "Not accepted"
+        case "superseded":
+            return "Withdrawn"
+    }
+}
+
+/** A reviewer's decision, phrased as the action taken. */
+export function reviewDecisionLabel(decision: ReviewDecision): string {
+    switch (decision) {
+        case "approved":
+            return "Approved"
+        case "rejected":
+            return "Rejected"
+        case "changes_requested":
+            return "Changes requested"
+    }
+}
+
+/** What shape a piece of evidence is, phrased for a reader. */
+export function evidenceKindLabel(kind: EvidenceKind): string {
+    switch (kind) {
+        case "text":
+            return "Description"
+        case "url":
+            return "Link"
+        case "file":
+            return "File"
+        case "onchain_tx":
+            return "Transaction"
+        case "api_response":
+            return "API response"
+        case "github_pr":
+            return "Pull request"
+    }
 }
 
 /** A Stryde or project slug, made readable without changing its identity. */

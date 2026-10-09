@@ -111,4 +111,6 @@ verification providers (GitHub, X, on-chain), AI review, and reputation are late
 phases. Nothing in the interface implies they exist: an approved Stryde says the
 work is approved and the reward is pending, which is what is true.
 
-Submission and review screens are the remaining gap in the Phase 2 flow.
+The delivery and review flow is here: a contributor submits work with evidence,
+a reviewer approves it, rejects it with a reason, or asks for changes, and the
+revision history keeps every attempt alongside the decision made on it.
