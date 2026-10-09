@@ -153,7 +153,7 @@ function reasonFor(reason: string | undefined): string {
         case "conflict":
             return "That account is already connected to a different StrydeSpot account."
         case "method_unavailable":
-            return "This deployment cannot connect that provider yet."
+            return "That provider is unavailable."
         case "rate_limited":
             return "The provider is rate limiting us. Try again in a few minutes."
         default:

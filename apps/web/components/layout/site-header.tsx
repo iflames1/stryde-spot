@@ -13,6 +13,8 @@ import { AccountMenu } from "./account-menu"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ButtonLink } from "@/components/ui/button-link"
 import { Wordmark } from "@/components/brand/wordmark"
+import { ThemeToggle } from "./theme-toggle"
+import { MobileNav } from "./mobile-nav"
 
 const NAVIGATION = [
     { href: "/strydes", label: "Work" },
@@ -36,7 +38,7 @@ export function SiteHeader() {
                     <Wordmark />
                 </Link>
 
-                <nav className="flex items-center gap-0.5">
+                <nav className="hidden items-center gap-0.5 md:flex">
                     {NAVIGATION.map((item) => {
                         const active = pathname.startsWith(item.href)
 
@@ -65,6 +67,7 @@ export function SiteHeader() {
                 </nav>
 
                 <div className="ml-auto flex items-center gap-2">
+                    <ThemeToggle className="hidden sm:inline-flex" />
                     {/* A skeleton rather than a sign-in button, so a signed-in
                         visitor does not see the wrong control flash. */}
                     {initialising ? (
@@ -77,14 +80,21 @@ export function SiteHeader() {
                                 href="/auth/sign-in"
                                 variant="ghost"
                                 size="sm"
+                                className="hidden sm:inline-flex"
                             >
                                 Sign in
                             </ButtonLink>
-                            <ButtonLink href="/auth/sign-up" size="sm">
+                            <ButtonLink
+                                href="/auth/sign-up"
+                                size="sm"
+                                className="hidden sm:inline-flex"
+                            >
                                 Create account
                             </ButtonLink>
                         </>
                     )}
+
+                    <MobileNav signedIn={signedIn} />
                 </div>
             </div>
         </header>

@@ -46,10 +46,6 @@ export function OrganizationsView() {
                 <h1 className="text-2xl font-semibold tracking-tight">
                     Organizations
                 </h1>
-                <p className="text-sm text-muted-foreground">
-                    Work is published by a project, and a project belongs to an
-                    organization.
-                </p>
             </header>
 
             <CreateOrganization />

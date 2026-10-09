@@ -1,6 +1,7 @@
 import Link from "next/link"
 import type { StrydeView } from "@/lib/api"
 import { Reward } from "@/components/strydes/reward"
+import { cn } from "@/lib/utils"
 import { formatDate, hasReward } from "@/lib/format"
 import { chainById } from "@/lib/chains"
 import { Separator } from "@/components/ui/separator"
@@ -12,33 +13,47 @@ import { APPLICATION_MODES, labelFor } from "@/lib/vocabulary"
  * Everything somebody decides on, without having to read the description: what
  * it pays, where, by when, how many places, and how to join.
  */
-export function StrydeAside({ stryde }: { stryde: StrydeView }) {
+export function StrydeAside({
+    stryde,
+    className,
+}: {
+    stryde: StrydeView
+    className?: string
+}) {
     const chain = stryde.reward.chain_id
         ? chainById(stryde.reward.chain_id)
         : undefined
 
     return (
-        <aside className="space-y-4">
+        <aside className={cn("space-y-4", className)}>
             <div className="space-y-4 rounded-lg border border-border p-4">
-                <div className="space-y-1">
-                    <p className="text-xs tracking-wide text-muted-foreground uppercase">
-                        Reward
-                    </p>
-                    <Reward reward={stryde.reward} emphasis />
-                    {chain ? (
-                        <p className="text-xs text-muted-foreground">
-                            Paid on {chain.name}
-                        </p>
-                    ) : null}
-                </div>
+                {hasReward(stryde.reward) ? (
+                    <>
+                        <div className="space-y-1">
+                            <p className="text-xs text-muted-foreground">
+                                Reward
+                            </p>
+                            <Reward reward={stryde.reward} emphasis />
+                            {chain ? (
+                                <p className="text-xs text-muted-foreground">
+                                    Paid on {chain.name}
+                                </p>
+                            ) : null}
+                        </div>
 
-                <Separator />
+                        <Separator />
+                    </>
+                ) : null}
 
                 <dl className="space-y-3 text-sm">
+                    {!hasReward(stryde.reward) ? (
+                        <Fact label="Reward">None</Fact>
+                    ) : null}
+
                     <Fact label="Deadline">
                         {stryde.deadline_at
                             ? formatDate(stryde.deadline_at)
-                            : "None set"}
+                            : "Not set"}
                     </Fact>
 
                     <Fact label="Places">
@@ -70,13 +85,6 @@ export function StrydeAside({ stryde }: { stryde: StrydeView }) {
                     </Fact>
                 </dl>
             </div>
-
-            {hasReward(stryde.reward) ? (
-                <p className="px-1 text-xs text-muted-foreground">
-                    Settlement happens after the work is verified. Nothing is
-                    paid before that.
-                </p>
-            ) : null}
         </aside>
     )
 }

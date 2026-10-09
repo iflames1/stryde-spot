@@ -69,7 +69,7 @@ export function ConnectedAccounts() {
     if (error) {
         return (
             <p className="text-sm text-muted-foreground">
-                Your connected accounts could not be loaded just now.
+                Connected accounts are unavailable right now.
             </p>
         )
     }
@@ -141,8 +141,7 @@ export function ConnectedAccounts() {
 
             {connected.length === 0 && available.length === 0 ? (
                 <p className="text-sm text-muted-foreground">
-                    This deployment has no verification providers configured, so
-                    there is nothing to connect.
+                    No verification providers are available to connect.
                 </p>
             ) : null}
         </div>

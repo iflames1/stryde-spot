@@ -29,9 +29,7 @@ export function GoogleSignIn() {
             setRedirecting(false)
 
             if (error instanceof ApiError && error.status === 503) {
-                toast.error(
-                    "Google sign-in is not available on this deployment."
-                )
+                toast.error("Google sign-in is unavailable.")
                 return
             }
 
