@@ -24,6 +24,7 @@ use crate::modules::submissions::repo::{self, Submission};
 use crate::modules::submissions::{
     EvidenceView, ReviewView, SubmissionActions, SubmissionPage, SubmissionView,
 };
+use crate::modules::verification::repo as verification_repo;
 use crate::platform::clock::Clock;
 use crate::platform::db::{Conn, Db};
 use crate::platform::events::{AggregateType, DomainEventDraft, EventType};
@@ -153,6 +154,18 @@ impl SubmissionService {
             .apply_trigger_within(&mut tx, actor, stryde_id, trigger, None, None, None)
             .await?;
 
+        // Verification is queued rather than run here. A Stryde's conditions are
+        // outbound calls to GitHub and X, and doing them inside this transaction
+        // would hold the Stryde's row lock across a sequence of network requests
+        // that may each take seconds. The submission is marked `pending` now so
+        // the interface can say so truthfully, and the job settles it.
+        //
+        // The idempotency key is the submission, so a retried request cannot queue
+        // the same check twice.
+        let verdict = self
+            .enqueue_verification(&mut tx, stryde_id, submission.id, user_id)
+            .await?;
+
         append_event(
             &mut tx,
             EventType::SubmissionCreated,
@@ -165,8 +178,19 @@ impl SubmissionService {
         )
         .await?;
 
+        // The revision read above carries the verdict it had when it was written,
+        // which was `not_run`. The verdict this request decided is the one to
+        // report, so it is passed in rather than re-read: a second query would
+        // only be able to confirm what is already known.
         let view = self
-            .assemble(&mut tx, actor, &row, &context, vec![submission])
+            .assemble(
+                &mut tx,
+                actor,
+                &row,
+                &context,
+                vec![submission],
+                Some(verdict),
+            )
             .await?
             .pop()
             .ok_or_else(vanished)?;
@@ -174,6 +198,90 @@ impl SubmissionService {
         tx.commit().await?;
 
         Ok(view)
+    }
+
+    /// Mark the revision pending and schedule its checks.
+    ///
+    /// The submission is written as `pending` in the same transaction that queued
+    /// the job, so there is no window in which a submission exists with no verdict
+    /// and nothing scheduled to produce one.
+    async fn enqueue_verification(
+        &self,
+        conn: &mut Conn,
+        stryde_id: Uuid,
+        submission_id: Uuid,
+        contributor: Uuid,
+    ) -> AppResult<crate::domain::SubmissionVerification> {
+        use crate::domain::SubmissionVerification;
+        let requirements = verification_repo::requirements_for(conn, stryde_id).await?;
+
+        if requirements.is_empty() {
+            // Nothing to check. Not a failure and not a pass: a Stryde with no
+            // conditions is one a person decides entirely.
+            verification_repo::set_submission_state(
+                conn,
+                submission_id,
+                SubmissionVerification::ManualReview,
+            )
+            .await?;
+
+            return Ok(SubmissionVerification::ManualReview);
+        }
+
+        verification_repo::set_submission_state(
+            conn,
+            submission_id,
+            SubmissionVerification::Pending,
+        )
+        .await?;
+
+        crate::platform::jobs::enqueue(
+            conn,
+            crate::platform::jobs::JobDraft::new(
+                crate::platform::jobs::JobKind::VerificationRun,
+                crate::workers::VerificationRunPayload {
+                    stryde_id,
+                    submission_id,
+                    contributor_user_id: contributor,
+                },
+            )
+            .idempotent(format!("verification:{submission_id}")),
+        )
+        .await?;
+
+        Ok(SubmissionVerification::Pending)
+    }
+
+    /// One revision, for a caller that has already authorised the read.
+    ///
+    /// Used by the re-verification endpoint, which returns the whole revision
+    /// rather than only the results so the client renders one consistent document
+    /// instead of merging a partial answer into state it already had.
+    pub async fn view_one(&self, actor: &Actor, submission_id: Uuid) -> AppResult<SubmissionView> {
+        let mut conn = self.db.acquire().await?;
+
+        let submission = repo::find(&mut conn, submission_id)
+            .await?
+            .ok_or_else(|| AppError::not_found("No such submission."))?;
+
+        let row = strydes_repo::find_row(&mut conn, submission.stryde_id)
+            .await?
+            .ok_or_else(hidden)?;
+
+        let context = organizations::authz_context(&mut conn, actor, row.organization_id).await?;
+        let is_assignee = is_assignee(&mut conn, &row, actor).await?;
+
+        crate::authz::policy::authorize(
+            actor,
+            Action::SubmissionRead,
+            &resource_of(&row, actor, is_assignee),
+            &context,
+        )?;
+
+        self.assemble(&mut conn, actor, &row, &context, vec![submission], None)
+            .await?
+            .pop()
+            .ok_or_else(vanished)
     }
 
     /// Every revision delivered against a Stryde, newest first.
@@ -219,7 +327,7 @@ impl SubmissionService {
         submissions.truncate(page.count);
 
         let data = self
-            .assemble(&mut conn, actor, &row, &context, submissions)
+            .assemble(&mut conn, actor, &row, &context, submissions, None)
             .await?;
 
         Ok(SubmissionPage { data, page })
@@ -335,7 +443,7 @@ impl SubmissionService {
         .await?;
 
         let view = self
-            .assemble(&mut tx, actor, &row, &context, vec![decided])
+            .assemble(&mut tx, actor, &row, &context, vec![decided], None)
             .await?
             .pop()
             .ok_or_else(vanished)?;
@@ -391,6 +499,7 @@ impl SubmissionService {
         row: &StrydeRow,
         context: &AuthzContext,
         submissions: Vec<Submission>,
+        verdict: Option<crate::domain::SubmissionVerification>,
     ) -> AppResult<Vec<SubmissionView>> {
         if submissions.is_empty() {
             return Ok(Vec::new());
@@ -412,6 +521,10 @@ impl SubmissionService {
         }
 
         let handles = repo::contributor_handles(conn, &ids).await?;
+
+        // The latest attempt per condition, so a reviewer reads the current answer
+        // rather than every retry. The full history stays in the table.
+        let verification = verification_repo::latest_for(conn, &ids).await?;
 
         // Asked once, because the answer is about this Stryde and this viewer,
         // not about the revision. A contributor holding the work is refused by
@@ -442,6 +555,11 @@ impl SubmissionService {
                     created_at: submission.created_at,
                     evidence: evidence.remove(&submission.id).unwrap_or_default(),
                     review: decisions.remove(&submission.id),
+                    verification: verification_of(
+                        &verification,
+                        submission.id,
+                        verdict.unwrap_or(submission.verification_status),
+                    ),
                     actions: SubmissionActions {
                         can_review: awaiting && may_decide,
                     },
@@ -449,6 +567,35 @@ impl SubmissionService {
             })
             .collect())
     }
+}
+
+/// The verification report for one revision.
+///
+/// Returned beside the revision rather than behind its own endpoint, because the
+/// question "did it pass" is asked at the same moment as "what was submitted",
+/// and two requests would let the interface render one without the other.
+fn verification_of(
+    runs: &HashMap<Uuid, Vec<crate::modules::verification::repo::Run>>,
+    submission_id: Uuid,
+    stored: crate::domain::SubmissionVerification,
+) -> Option<crate::modules::submissions::VerificationReport> {
+    use crate::domain::SubmissionVerification;
+
+    // `not_run` is the only state with nothing to report: the Stryde has no
+    // conditions, so nothing will ever run.
+    //
+    // Every other state gets a report, even before any run exists. A submission
+    // whose checks were just queued has a verdict of `pending` and no results yet,
+    // and answering with nothing would tell the contributor their work is being
+    // checked by staying silent about it.
+    if stored == SubmissionVerification::NotRun {
+        return None;
+    }
+
+    Some(match runs.get(&submission_id) {
+        Some(runs) => crate::modules::submissions::VerificationReport::from(runs.as_slice()),
+        None => crate::modules::submissions::VerificationReport::pending(stored),
+    })
 }
 
 /// Whether the actor holds this work.

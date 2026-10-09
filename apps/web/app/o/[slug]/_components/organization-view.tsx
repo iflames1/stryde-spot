@@ -69,7 +69,9 @@ export function OrganizationView({ slug }: { slug: string }) {
             </header>
 
             <section className="space-y-4">
-                <h2 className="text-sm font-medium">Open work</h2>
+                <h2 className="text-base font-semibold tracking-[-0.01em]">
+                    Open work
+                </h2>
 
                 {work.isPending ? (
                     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">

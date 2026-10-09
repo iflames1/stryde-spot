@@ -1,6 +1,13 @@
 export * from "./client"
 export * from "./types"
-export { strydes, applications, myWork, submissions } from "./strydes"
+export {
+    strydes,
+    applications,
+    myWork,
+    submissions,
+    connections,
+    verification,
+} from "./strydes"
 export type {
     StrydeSearch,
     CreateStrydeInput,

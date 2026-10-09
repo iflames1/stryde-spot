@@ -25,6 +25,10 @@
 │   └── POST   /wallet/verify
 ├── /me
 │   ├── GET    /                     # current user + identities + wallets
+│   ├── GET    /connections          # accounts connected for verification
+│   ├── POST   /connections/{provider}/start
+│   ├── GET    /connections/{provider}/callback
+│   ├── DELETE /connections/{provider}
 │   ├── PATCH  /
 │   ├── GET    /sessions
 │   ├── DELETE /sessions/{id}
@@ -70,7 +74,10 @@
 │   ├── POST   /{id}/submissions     # deliver work, or deliver a revision
 │   └── GET    /{id}/history         # status + audit trail
 ├── /submissions
-│   └── POST   /{id}/review          # approve, reject, or request changes
+│   ├── POST   /{id}/review          # approve, reject, or request changes
+│   └── POST   /{id}/verify          # run the checks again
+├── /verification
+│   └── GET    /conditions           # every condition a creator can configure
 ├── /chains                          # public chain metadata (677 / 968)
 ├── /openapi.json
 └── /health, /ready
@@ -124,6 +131,93 @@ history is refused rather than emptied for anyone else, because an empty list
 would suggest there is nothing when the truth is that it is not theirs to see. The
 reviewer's words are participants-only in the activity timeline as well, so
 feedback is recorded without being published.
+
+### Connected accounts
+
+`/me/connections` is not `/me/identities`. An identity is a way of signing in; a
+connection is a permission to read. They are separate routes, separate tables and
+separate lifetimes, because revoking a GitHub read must not remove a way of logging
+in.
+
+```json
+GET /api/v1/me/connections
+{
+  "data": [
+    {
+      "provider": "github",
+      "handle": "octocat",
+      "scopes": ["read:user", "public_repo"],
+      "status": "active",
+      "refreshable": false,
+      "access_summary": "Repositories, issues and pull requests you can already see."
+    }
+  ],
+  "available": [{ "provider": "x", "display_name": "X", "access_summary": "..." }]
+}
+```
+
+**No response contains a token, and no response has a field that could hold one.**
+The scopes are included because the interface has to be able to say what was
+granted, and a scope name is not a secret.
+
+`POST /me/connections/{provider}/start` returns where to send the browser rather
+than redirecting, so a client can open a popup. `?scopes=repo` requests permissions
+beyond the provider's defaults, which is how a Stryde that needs to read a private
+repository asks for exactly that.
+
+The callback is unauthenticated, because it arrives as a browser redirect from the
+provider and carries no bearer token. The `state` is the credential: 256 bits of
+CSPRNG output, single-use, short-lived, and bound to the account that began the
+flow. It is consumed before anything else happens, so a replayed callback cannot be
+exchanged twice.
+
+### Verification
+
+`GET /verification/conditions` is public and is the *same table* Stryde creation
+validates against. That is what keeps a creator's form from offering a condition
+nothing can check, and it is why the field list and the validation cannot drift.
+
+```json
+{
+  "data": [
+    {
+      "group": "github",
+      "provider": "github",
+      "method": "pr_merged",
+      "label": "A pull request is merged",
+      "fields": [{ "name": "repository", "label": "Repository", "kind": "reference", "required": true }],
+      "automatic": true,
+      "connection_required": "github",
+      "example": "A link to the pull request."
+    }
+  ]
+}
+```
+
+A submission carries its verification report, so the interface renders the result
+beside the revision it belongs to rather than merging a second request into state
+it already had:
+
+```json
+{
+  "id": "...",
+  "revision": 2,
+  "verification": {
+    "status": "manual_review",
+    "any_failed": false,
+    "awaiting_review": 1,
+    "conditions": [
+      { "method": "pr_merged", "status": "inconclusive", "attempt": 2,
+        "reason": "We cannot see botchain/core. If it is private, reconnect GitHub and allow access to private repositories.",
+        "retryable": false }
+    ]
+  }
+}
+```
+
+`POST /submissions/{id}/verify` runs the checks again. It is refused with `409`
+once a revision has been decided: a later answer cannot be allowed to contradict a
+recorded decision.
 
 ## Conventions
 

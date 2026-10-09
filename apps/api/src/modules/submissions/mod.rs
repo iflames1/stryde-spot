@@ -21,7 +21,10 @@ pub use service::{ReviewRequest, SubmissionQuery, SubmissionService, SubmitReque
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
-use crate::domain::{EvidenceKind, ReviewDecision, SubmissionStatus};
+use crate::domain::{
+    EvidenceKind, ReviewDecision, SubmissionStatus, SubmissionVerification, VerificationProvider,
+    VerificationStatus,
+};
 
 /// What a viewer may do with one revision, from where they stand.
 #[derive(Debug, Clone, Copy, serde::Serialize, utoipa::ToSchema)]
@@ -46,7 +49,116 @@ pub struct SubmissionView {
     pub evidence: Vec<EvidenceView>,
     /// The decision on this revision, once there is one.
     pub review: Option<ReviewView>,
+    /// What the verification engine concluded, when anything was checked.
+    pub verification: Option<VerificationReport>,
     pub actions: SubmissionActions,
+}
+
+/// The verification results for one revision.
+///
+/// A report rather than a boolean, and that is the whole point of the design: a
+/// contributor needs to know *which* condition failed and why, and a reviewer
+/// needs to see what was checked rather than being told a verdict.
+#[derive(Debug, Clone, serde::Serialize, utoipa::ToSchema)]
+pub struct VerificationReport {
+    /// The combined verdict: `requirements_met`, `requirements_unmet`,
+    /// `manual_review` or `pending`.
+    pub status: SubmissionVerification,
+    /// One entry per condition, in the order the creator configured them.
+    pub conditions: Vec<ConditionResult>,
+    /// How many conditions a person still has to decide.
+    pub awaiting_review: i64,
+    /// Whether any condition failed, so the interface can lead with that.
+    pub any_failed: bool,
+}
+
+impl VerificationReport {
+    /// A report for a submission whose checks are queued and have not run yet.
+    ///
+    /// Carries no conditions, because none have been recorded, and the stored
+    /// verdict, because that is what was actually decided: the checks will run.
+    pub fn pending(status: SubmissionVerification) -> Self {
+        Self {
+            status,
+            conditions: Vec::new(),
+            awaiting_review: 0,
+            any_failed: false,
+        }
+    }
+}
+
+impl From<&[crate::modules::verification::repo::Run]> for VerificationReport {
+    fn from(runs: &[crate::modules::verification::repo::Run]) -> Self {
+        let conditions: Vec<ConditionResult> = runs.iter().map(ConditionResult::from).collect();
+
+        let any_failed = conditions
+            .iter()
+            .any(|condition| condition.status == VerificationStatus::Failed);
+
+        let awaiting_review = conditions
+            .iter()
+            .filter(|condition| condition.status == VerificationStatus::Inconclusive)
+            .count() as i64;
+
+        // Derived from the conditions rather than read from the submission row, so
+        // a report cannot disagree with the results it is reporting.
+        let status = if conditions
+            .iter()
+            .any(|condition| condition.status == VerificationStatus::Pending)
+        {
+            SubmissionVerification::Pending
+        } else if any_failed {
+            SubmissionVerification::RequirementsUnmet
+        } else if awaiting_review > 0 {
+            SubmissionVerification::ManualReview
+        } else {
+            SubmissionVerification::RequirementsMet
+        };
+
+        Self {
+            status,
+            conditions,
+            awaiting_review,
+            any_failed,
+        }
+    }
+}
+
+/// One condition's result.
+#[derive(Debug, Clone, serde::Serialize, utoipa::ToSchema)]
+pub struct ConditionResult {
+    pub requirement_id: Uuid,
+    pub provider: VerificationProvider,
+    pub method: String,
+    pub status: VerificationStatus,
+    /// Why, in words a contributor can act on. Required for a failure.
+    pub reason: Option<String>,
+    /// Which attempt this is. Above one means it was retried.
+    pub attempt: i32,
+    /// Whether a retry could change the answer. Drives the "check again" button.
+    pub retryable: bool,
+    pub observed_at: DateTime<Utc>,
+    /// Provider-shaped evidence, kept for the audit. Not rendered as prose.
+    pub detail: serde_json::Value,
+}
+
+impl From<&crate::modules::verification::repo::Run> for ConditionResult {
+    fn from(run: &crate::modules::verification::repo::Run) -> Self {
+        Self {
+            requirement_id: run.requirement_id,
+            provider: run.provider,
+            method: run.method.clone(),
+            status: run.status,
+            reason: run.reason.clone(),
+            attempt: run.attempt,
+            // Only a transient problem can change on its own. A `failed` condition
+            // stays failed until the work changes, and an `inconclusive` one needs a
+            // person or a repaired connection rather than another attempt.
+            retryable: run.failure_kind == Some(crate::domain::VerificationFailure::Transient),
+            observed_at: run.observed_at,
+            detail: run.detail.clone(),
+        }
+    }
 }
 
 /// One requirement this revision has evidence against.

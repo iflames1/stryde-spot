@@ -28,7 +28,7 @@ This directory holds the Phase 0 deliverables: the product definition and the ar
 
 ## Decisions
 
-[adr/](./adr/README.md) holds twelve lightweight ADRs covering the choices that would be expensive to reverse: the separate API service, the modular monolith, Postgres and `sqlx`, the identity/wallet split, the session model, SIWE, the Stryde state machine, provider abstraction, the outbox, action-based authorization, UUIDv7 keys, and `CHECK` constraints over native enums.
+[adr/](./adr/README.md) holds fourteen lightweight ADRs covering the choices that would be expensive to reverse: the separate API service, the modular monolith, Postgres and `sqlx`, the identity/wallet split, the session model, SIWE, the Stryde state machine, provider abstraction, the outbox, action-based authorization, UUIDv7 keys, `CHECK` constraints over native enums, the shared vocabulary, and extending the Rust authentication rather than adopting Better Auth.
 
 ## Reading order
 
@@ -49,3 +49,5 @@ Deliberately left open, each with a default the current phase proceeds on:
 | Payment rails | Direct transfer first, escrow later | The payments phase — Phase 2 deliberately ends at `approved` |
 | Whether Organizations are mandatory for solo creators | Yes — a solo creator gets a one-member Organization | If it proves to be friction |
 | A WalletConnect project id | Unset, so injected wallets only; the wallet sheet says so rather than offering a connector that cannot connect | Before the first deploy that expects mobile or other-chain wallets |
+| GitHub and X OAuth clients | Unset, so those providers are reported as unavailable and no condition needing one is configurable | Before verification against a real provider is wanted |
+| A dedicated reviewer grant | Deciding a review is an organization administrator's job | When a project wants reviewers who are not administrators |

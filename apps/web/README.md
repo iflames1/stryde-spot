@@ -86,6 +86,13 @@ verify-email read query parameters, so their route files wrap the view in
 API client refreshes on a 401 and retries once. Nothing in the interface manages
 tokens, and a signed-out visitor can still browse every public page.
 
+## The brand mark
+
+`public/logo.svg` and [`Mark`](./components/brand/wordmark.tsx) are the same path.
+The file is there for the cases that need one; the component is inlined so it
+inherits `currentColor`, which is why one asset works in both modes and why the
+accent lives in CSS rather than in the SVG.
+
 ## Wallets
 
 Wallet connection is how a person proves control of an address. It is not how a
@@ -113,4 +120,15 @@ work is approved and the reward is pending, which is what is true.
 
 The delivery and review flow is here: a contributor submits work with evidence,
 a reviewer approves it, rejects it with a reason, or asks for changes, and the
-revision history keeps every attempt alongside the decision made on it.
+revision history keeps every attempt alongside the decision made on it. Verification
+runs against that evidence, and each condition's result is shown beside the revision
+it belongs to.
+
+**Connected accounts** live under Settings, next to but separate from sign-in
+methods, because the two are different things. Connecting opens a popup and reports
+back through `postMessage`; the callback page at `/connections/callback` exists to
+close that popup and say what happened.
+
+**Design tokens** are in `app/globals.css`. One accent, six status tones, one radius
+scale. `lib/status.ts` is the only place a state becomes a tone: twenty-odd states
+mapped to twenty-odd colours would be a vocabulary nobody can read.

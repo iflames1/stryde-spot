@@ -2,10 +2,13 @@
 //! and wallet signature recovery.
 //!
 //! This module is the only place in the codebase that touches a credential.
-//! Three rules hold here: passwords are hashed with Argon2id and never stored or
+//! Four rules hold here: passwords are hashed with Argon2id and never stored or
 //! logged; every bearer token is stored as a SHA-256 hash so a database dump
-//! yields no usable credentials; and secrets are wrapped in `Secret`, whose
-//! `Debug` output is redacted, so a stray `{:?}` in a log line cannot leak one.
+//! yields no usable credentials; provider tokens are encrypted with an
+//! authenticated cipher under a key held in configuration, because they have to
+//! be *read back* and a hash cannot do that; and secrets are wrapped in `Secret`,
+//! whose `Debug` output is redacted, so a stray `{:?}` in a log line cannot leak
+//! one.
 
 use std::fmt;
 
@@ -162,6 +165,135 @@ pub fn recover_wallet_address(message: &str, signature: &str) -> AppResult<Addre
                 "That signature does not match the message, or was produced by a different wallet.",
             )
         })
+}
+
+// ─── Provider credentials at rest ─────────────────────────────────────────────
+//
+// A GitHub or X token has to be used, not merely checked, so it cannot be hashed
+// the way a session token is. It is encrypted instead, under a key that lives in
+// configuration and never in the database: a dump of the table alone yields
+// ciphertext.
+//
+// ChaCha20-Poly1305 rather than AES-GCM because it needs no hardware support to
+// be constant-time, and this runs in a container we do not choose the CPU for.
+// The nonce is random and 96 bits, which is the size the cipher is specified for
+// and is far below the birthday bound for the number of tokens an account holds.
+
+/// Bytes in a ChaCha20-Poly1305 nonce.
+const NONCE_BYTES: usize = 12;
+/// Bytes in the encryption key. ChaCha20-Poly1305 takes 256 bits.
+pub const CREDENTIAL_KEY_BYTES: usize = 32;
+
+/// A symmetric key for credential encryption.
+///
+/// Wrapped so that the key itself cannot be logged or serialised by accident; the
+/// only way out is [`CredentialKey::expose`], which is named to be conspicuous.
+pub struct CredentialKey(Secret<[u8; CREDENTIAL_KEY_BYTES]>);
+
+impl CredentialKey {
+    /// Build a key from raw bytes.
+    pub fn from_bytes(bytes: [u8; CREDENTIAL_KEY_BYTES]) -> Self {
+        Self(Secret::new(bytes))
+    }
+
+    /// Derive a key from an arbitrary-length secret.
+    ///
+    /// SHA-256 rather than a password hash: the input is a configured secret with
+    /// full entropy, not a human-chosen password, so there is nothing to
+    /// brute-force and no reason to spend 19 MiB of memory per call.
+    pub fn derive(secret: &str) -> Self {
+        use sha2::{Digest, Sha256};
+
+        let digest = Sha256::digest(secret.as_bytes());
+        let mut bytes = [0u8; CREDENTIAL_KEY_BYTES];
+        bytes.copy_from_slice(&digest);
+
+        Self::from_bytes(bytes)
+    }
+
+    /// Read the key material.
+    pub fn expose(&self) -> &[u8; CREDENTIAL_KEY_BYTES] {
+        self.0.expose()
+    }
+}
+
+impl fmt::Debug for CredentialKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("CredentialKey([redacted])")
+    }
+}
+
+impl Clone for CredentialKey {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+/// Encrypt a provider token for storage.
+///
+/// The output is `base64(nonce || ciphertext || tag)`, one opaque column value
+/// that carries everything needed to read it back and nothing that identifies
+/// what it is.
+pub fn encrypt_credential(key: &CredentialKey, plaintext: &str) -> AppResult<String> {
+    use base64::Engine as _;
+    use chacha20poly1305::aead::{Aead, KeyInit};
+    use chacha20poly1305::{ChaCha20Poly1305, Nonce};
+
+    let cipher = ChaCha20Poly1305::new(key.expose().into());
+
+    let mut nonce_bytes = [0u8; NONCE_BYTES];
+    getrandom::fill(&mut nonce_bytes)
+        .map_err(|error| AppError::internal(anyhow::anyhow!(error).context("gathering entropy")))?;
+
+    let nonce = Nonce::try_from(&nonce_bytes[..])
+        .map_err(|_| AppError::internal(anyhow::anyhow!("a nonce of the wrong length")))?;
+
+    let ciphertext = cipher
+        .encrypt(&nonce, plaintext.as_bytes())
+        .map_err(|_| AppError::internal(anyhow::anyhow!("encrypting a provider credential")))?;
+
+    let mut combined = Vec::with_capacity(NONCE_BYTES + ciphertext.len());
+    combined.extend_from_slice(&nonce_bytes);
+    combined.extend_from_slice(&ciphertext);
+
+    Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(combined))
+}
+
+/// Decrypt a stored provider token.
+///
+/// A failure here means the ciphertext was written under a different key, or was
+/// tampered with. Both are operational problems rather than user errors, so this
+/// is an internal error: the caller reports it as a misconfiguration and never as
+/// a failure of the contributor's work.
+pub fn decrypt_credential(key: &CredentialKey, stored: &str) -> AppResult<String> {
+    use base64::Engine as _;
+    use chacha20poly1305::aead::{Aead, KeyInit};
+    use chacha20poly1305::{ChaCha20Poly1305, Nonce};
+
+    let combined = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(stored)
+        .map_err(|_| credential_unreadable())?;
+
+    if combined.len() <= NONCE_BYTES {
+        return Err(credential_unreadable());
+    }
+
+    let (nonce_bytes, ciphertext) = combined.split_at(NONCE_BYTES);
+    let cipher = ChaCha20Poly1305::new(key.expose().into());
+
+    let nonce = Nonce::try_from(nonce_bytes).map_err(|_| credential_unreadable())?;
+
+    let plaintext = cipher
+        .decrypt(&nonce, ciphertext)
+        .map_err(|_| credential_unreadable())?;
+
+    String::from_utf8(plaintext).map_err(|_| credential_unreadable())
+}
+
+fn credential_unreadable() -> AppError {
+    AppError::internal(anyhow::anyhow!(
+        "a provider credential could not be decrypted; the credential key has probably changed"
+    ))
 }
 
 /// Normalise an EVM address to the lowercase form used as a storage key.
@@ -401,5 +533,88 @@ mod tests {
         let error = recover_wallet_address("message", "not-a-signature").expect_err("must fail");
         assert_eq!(error.code(), crate::error::codes::WALLET_SIGNATURE_INVALID);
         assert_eq!(error.status(), axum::http::StatusCode::UNAUTHORIZED);
+    }
+
+    #[test]
+    fn a_provider_token_round_trips() {
+        let key = CredentialKey::derive("a-configured-secret-that-is-long-enough");
+
+        let stored = encrypt_credential(&key, "gho_averyrealtokenvalue").expect("encrypted");
+
+        assert_ne!(
+            stored, "gho_averyrealtokenvalue",
+            "the stored value must not be the token"
+        );
+        assert!(
+            !stored.contains("gho_"),
+            "no part of the token may survive in the ciphertext"
+        );
+
+        assert_eq!(
+            decrypt_credential(&key, &stored).expect("decrypted"),
+            "gho_averyrealtokenvalue"
+        );
+    }
+
+    #[test]
+    fn the_same_token_encrypts_differently_every_time() {
+        let key = CredentialKey::derive("a-configured-secret-that-is-long-enough");
+
+        let first = encrypt_credential(&key, "same-token").expect("encrypted");
+        let second = encrypt_credential(&key, "same-token").expect("encrypted");
+
+        // A fixed nonce would make two identical tokens detectable in a dump,
+        // which is the point of encrypting them in the first place.
+        assert_ne!(first, second);
+        assert_eq!(decrypt_credential(&key, &first).unwrap(), "same-token");
+        assert_eq!(decrypt_credential(&key, &second).unwrap(), "same-token");
+    }
+
+    #[test]
+    fn a_different_key_cannot_read_the_ciphertext() {
+        let writer = CredentialKey::derive("the-key-that-wrote-it");
+        let reader = CredentialKey::derive("a-different-key-entirely");
+
+        let stored = encrypt_credential(&writer, "gho_token").expect("encrypted");
+
+        let error = decrypt_credential(&reader, &stored).expect_err("must not decrypt");
+        assert_eq!(
+            error.status(),
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR
+        );
+    }
+
+    #[test]
+    fn tampering_with_the_ciphertext_is_detected() {
+        let key = CredentialKey::derive("a-configured-secret-that-is-long-enough");
+        let stored = encrypt_credential(&key, "gho_token").expect("encrypted");
+
+        // Flip a character in the middle. An authenticated cipher refuses rather
+        // than returning a plausible-looking corrupted token.
+        let mut bytes = stored.into_bytes();
+        let middle = bytes.len() / 2;
+        bytes[middle] = if bytes[middle] == b'A' { b'B' } else { b'A' };
+        let tampered = String::from_utf8(bytes).expect("still text");
+
+        assert!(decrypt_credential(&key, &tampered).is_err());
+    }
+
+    #[test]
+    fn garbage_where_a_credential_should_be_is_an_internal_error() {
+        let key = CredentialKey::derive("a-configured-secret-that-is-long-enough");
+
+        for candidate in ["", "not base64!!", "AAAA"] {
+            let error = decrypt_credential(&key, candidate).expect_err("must not decrypt");
+            assert_eq!(
+                error.status(),
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR
+            );
+        }
+    }
+
+    #[test]
+    fn a_credential_key_does_not_leak_through_debug() {
+        let key = CredentialKey::derive("a-configured-secret-that-is-long-enough");
+        assert_eq!(format!("{key:?}"), "CredentialKey([redacted])");
     }
 }

@@ -12,6 +12,7 @@ import {
 import { AccountMenu } from "./account-menu"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ButtonLink } from "@/components/ui/button-link"
+import { Wordmark } from "@/components/brand/wordmark"
 
 const NAVIGATION = [
     { href: "/strydes", label: "Work" },
@@ -25,16 +26,17 @@ export function SiteHeader() {
     const user = useAuthUser()
 
     return (
-        <header className="sticky top-0 z-40 border-b border-border bg-background/85 backdrop-blur-sm">
-            <div className="mx-auto flex h-14 max-w-6xl items-center gap-6 px-4">
+        <header className="sticky top-0 z-40 border-b border-border/70 bg-background/80 backdrop-blur-md">
+            <div className="mx-auto flex h-16 max-w-6xl items-center gap-6 px-4">
                 <Link
                     href="/"
-                    className="text-sm font-semibold tracking-tight text-foreground"
+                    aria-label={`${SITE_NAME} home`}
+                    className="rounded-md text-foreground transition-colors hover:text-primary"
                 >
-                    {SITE_NAME}
+                    <Wordmark />
                 </Link>
 
-                <nav className="flex items-center gap-1">
+                <nav className="flex items-center gap-0.5">
                     {NAVIGATION.map((item) => {
                         const active = pathname.startsWith(item.href)
 
@@ -42,14 +44,21 @@ export function SiteHeader() {
                             <Link
                                 key={item.href}
                                 href={item.href}
+                                aria-current={active ? "page" : undefined}
                                 className={cn(
-                                    "rounded-md px-2.5 py-1.5 text-sm transition-colors",
+                                    "relative rounded-lg px-3 py-2 text-sm font-medium transition-colors",
                                     active
                                         ? "text-foreground"
                                         : "text-muted-foreground hover:text-foreground"
                                 )}
                             >
                                 {item.label}
+                                {active ? (
+                                    <span
+                                        aria-hidden
+                                        className="absolute inset-x-3 -bottom-[1px] h-0.5 rounded-full bg-primary"
+                                    />
+                                ) : null}
                             </Link>
                         )
                     })}

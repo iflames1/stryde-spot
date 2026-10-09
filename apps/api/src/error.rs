@@ -271,11 +271,20 @@ impl AppError {
         }
     }
 
-    fn fields(&self) -> Vec<FieldError> {
+    /// The field-level problems, if this is a validation failure.
+    ///
+    /// Public because a caller that catches an error rather than rendering it,
+    /// such as a test or a batch job, has no other way to read which field was
+    /// wrong. An empty vector means this was not a validation failure.
+    pub fn field_errors(&self) -> Vec<FieldError> {
         match self {
             AppError::Validation(fields) => fields.clone(),
             _ => Vec::new(),
         }
+    }
+
+    fn fields(&self) -> Vec<FieldError> {
+        self.field_errors()
     }
 }
 

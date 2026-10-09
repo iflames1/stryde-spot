@@ -18,6 +18,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Separator } from "@/components/ui/separator"
 import { SubmissionStatusBadge } from "@/components/strydes/submission-status-badge"
 import { EmptyState } from "@/components/states/empty"
+import { VerificationResults } from "./verification-results"
 import { ErrorState } from "@/components/states/error-state"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
@@ -73,7 +74,7 @@ export function StrydeSubmissions({
     return (
         <section className="space-y-4">
             <div className="flex items-center justify-between">
-                <h2 className="text-sm font-medium">
+                <h2 className="text-base font-semibold tracking-[-0.01em]">
                     {stryde.viewer.is_assignee
                         ? "Your submissions"
                         : "Submitted work"}
@@ -220,6 +221,13 @@ function Revision({
                         </li>
                     ))}
                 </ul>
+            ) : null}
+
+            {submission.verification ? (
+                <VerificationResults
+                    report={submission.verification}
+                    submissionId={submission.id}
+                />
             ) : null}
 
             {submission.review ? (

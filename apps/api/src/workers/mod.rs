@@ -4,16 +4,17 @@
 //! a handler that sends an email or expires a Stryde is application code and the
 //! queue must not know that domains exist.
 //!
-//! Phase 1 registers the one handler whose dependencies exist: email delivery.
-//! The session reaper and the deadline sweeper arrive with the modules that own
-//! those tables, and nothing enqueues them before then — which matters, because
-//! a queued job of an unregistered kind would be retired rather than run.
+//! Each handler owns the failure classification for its own work, which is what
+//! makes `Transient` and `Permanent` mean something specific rather than being a
+//! guess at the queue level.
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
+use crate::modules::verification::VerificationEngine;
 use crate::platform::email::{EmailError, EmailMessage, EmailSender};
 use crate::platform::events::HandlerError;
 use crate::platform::jobs::{ClaimedJob, JobHandler, JobKind, JobRegistry};
@@ -94,16 +95,116 @@ impl JobHandler for EmailSendHandler {
     }
 }
 
+/// The payload of a `verification.run` job.
+///
+/// Carries the contributor because resolving it needs the submission row, and a
+/// job that has to read a row it was told about is a job that can act on a
+/// different row if the first one changed. The three identifiers are what the
+/// engine needs and nothing else.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct VerificationRunPayload {
+    pub stryde_id: Uuid,
+    pub submission_id: Uuid,
+    pub contributor_user_id: Uuid,
+}
+
+/// Checks a submission's conditions against their providers.
+pub struct VerificationRunHandler {
+    engine: Arc<VerificationEngine>,
+}
+
+impl VerificationRunHandler {
+    pub fn new(engine: Arc<VerificationEngine>) -> Self {
+        Self { engine }
+    }
+}
+
+#[async_trait]
+impl JobHandler for VerificationRunHandler {
+    fn kind(&self) -> JobKind {
+        JobKind::VerificationRun
+    }
+
+    async fn run(&self, job: &ClaimedJob) -> Result<(), HandlerError> {
+        let payload: VerificationRunPayload =
+            serde_json::from_value(job.payload.clone()).map_err(|error| {
+                HandlerError::Permanent(format!("malformed verification.run payload: {error}"))
+            })?;
+
+        let mut tx = self
+            .engine
+            .begin()
+            .await
+            .map_err(|error| HandlerError::Transient(error.to_string()))?;
+
+        match self
+            .engine
+            .evaluate(
+                &mut tx,
+                payload.stryde_id,
+                payload.submission_id,
+                payload.contributor_user_id,
+            )
+            .await
+        {
+            Ok(evaluation) => {
+                tx.commit()
+                    .await
+                    .map_err(|error| HandlerError::Transient(error.to_string()))?;
+
+                tracing::info!(
+                    %payload.submission_id,
+                    status = %evaluation.status,
+                    conditions = evaluation.runs.len(),
+                    "verified a submission"
+                );
+
+                // A condition still waiting on a provider is not a failure of the
+                // job: the queue would burn its attempts retrying, and the retry
+                // sweep owns that cadence instead.
+                Ok(())
+            }
+            Err(error) => {
+                let _ = tx.rollback().await;
+
+                // Verification is a sequence of outbound calls, so the failure is
+                // usually a provider that is briefly unavailable. A retry is right,
+                // and the submission stays `pending` until it succeeds or the
+                // sweep gives up and routes it to a person.
+                Err(HandlerError::Transient(error.to_string()))
+            }
+        }
+    }
+}
+
 /// Assemble the registry.
-pub fn build_registry(email: Arc<dyn EmailSender>) -> JobRegistry {
+pub fn build_registry(email: Arc<dyn EmailSender>, engine: Arc<VerificationEngine>) -> JobRegistry {
     let mut registry = JobRegistry::new();
     registry.register(Arc::new(EmailSendHandler::new(email)));
+    registry.register(Arc::new(VerificationRunHandler::new(engine)));
     registry
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An engine with no live database or cache behind it.
+    ///
+    /// Both handles connect lazily, so this constructs without either. The tests
+    /// that use it are about registration and payload handling, not about reaching
+    /// a provider.
+    fn inert_engine() -> Arc<VerificationEngine> {
+        let db = sqlx::PgPool::connect_lazy("postgres://unused").expect("a lazy pool");
+        let cache = crate::platform::cache::Cache::connect("redis://unused").expect("a lazy cache");
+
+        crate::http::bootstrap::verification_engine(
+            &crate::config::Config::for_tests(),
+            db,
+            cache,
+            Arc::new(crate::platform::clock::SystemClock),
+        )
+    }
     use parking_lot::Mutex;
     use uuid::Uuid;
 
@@ -211,11 +312,16 @@ mod tests {
         assert!(matches!(outcome, Err(HandlerError::Permanent(_))));
     }
 
-    #[test]
-    fn the_registry_registers_exactly_the_handlers_that_exist() {
-        let registry = build_registry(Arc::new(SpySender::new(Behaviour::Succeed)));
+    /// Async because building the pool needs a Tokio context, even lazily.
+    #[tokio::test]
+    async fn the_registry_registers_exactly_the_handlers_that_exist() {
+        let registry = build_registry(Arc::new(SpySender::new(Behaviour::Succeed)), inert_engine());
 
-        assert_eq!(registry.kinds(), vec![JobKind::EmailSend]);
+        // Sorted, so this asserts the set rather than the registration order.
+        let mut kinds = registry.kinds();
+        kinds.sort_by_key(|kind| kind.as_str());
+
+        assert_eq!(kinds, vec![JobKind::EmailSend, JobKind::VerificationRun]);
 
         // The remaining kinds are declared but not yet handled. Asserted rather
         // than ignored, so adding a handler is a deliberate change and nothing

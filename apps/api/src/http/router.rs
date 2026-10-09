@@ -128,6 +128,14 @@ fn stryde_routes() -> Router<AppState> {
             post(submissions::review),
         )
         .route(
+            "/submissions/{submission_id}/verify",
+            post(crate::modules::verification::http::reverify),
+        )
+        .route(
+            "/verification/conditions",
+            get(crate::modules::verification::http::conditions),
+        )
+        .route(
             "/applications/{application_id}/accept",
             post(strydes::accept_application),
         )
@@ -199,6 +207,26 @@ fn account_routes() -> Router<AppState> {
             "/me/wallets/{wallet_id}/primary",
             post(auth::set_primary_wallet),
         )
+        .merge(connection_routes())
+}
+
+/// Accounts connected for verification, which are not sign-in methods.
+///
+/// A separate group from `/me/identities` on purpose. An identity is how somebody
+/// signs in; a connection is what they have allowed us to read. Keeping them in
+/// one route would invite the two to be treated as one thing, which is exactly the
+/// conflation the storage model avoids.
+fn connection_routes() -> Router<AppState> {
+    use crate::modules::connections::http as connections;
+
+    Router::new()
+        .route("/me/connections", get(connections::list))
+        .route("/me/connections/{provider}/start", post(connections::start))
+        .route(
+            "/me/connections/{provider}/callback",
+            get(connections::callback),
+        )
+        .route("/me/connections/{provider}", delete(connections::unlink))
 }
 
 fn user_routes() -> Router<AppState> {
@@ -345,6 +373,12 @@ async fn list_chains() -> impl IntoResponse {
         crate::modules::submissions::http::submit,
         crate::modules::submissions::http::list,
         crate::modules::submissions::http::review,
+        crate::modules::verification::http::conditions,
+        crate::modules::verification::http::reverify,
+        crate::modules::connections::http::list,
+        crate::modules::connections::http::start,
+        crate::modules::connections::http::callback,
+        crate::modules::connections::http::unlink,
         crate::modules::users::http::get_profile,
         crate::modules::auth::http::register,
         crate::modules::auth::http::verify_email,
@@ -382,6 +416,21 @@ async fn list_chains() -> impl IntoResponse {
         crate::modules::submissions::EvidenceView,
         crate::modules::submissions::ReviewView,
         crate::modules::submissions::SubmissionActions,
+        crate::modules::submissions::VerificationReport,
+        crate::modules::submissions::ConditionResult,
+        crate::modules::verification::engine::ConditionCatalog,
+        crate::modules::verification::engine::ConditionOption,
+        crate::modules::verification::engine::ConditionField,
+        crate::modules::verification::engine::Group,
+        crate::modules::verification::params::FieldKind,
+        crate::modules::connections::ConnectionView,
+        crate::modules::connections::ConnectionsResponse,
+        crate::modules::connections::AvailableProvider,
+        crate::modules::connections::http::StartResponse,
+        crate::domain::ConnectionProvider,
+        crate::domain::ConnectionStatus,
+        crate::domain::VerificationStatus,
+        crate::domain::SubmissionVerification,
         crate::modules::submissions::service::SubmitRequest,
         crate::modules::submissions::service::EvidenceInput,
         crate::modules::submissions::service::ReviewRequest,

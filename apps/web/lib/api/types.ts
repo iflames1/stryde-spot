@@ -152,6 +152,15 @@ export type RequirementView = {
     params: unknown
     is_required: boolean
     mode: RequirementMode
+    /** What the contributor has to do, in one sentence. Written by the same
+     * function the creator's preview uses, so the two cannot disagree. */
+    summary: string
+    /** Whether a provider settles this or a person does. */
+    automatic: boolean
+    /** The account a contributor has to connect, when one is needed. */
+    connection_required: ConnectionProvider | null
+    /** The permissions a check needs, in plain language. */
+    required_access: string[]
 }
 
 export type ActivityEntry = {
@@ -358,6 +367,7 @@ export type SubmissionView = {
     created_at: string
     evidence: EvidenceView[]
     review: ReviewView | null
+    verification: VerificationReport | null
     actions: { can_review: boolean }
 }
 
@@ -365,3 +375,111 @@ export type SubmissionPage = {
     data: SubmissionView[]
     page: Page
 }
+
+// ─── Connected accounts ───────────────────────────────────────────────────────
+
+export type ConnectionProvider = "github" | "x"
+
+export type ConnectionStatus = "active" | "expired" | "revoked"
+
+/**
+ * A provider account connected for verification.
+ *
+ * Deliberately has no token field. There is no shape here that could carry one,
+ * so the interface cannot leak what it never receives.
+ */
+export type ConnectionView = {
+    id: string
+    provider: ConnectionProvider
+    handle: string | null
+    display_name: string | null
+    avatar_url: string | null
+    scopes: string[]
+    status: ConnectionStatus
+    refreshable: boolean
+    token_expires_at: string | null
+    last_verified_at: string | null
+    connected_at: string
+    /** What checks using this will be able to read, in plain language. */
+    access_summary: string
+}
+
+export type AvailableProvider = {
+    provider: ConnectionProvider
+    display_name: string
+    access_summary: string
+}
+
+export type ConnectionsResponse = {
+    data: ConnectionView[]
+    available: AvailableProvider[]
+}
+
+// ─── Verification ─────────────────────────────────────────────────────────────
+
+export type VerificationStatus =
+    "passed" | "failed" | "inconclusive" | "pending"
+
+export type SubmissionVerification =
+    | "not_run"
+    | "pending"
+    | "requirements_met"
+    | "requirements_unmet"
+    | "manual_review"
+
+export type VerificationFailure =
+    "transient" | "permanent" | "misconfigured" | "missing_authorization"
+
+/** One condition's result. */
+export type ConditionResult = {
+    requirement_id: string
+    provider: VerificationProvider
+    method: string
+    status: VerificationStatus
+    reason: string | null
+    attempt: number
+    retryable: boolean
+    observed_at: string
+    detail: Record<string, unknown>
+}
+
+/** The verification results for one revision. */
+export type VerificationReport = {
+    status: SubmissionVerification
+    conditions: ConditionResult[]
+    awaiting_review: number
+    any_failed: boolean
+}
+
+/** How a condition's field is presented. */
+export type FieldKind =
+    "text" | "reference" | "choice" | "number" | "words" | "hours"
+
+export type ConditionField = {
+    name: string
+    label: string
+    kind: FieldKind
+    required: boolean
+    help: string
+    choices: string[]
+}
+
+export type ConditionGroup = "github" | "x" | "custom"
+
+/** One condition a creator can configure. */
+export type ConditionOption = {
+    group: ConditionGroup
+    group_label: string
+    group_help: string
+    provider: VerificationProvider
+    method: string
+    label: string
+    help: string
+    fields: ConditionField[]
+    automatic: boolean
+    connection_required: ConnectionProvider | null
+    /** What the contributor will be asked for. */
+    example: string
+}
+
+export type ConditionCatalog = { data: ConditionOption[] }

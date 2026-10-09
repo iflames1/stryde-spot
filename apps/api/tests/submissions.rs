@@ -12,7 +12,8 @@ use std::sync::Arc;
 use sqlx::PgPool;
 use stryde_api::authz::Actor;
 use stryde_api::domain::{
-    EvidenceKind, OrgRole, PlatformRole, ReviewDecision, StrydeStatus, SubmissionStatus,
+    EvidenceKind, OrgRole, PlatformRole, RequirementPolicy, ReviewDecision, StrydeStatus,
+    SubmissionStatus,
 };
 use stryde_api::error::AppError;
 use stryde_api::modules::applications::service::ApplicationService;
@@ -160,6 +161,7 @@ impl Fixture {
                     reward_token_address: None,
                     reward_currency: None,
                     deadline_at: None,
+                    requirement_policy: RequirementPolicy::All,
                     requirements: vec![RequirementInput {
                         provider: stryde_api::domain::VerificationProvider::Human,
                         method: "manual_approval".to_string(),

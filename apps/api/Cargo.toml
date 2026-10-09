@@ -11,6 +11,7 @@ async-trait = "0.1.92"
 axum = { version = "0.8.9", features = ["ws", "macros"] }
 axum-extra = { version = "0.12.6", features = ["cookie"] }
 base64 = "0.23.1"
+chacha20poly1305 = "0.11"
 chrono = { version = "0.4.45", features = ["serde"] }
 dotenvy = "0.15.7"
 futures = "0.3.34"
@@ -19,7 +20,7 @@ hex = "0.4.3"
 jsonwebtoken = { version = "11.1.0", features = ["rust_crypto"] }
 parking_lot = "0.12.5"
 redis = { version = "1.7.1", features = ["tokio-comp", "connection-manager"] }
-reqwest = { version = "0.13.5", default-features = false, features = ["form", "json", "rustls"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["form", "json", "query", "rustls"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 sha2 = "0.11.0"

@@ -1,6 +1,7 @@
 import { cn } from "@/lib/utils"
 import type { SubmissionStatus } from "@/lib/api"
 import { submissionStatusLabel } from "@/lib/format"
+import { submissionTone, toneClasses, toneDot } from "@/lib/status"
 
 /**
  * The state of one delivered revision.
@@ -16,27 +17,21 @@ export function SubmissionStatusBadge({
     status: SubmissionStatus
     className?: string
 }) {
-    const pending = status === "submitted"
+    const tone = submissionTone(status)
 
     return (
         <span
             className={cn(
-                "inline-flex items-center gap-1.5 rounded-full border border-transparent px-2 py-0.5 text-xs font-medium",
-                status === "approved" && "bg-chart-3/20 text-foreground",
-                status === "changes_requested" &&
-                    "bg-destructive/10 text-destructive",
-                status === "rejected" && "bg-muted text-muted-foreground",
-                (status === "superseded" || pending) &&
-                    "bg-muted text-muted-foreground",
+                "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium whitespace-nowrap",
+                toneClasses(tone),
                 className
             )}
         >
-            {pending ? (
-                <span
-                    aria-hidden
-                    className="size-1.5 animate-pulse rounded-full bg-chart-4"
-                />
-            ) : null}
+            <span
+                aria-hidden
+                data-live={status === "submitted" ? "" : undefined}
+                className={cn("size-1.5 rounded-full", toneDot(tone))}
+            />
             {submissionStatusLabel(status)}
         </span>
     )

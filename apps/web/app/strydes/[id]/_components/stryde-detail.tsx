@@ -75,7 +75,9 @@ export function StrydeDetail({ id }: { id: string }) {
 
                 {stryde.description ? (
                     <section className="space-y-2">
-                        <h2 className="text-sm font-medium">About this work</h2>
+                        <h2 className="text-base font-semibold tracking-[-0.01em]">
+                            About this work
+                        </h2>
                         <div className="text-sm whitespace-pre-wrap text-muted-foreground">
                             {stryde.description}
                         </div>

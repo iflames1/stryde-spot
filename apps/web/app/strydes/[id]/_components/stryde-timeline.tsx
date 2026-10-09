@@ -15,7 +15,9 @@ export function StrydeTimeline({ entries }: { entries: ActivityEntry[] }) {
 
     return (
         <section className="space-y-3">
-            <h2 className="text-sm font-medium">History</h2>
+            <h2 className="text-base font-semibold tracking-[-0.01em]">
+                History
+            </h2>
 
             <ol className="space-y-3">
                 {entries.map((entry) => (

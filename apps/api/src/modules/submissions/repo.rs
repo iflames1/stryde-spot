@@ -13,7 +13,7 @@ use crate::platform::pagination::Cursor;
 macro_rules! submission_columns {
     () => {
         "id, stryde_id, assignment_id, submitted_by, revision, summary, content, status, \
-         created_at"
+         verification_status, created_at"
     };
 }
 
@@ -28,6 +28,10 @@ pub struct Submission {
     pub summary: String,
     pub content: Option<String>,
     pub status: SubmissionStatus,
+    /// The engine's verdict, read from the column rather than recomputed. It is
+    /// written by the same transaction that writes the runs, so it is the
+    /// authority on "has this been checked", including while nothing has run yet.
+    pub verification_status: crate::domain::SubmissionVerification,
     pub created_at: DateTime<Utc>,
 }
 
@@ -85,6 +89,7 @@ fn decode_status(value: &str) -> Result<SubmissionStatus, sqlx::Error> {
 
 fn map_submission(row: &sqlx::postgres::PgRow) -> Result<Submission, sqlx::Error> {
     let status: String = row.try_get("status")?;
+    let verification: String = row.try_get("verification_status")?;
 
     Ok(Submission {
         id: row.try_get("id")?,
@@ -95,6 +100,10 @@ fn map_submission(row: &sqlx::postgres::PgRow) -> Result<Submission, sqlx::Error
         summary: row.try_get("summary")?,
         content: row.try_get("content")?,
         status: decode_status(&status)?,
+        verification_status: crate::domain::SubmissionVerification::from_str(&verification)
+            .map_err(|_| {
+                sqlx::Error::Decode(format!("unknown verification status `{verification}`").into())
+            })?,
         created_at: row.try_get("created_at")?,
     })
 }
@@ -280,6 +289,25 @@ pub async fn supersede(
     .await?;
 
     row.as_ref().map(map_submission).transpose()
+}
+
+/// The verification verdict recorded on a revision.
+///
+/// Read from the column rather than recomputed from the runs, because the
+/// reviewer's queue and the contributor's own view both read it and neither
+/// should have to aggregate to do so.
+pub async fn verification_status(
+    conn: &mut Conn,
+    submission_id: Uuid,
+) -> sqlx::Result<crate::domain::SubmissionVerification> {
+    let raw: String =
+        sqlx::query_scalar("SELECT verification_status FROM submissions WHERE id = $1")
+            .bind(submission_id)
+            .fetch_one(&mut *conn)
+            .await?;
+
+    crate::domain::SubmissionVerification::from_str(&raw)
+        .map_err(|_| sqlx::Error::Decode(format!("unknown verification status `{raw}`").into()))
 }
 
 /// The handles of the contributors who delivered a set of revisions.

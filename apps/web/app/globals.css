@@ -37,6 +37,11 @@
     --color-card-foreground: var(--card-foreground);
     --color-card: var(--card);
     --color-foreground: var(--foreground);
+    --color-tone-live: var(--tone-live);
+    --color-tone-attention: var(--tone-attention);
+    --color-tone-good: var(--tone-good);
+    --color-tone-warn: var(--tone-warn);
+    --color-tone-bad: var(--tone-bad);
     --color-background: var(--background);
     --radius-sm: calc(var(--radius) * 0.6);
     --radius-md: calc(var(--radius) * 0.8);
@@ -48,85 +53,182 @@
 }
 
 :root {
-    --background: oklch(1 0 0);
-    --foreground: oklch(0.145 0 0);
+    /* A cool neutral base. Deliberately not warm: the beige-and-brass family is
+       the default every craft-adjacent product reaches for, and a cool grey lets
+       the accent be the only warm thing on the page. */
+    --background: oklch(0.99 0.002 260);
+    --foreground: oklch(0.17 0.012 260);
     --card: oklch(1 0 0);
-    --card-foreground: oklch(0.145 0 0);
+    --card-foreground: oklch(0.17 0.012 260);
     --popover: oklch(1 0 0);
-    --popover-foreground: oklch(0.145 0 0);
-    --primary: oklch(0.205 0 0);
-    --primary-foreground: oklch(0.985 0 0);
-    --secondary: oklch(0.97 0 0);
-    --secondary-foreground: oklch(0.205 0 0);
-    --muted: oklch(0.97 0 0);
-    --muted-foreground: oklch(0.556 0 0);
-    --accent: oklch(0.97 0 0);
-    --accent-foreground: oklch(0.205 0 0);
-    --destructive: oklch(0.577 0.245 27.325);
-    --border: oklch(0.922 0 0);
-    --input: oklch(0.922 0 0);
-    --ring: oklch(0.708 0 0);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
-    --radius: 0.625rem;
-    --sidebar: oklch(0.985 0 0);
-    --sidebar-foreground: oklch(0.145 0 0);
-    --sidebar-primary: oklch(0.205 0 0);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.97 0 0);
-    --sidebar-accent-foreground: oklch(0.205 0 0);
-    --sidebar-border: oklch(0.922 0 0);
-    --sidebar-ring: oklch(0.708 0 0);
+    --popover-foreground: oklch(0.17 0.012 260);
+
+    /* Signal orange. The product is about work moving: discovered, taken on,
+       built, checked. Orange is the colour of something in progress, and it is
+       not the AI purple, not the crypto blue, and not in the warm-craft family.
+       White on this shade clears AA, which is why it is deeper in light mode. */
+    --primary: oklch(0.58 0.17 42);
+    --primary-foreground: oklch(0.99 0 0);
+
+    --secondary: oklch(0.965 0.004 260);
+    --secondary-foreground: oklch(0.22 0.012 260);
+    --muted: oklch(0.965 0.004 260);
+    --muted-foreground: oklch(0.47 0.014 260);
+    --accent: oklch(0.955 0.008 60);
+    --accent-foreground: oklch(0.22 0.012 260);
+    --destructive: oklch(0.55 0.20 25);
+
+    --border: oklch(0.90 0.005 260);
+    --input: oklch(0.90 0.005 260);
+    --ring: oklch(0.58 0.17 42);
+
+    /* Status tones. Six, not one per state: fifteen Stryde states and five
+       submission states share a small vocabulary of what a reader has to do
+       about them. See `lib/status.ts` for the mapping, which is the only place
+       a state becomes a tone. */
+    --tone-live: oklch(0.58 0.17 42);
+    --tone-attention: oklch(0.52 0.11 250);
+    --tone-good: oklch(0.50 0.13 155);
+    --tone-warn: oklch(0.55 0.13 75);
+    --tone-bad: oklch(0.55 0.20 25);
+
+    --chart-1: oklch(0.58 0.17 42);
+    --chart-2: oklch(0.52 0.11 250);
+    --chart-3: oklch(0.50 0.13 155);
+    --chart-4: oklch(0.55 0.13 75);
+    --chart-5: oklch(0.55 0.20 25);
+
+    /* One radius scale with one documented rule: containers are soft, controls
+       are tighter, and pills are reserved for status and identity. Nothing else
+       gets a radius, so a rounded button never meets a square card. */
+    --radius: 0.875rem;
+
+    --sidebar: oklch(0.985 0.003 260);
+    --sidebar-foreground: oklch(0.17 0.012 260);
+    --sidebar-primary: oklch(0.58 0.17 42);
+    --sidebar-primary-foreground: oklch(0.99 0 0);
+    --sidebar-accent: oklch(0.965 0.004 260);
+    --sidebar-accent-foreground: oklch(0.22 0.012 260);
+    --sidebar-border: oklch(0.90 0.005 260);
+    --sidebar-ring: oklch(0.58 0.17 42);
 }
 
 .dark {
-    --background: oklch(0.145 0 0);
-    --foreground: oklch(0.985 0 0);
-    --card: oklch(0.205 0 0);
-    --card-foreground: oklch(0.985 0 0);
-    --popover: oklch(0.205 0 0);
-    --popover-foreground: oklch(0.985 0 0);
-    --primary: oklch(0.922 0 0);
-    --primary-foreground: oklch(0.205 0 0);
-    --secondary: oklch(0.269 0 0);
-    --secondary-foreground: oklch(0.985 0 0);
-    --muted: oklch(0.269 0 0);
-    --muted-foreground: oklch(0.708 0 0);
-    --accent: oklch(0.269 0 0);
-    --accent-foreground: oklch(0.985 0 0);
-    --destructive: oklch(0.704 0.191 22.216);
-    --border: oklch(1 0 0 / 10%);
+    --background: oklch(0.155 0.008 260);
+    --foreground: oklch(0.97 0.004 260);
+    --card: oklch(0.19 0.009 260);
+    --card-foreground: oklch(0.97 0.004 260);
+    --popover: oklch(0.21 0.009 260);
+    --popover-foreground: oklch(0.97 0.004 260);
+
+    /* Brighter on a dark surface, and the text on it inverts to near-black:
+       white on a bright orange fails contrast, and a washed-out orange loses the
+       brand. Inverting the label is what lets the accent stay saturated. */
+    --primary: oklch(0.72 0.16 48);
+    --primary-foreground: oklch(0.17 0.014 45);
+
+    --secondary: oklch(0.245 0.010 260);
+    --secondary-foreground: oklch(0.97 0.004 260);
+    --muted: oklch(0.245 0.010 260);
+    --muted-foreground: oklch(0.70 0.012 260);
+    --accent: oklch(0.28 0.020 50);
+    --accent-foreground: oklch(0.97 0.004 260);
+    --destructive: oklch(0.68 0.17 25);
+
+    --border: oklch(1 0 0 / 11%);
     --input: oklch(1 0 0 / 15%);
-    --ring: oklch(0.556 0 0);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
-    --sidebar: oklch(0.205 0 0);
-    --sidebar-foreground: oklch(0.985 0 0);
-    --sidebar-primary: oklch(0.488 0.243 264.376);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.269 0 0);
-    --sidebar-accent-foreground: oklch(0.985 0 0);
-    --sidebar-border: oklch(1 0 0 / 10%);
-    --sidebar-ring: oklch(0.556 0 0);
+    --ring: oklch(0.72 0.16 48);
+
+    --tone-live: oklch(0.75 0.15 50);
+    --tone-attention: oklch(0.72 0.10 250);
+    --tone-good: oklch(0.74 0.13 158);
+    --tone-warn: oklch(0.79 0.13 80);
+    --tone-bad: oklch(0.70 0.17 25);
+
+    --chart-1: oklch(0.72 0.16 48);
+    --chart-2: oklch(0.72 0.10 250);
+    --chart-3: oklch(0.74 0.13 158);
+    --chart-4: oklch(0.79 0.13 80);
+    --chart-5: oklch(0.70 0.17 25);
+
+    --sidebar: oklch(0.175 0.008 260);
+    --sidebar-foreground: oklch(0.97 0.004 260);
+    --sidebar-primary: oklch(0.72 0.16 48);
+    --sidebar-primary-foreground: oklch(0.17 0.014 45);
+    --sidebar-accent: oklch(0.245 0.010 260);
+    --sidebar-accent-foreground: oklch(0.97 0.004 260);
+    --sidebar-border: oklch(1 0 0 / 11%);
+    --sidebar-ring: oklch(0.72 0.16 48);
 }
 
 @layer base {
-  * {
-    @apply border-border outline-ring/50;
+    * {
+        @apply border-border outline-ring/50;
     }
-  body {
-    @apply bg-background text-foreground;
+
+    body {
+        @apply bg-background text-foreground;
+        /* Optical tightening on a display face; without it Geist reads loose at
+           heading sizes and the interface looks untended. */
+        @apply antialiased;
     }
-  button:not(:disabled), [role="button"]:not(:disabled) {
-    cursor: pointer;
+
+    html {
+        @apply font-sans;
+        scroll-behavior: smooth;
     }
-  html {
-    @apply font-sans;
+
+    /* Money, deadlines and counts line up in a column. */
+    :where(time, [data-numeric]) {
+        font-variant-numeric: tabular-nums;
+    }
+
+    button:not(:disabled),
+    [role="button"]:not(:disabled) {
+        cursor: pointer;
+    }
+
+    /* One focus treatment, everywhere, and never removed. */
+    :focus-visible {
+        @apply outline-ring outline-2 outline-offset-2;
+    }
+}
+
+/* Motion is opt-in per element and collapses to nothing when the reader has
+   asked for less. Every animated thing in the product goes through here. */
+@layer utilities {
+    @media (prefers-reduced-motion: no-preference) {
+        [data-reveal] {
+            animation: reveal-in 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
+            animation-delay: var(--reveal-delay, 0ms);
+        }
+    }
+
+    @keyframes reveal-in {
+        from {
+            opacity: 0;
+            transform: translateY(10px);
+        }
+        to {
+            opacity: 1;
+            transform: none;
+        }
+    }
+
+    /* A slow pulse for a genuinely live indicator, and nothing else. */
+    @media (prefers-reduced-motion: no-preference) {
+        [data-live] {
+            animation: live-pulse 2.4s ease-in-out infinite;
+        }
+    }
+
+    @keyframes live-pulse {
+        0%,
+        100% {
+            opacity: 1;
+        }
+        50% {
+            opacity: 0.45;
+        }
     }
 }
