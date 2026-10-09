@@ -1057,3 +1057,106 @@ async fn an_identity_provider_round_trips_through_the_database() {
     // catch a CHECK constraint that was never migrated.
     assert_eq!(IdentityProvider::Google.as_str(), "google");
 }
+
+/// The state must not run ahead of the record it describes.
+#[tokio::test]
+async fn starting_then_submitting_is_refused_without_work_attached() {
+    let fixture = Fixture::new().await;
+    let stryde_id = fixture.published_stryde().await;
+    let strydes = fixture.strydes();
+
+    let applied = fixture
+        .applications()
+        .apply(&fixture.contributor(), stryde_id, None)
+        .await
+        .expect("an application");
+
+    fixture
+        .applications()
+        .accept(&fixture.owner(), applied.id, None)
+        .await
+        .expect("accepted");
+
+    fixture
+        .assignments()
+        .start(&fixture.contributor(), stryde_id)
+        .await
+        .expect("started");
+
+    let in_progress = strydes
+        .view_by_id(&fixture.contributor(), stryde_id)
+        .await
+        .expect("the Stryde");
+
+    assert_eq!(in_progress.status, StrydeStatus::InProgress);
+
+    // A Stryde in `submitted` with nothing behind it could not be reviewed or
+    // revised, so the transition is refused until a submission exists.
+    let refused = strydes
+        .transition(
+            &fixture.contributor(),
+            stryde_id,
+            TransitionRequest {
+                trigger: Trigger::Submit,
+                version: in_progress.version,
+                note: None,
+            },
+        )
+        .await;
+
+    assert!(
+        refused.is_err(),
+        "submitting must be refused while there is no submission to review"
+    );
+
+    let still = strydes
+        .view_by_id(&fixture.contributor(), stryde_id)
+        .await
+        .expect("the Stryde");
+
+    assert_eq!(
+        still.status,
+        StrydeStatus::InProgress,
+        "a refused submit must leave the Stryde where it was"
+    );
+}
+
+#[tokio::test]
+async fn the_contributor_can_give_work_back() {
+    let fixture = Fixture::new().await;
+    let stryde_id = fixture.published_stryde().await;
+    let strydes = fixture.strydes();
+
+    let applied = fixture
+        .applications()
+        .apply(&fixture.contributor(), stryde_id, None)
+        .await
+        .expect("an application");
+
+    fixture
+        .applications()
+        .accept(&fixture.owner(), applied.id, None)
+        .await
+        .expect("accepted");
+
+    fixture
+        .assignments()
+        .abandon(&fixture.contributor(), stryde_id)
+        .await
+        .expect("handed back");
+
+    let view = strydes
+        .view_by_id(&fixture.owner(), stryde_id)
+        .await
+        .expect("the Stryde");
+
+    assert_eq!(
+        view.status,
+        StrydeStatus::Open,
+        "handing work back returns it to the pool"
+    );
+    assert_eq!(
+        view.slots_remaining, 1,
+        "and frees the place it was holding"
+    );
+}
