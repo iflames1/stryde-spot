@@ -29,7 +29,7 @@ export function RecentWork() {
     if (!data || data.data.length === 0) {
         return (
             <EmptyState
-                title="No work is open yet"
+                title="No Strydes are open yet"
                 description="When a project publishes a Stryde it will appear here."
                 action={
                     <ButtonLink

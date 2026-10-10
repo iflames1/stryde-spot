@@ -13,7 +13,7 @@ export default function NotFound() {
                 </p>
             </div>
 
-            <ButtonLink href="/strydes">Find work</ButtonLink>
+            <ButtonLink href="/strydes">Find Strydes</ButtonLink>
         </div>
     )
 }

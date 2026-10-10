@@ -122,7 +122,7 @@ export function StrydeSubmissions({
                     title="Nothing delivered yet"
                     description={
                         stryde.viewer.is_assignee
-                            ? "When the work is ready, submit it here with whatever a reviewer needs to check it."
+                            ? "When the Stryde is ready, submit it here with whatever a reviewer needs to check it."
                             : "The contributor has not submitted anything yet."
                     }
                 />

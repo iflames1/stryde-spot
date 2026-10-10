@@ -54,9 +54,9 @@ export function FilterBar() {
             <Input
                 value={term}
                 onChange={(event) => setTerm(event.target.value)}
-                placeholder="Search work…"
+                placeholder="Search Strydes…"
                 className="h-8 w-full sm:max-w-xs"
-                aria-label="Search work"
+                aria-label="Search Strydes"
             />
 
             <Select
@@ -68,7 +68,7 @@ export function FilterBar() {
                 <SelectTrigger
                     size="sm"
                     className="w-[140px]"
-                    aria-label="Type of work"
+                    aria-label="Stryde type"
                 >
                     <SelectValue>
                         {(value) =>
@@ -97,7 +97,7 @@ export function FilterBar() {
                 <SelectTrigger
                     size="sm"
                     className="w-[150px]"
-                    aria-label="State of work"
+                    aria-label="Stryde status"
                 >
                     <SelectValue>
                         {(value) =>

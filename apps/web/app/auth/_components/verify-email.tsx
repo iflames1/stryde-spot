@@ -81,7 +81,7 @@ export function VerifyEmail() {
             <div className="rounded-lg border border-border bg-muted/40 px-4 py-3 text-sm">
                 <p className="font-medium">Address confirmed</p>
                 <p className="mt-1 text-muted-foreground">
-                    Your account is ready. You can publish work now.
+                    Your account is ready.
                 </p>
             </div>
 

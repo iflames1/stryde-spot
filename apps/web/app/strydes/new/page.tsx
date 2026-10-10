@@ -14,7 +14,7 @@ export default function NewStrydePage() {
             <div className="mx-auto max-w-2xl px-4 py-10">
                 <header className="mb-8 space-y-1.5">
                     <h1 className="text-2xl font-semibold tracking-tight">
-                        Publish work
+                        Publish a Stryde
                     </h1>
                 </header>
 

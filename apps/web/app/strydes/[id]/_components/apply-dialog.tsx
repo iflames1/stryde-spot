@@ -61,7 +61,7 @@ export function ApplyDialog({ strydeId }: { strydeId: string }) {
 
             <DialogContent>
                 <DialogHeader>
-                    <DialogTitle>Apply for this work</DialogTitle>
+                    <DialogTitle>Apply for this Stryde</DialogTitle>
                     <DialogDescription>
                         The project decides who takes it on. You can withdraw
                         until then.
@@ -82,7 +82,7 @@ export function ApplyDialog({ strydeId }: { strydeId: string }) {
                         id="application-message"
                         value={message}
                         onChange={(event) => setMessage(event.target.value)}
-                        placeholder="What you would bring to this, or work you have done before"
+                        placeholder="What you would bring to this, plus Strydes you have completed"
                         rows={4}
                     />
                 </div>

@@ -34,14 +34,14 @@ export default function HomePage() {
 
                     <div className="mt-8 flex flex-wrap items-center gap-3">
                         <ButtonLink href="/strydes" size="lg">
-                            Find work
+                            Find Strydes
                         </ButtonLink>
                         <ButtonLink
-                            href="/auth/sign-up"
+                            href="/strydes/new"
                             variant="outline"
                             size="lg"
                         >
-                            Post work
+                            Post a Stryde
                         </ButtonLink>
                     </div>
                 </div>
@@ -58,7 +58,7 @@ export default function HomePage() {
 
             <section className="border-t border-border py-14">
                 <div className="mb-7 flex flex-wrap items-end justify-between gap-4">
-                    <h2 className="text-2xl font-semibold">Recent work</h2>
+                    <h2 className="text-2xl font-semibold">Recent Strydes</h2>
 
                     <ButtonLink href="/strydes" variant="ghost" size="sm">
                         See all

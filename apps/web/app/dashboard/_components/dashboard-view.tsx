@@ -28,16 +28,16 @@ export function DashboardView() {
         <div className="mx-auto max-w-6xl px-4 py-10">
             <header className="mb-8 space-y-1.5">
                 <h1 className="text-2xl font-semibold tracking-tight">
-                    {user ? `Hello, ${user.display_name}` : "Your work"}
+                    {user ? `Hello, ${user.display_name}` : "Your Strydes"}
                 </h1>
                 <p className="text-sm text-muted-foreground">
-                    The work you hold, and the applications you are waiting on.
+                    The Strydes you hold, and the applications you are waiting on.
                 </p>
             </header>
 
             <Tabs defaultValue="work">
                 <TabsList>
-                    <TabsTrigger value="work">Your work</TabsTrigger>
+                    <TabsTrigger value="work">Your Strydes</TabsTrigger>
                     <TabsTrigger value="applications">Applications</TabsTrigger>
                 </TabsList>
 
@@ -71,7 +71,7 @@ function HeldWork({ token }: { token: string | null }) {
     }
 
     if (error) {
-        return <EmptyState title="Could not load your work" />
+        return <EmptyState title="Could not load your Strydes" />
     }
 
     const items = data?.data ?? []
@@ -79,9 +79,9 @@ function HeldWork({ token }: { token: string | null }) {
     if (items.length === 0) {
         return (
             <EmptyState
-                title="You are not holding any work"
+                title="You are not holding any Strydes"
                 description="Find something to take on, and it will appear here."
-                action={<ButtonLink href="/strydes">Find work</ButtonLink>}
+                action={<ButtonLink href="/strydes">Find Strydes</ButtonLink>}
             />
         )
     }
