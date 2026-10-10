@@ -10,76 +10,123 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
-import { EmptyState } from "@/components/states/empty"
 import { Separator } from "@/components/ui/separator"
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogHeader,
+    DialogTitle,
+} from "@/components/ui/dialog"
 import type { OrganizationView } from "@/lib/api"
+import { useMyOrganizations } from "@/lib/queries/organizations"
 
 /**
  * Organizations the viewer belongs to, and their projects.
  *
- * This is where work starts: a Stryde belongs to a project, and a project
- * belongs to an organization, so nothing can be published until both exist.
+ * This is where publishing starts: a Stryde belongs to a project, and a project
+ * belongs to an organization, so nothing can be published until both exist. With
+ * no organization yet, the page is the explanation and the form rather than an
+ * empty list with a form above it.
  */
 export function OrganizationsView() {
-    const token = useAuthToken()
-
-    const { data, isPending } = useQuery({
-        queryKey: ["organizations", "mine"],
-        queryFn: () => organizations.mine(token ?? ""),
-        enabled: token !== null,
-    })
+    const { data: organizations, isPending } = useMyOrganizations()
+    const [creating, setCreating] = useState(false)
 
     if (isPending) {
         return (
-            <div className="mx-auto max-w-4xl space-y-6 px-4 py-10">
+            <div className="mx-auto max-w-3xl space-y-6 px-4 py-10">
                 <Skeleton className="h-8 w-48" />
                 <Skeleton className="h-40 w-full" />
             </div>
         )
     }
 
-    const items = data?.data ?? []
+    const items = organizations ?? []
+
+    if (items.length === 0) {
+        return (
+            <div className="mx-auto max-w-xl px-4 py-16">
+                <h1 className="text-2xl font-semibold tracking-tight">
+                    Create your first organization
+                </h1>
+
+                <p className="mt-3 max-w-prose text-sm leading-relaxed text-muted-foreground">
+                    Organizations are who publishes Strydes. Each one holds
+                    projects, and every Stryde is posted against a project,
+                    which is what lets work be tracked and rewards funded per
+                    team.
+                </p>
+
+                <div className="mt-8">
+                    <OrganizationForm
+                        submitLabel="Create organization"
+                        onCreated={() => undefined}
+                    />
+                </div>
+            </div>
+        )
+    }
 
     return (
-        <div className="mx-auto max-w-4xl space-y-8 px-4 py-10">
-            <header className="space-y-1.5">
+        <div className="mx-auto max-w-3xl space-y-8 px-4 py-10">
+            <header className="flex flex-wrap items-center justify-between gap-4">
                 <h1 className="text-2xl font-semibold tracking-tight">
                     Organizations
                 </h1>
+
+                <Button variant="outline" onClick={() => setCreating(true)}>
+                    New organization
+                </Button>
             </header>
 
-            <CreateOrganization />
+            <div className="space-y-4">
+                {items.map((organization) => (
+                    <OrganizationCard
+                        key={organization.id}
+                        organization={organization}
+                    />
+                ))}
+            </div>
 
-            {items.length === 0 ? (
-                <EmptyState
-                    title="No organizations yet"
-                    description="Create one to start publishing work."
-                />
-            ) : (
-                <div className="space-y-4">
-                    {items.map((organization) => (
-                        <OrganizationCard
-                            key={organization.id}
-                            organization={organization}
-                        />
-                    ))}
-                </div>
-            )}
+            <Dialog open={creating} onOpenChange={setCreating}>
+                <DialogContent className="sm:max-w-md">
+                    <DialogHeader>
+                        <DialogTitle>New organization</DialogTitle>
+                        <DialogDescription>
+                            Projects and Strydes you publish will belong to it.
+                        </DialogDescription>
+                    </DialogHeader>
+
+                    <OrganizationForm
+                        submitLabel="Create organization"
+                        onCreated={() => setCreating(false)}
+                    />
+                </DialogContent>
+            </Dialog>
         </div>
     )
 }
 
-function CreateOrganization() {
+function OrganizationForm({
+    submitLabel,
+    onCreated,
+}: {
+    submitLabel: string
+    onCreated: () => void
+}) {
     const token = useAuthToken()
     const queryClient = useQueryClient()
     const [name, setName] = useState("")
 
     const create = useMutation({
-        mutationFn: () => organizations.create({ name }, token ?? ""),
+        mutationFn: () =>
+            organizations.create({ name: name.trim() }, token ?? ""),
         onSuccess: async () => {
             setName("")
             await queryClient.invalidateQueries({ queryKey: ["organizations"] })
             toast.success("Organization created.")
+            onCreated()
         },
         onError: (error) => {
             toast.error(
@@ -92,29 +139,29 @@ function CreateOrganization() {
 
     return (
         <form
-            className="flex flex-wrap items-end gap-2 rounded-lg border border-border p-4"
+            className="space-y-2"
             onSubmit={(event) => {
                 event.preventDefault()
                 create.mutate()
             }}
         >
-            <div className="min-w-48 flex-1 space-y-1.5">
-                <Label htmlFor="organization-name">New organization</Label>
-                <Input
-                    id="organization-name"
-                    value={name}
-                    onChange={(event) => setName(event.target.value)}
-                    placeholder="Acme Labs"
-                    required
-                    minLength={2}
-                />
-            </div>
+            <Label htmlFor="organization-name">Organization name</Label>
+
+            <Input
+                id="organization-name"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                autoComplete="organization"
+                required
+                minLength={2}
+            />
 
             <Button
                 type="submit"
+                className="mt-2 w-full sm:w-auto"
                 disabled={create.isPending || name.trim().length < 2}
             >
-                {create.isPending ? "Creating…" : "Create"}
+                {create.isPending ? "Creating…" : submitLabel}
             </Button>
         </form>
     )
@@ -164,7 +211,8 @@ function OrganizationCard({
 
                 {data?.data.length === 0 ? (
                     <p className="text-sm text-muted-foreground">
-                        No projects yet.
+                        A project groups the Strydes one team is running. None
+                        yet.
                     </p>
                 ) : (
                     <ul className="space-y-1.5">
@@ -190,7 +238,7 @@ function OrganizationCard({
                                         variant="ghost"
                                         size="sm"
                                     >
-                                        New work
+                                        New Stryde
                                     </Button>
                                 ) : null}
                             </li>
@@ -242,13 +290,12 @@ function CreateProject({
         >
             <div className="min-w-40 flex-1 space-y-1.5">
                 <Label htmlFor={`project-${organizationReference}`}>
-                    New project
+                    Project name
                 </Label>
                 <Input
                     id={`project-${organizationReference}`}
                     value={name}
                     onChange={(event) => setName(event.target.value)}
-                    placeholder="Apollo"
                     required
                     minLength={2}
                 />

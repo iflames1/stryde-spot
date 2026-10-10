@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button"
 import {
     DropdownMenu,
     DropdownMenuContent,
+    DropdownMenuGroup,
     DropdownMenuItem,
     DropdownMenuLabel,
     DropdownMenuSeparator,
@@ -64,22 +65,29 @@ export function AccountMenu({ user }: { user: OwnProfile }) {
             </DropdownMenuTrigger>
 
             <DropdownMenuContent align="end" className="w-56">
-                <DropdownMenuLabel className="font-normal">
-                    <p className="text-sm font-medium">{user.display_name}</p>
-                    <p className="text-xs text-muted-foreground">
-                        @{user.handle}
-                    </p>
-                    {!user.email_verified && user.email ? (
-                        <p className="mt-1 text-xs text-destructive">
-                            Email not confirmed
+                {/* Wrapped in a group because a base-ui group label has to have
+                    one: ungrouped, it throws `MenuGroupContext is missing` and
+                    takes the whole page down with it. */}
+                <DropdownMenuGroup>
+                    <DropdownMenuLabel className="font-normal">
+                        <p className="text-sm font-medium">
+                            {user.display_name}
                         </p>
-                    ) : null}
-                </DropdownMenuLabel>
+                        <p className="text-xs text-muted-foreground">
+                            @{user.handle}
+                        </p>
+                        {!user.email_verified && user.email ? (
+                            <p className="mt-1 text-xs text-destructive">
+                                Email not confirmed
+                            </p>
+                        ) : null}
+                    </DropdownMenuLabel>
+                </DropdownMenuGroup>
 
                 <DropdownMenuSeparator />
 
                 <DropdownMenuItem render={<Link href="/dashboard" />}>
-                    Your work
+                    Your Strydes
                 </DropdownMenuItem>
                 <DropdownMenuItem render={<Link href={`/u/${user.handle}`} />}>
                     Your profile
