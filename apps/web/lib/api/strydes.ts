@@ -5,6 +5,7 @@ import type {
     ActivityEntry,
     ApplicationView,
     ConditionCatalog,
+    PreviewedCondition,
     ConnectionProvider,
     ConnectionsResponse,
     EvidenceKind,
@@ -91,10 +92,13 @@ export const strydes = {
             options
         ),
 
-    create: (projectId: string, input: CreateStrydeInput, token: string) =>
-        api.post<StrydeView>(`/api/v1/projects/${projectId}/strydes`, input, {
-            token,
-        }),
+    /** Create a draft against a project, named by its slug. */
+    create: (projectReference: string, input: CreateStrydeInput, token: string) =>
+        api.post<StrydeView>(
+            `/api/v1/projects/${encodeURIComponent(projectReference)}/strydes`,
+            input,
+            { token }
+        ),
 
     update: (id: string, input: UpdateStrydeInput, token: string) =>
         api.patch<StrydeView>(`/api/v1/strydes/${id}`, input, { token }),
@@ -301,6 +305,25 @@ export const verification = {
      */
     conditions: (options?: { signal?: AbortSignal }) =>
         api.get<ConditionCatalog>("/api/v1/verification/conditions", options),
+
+    /**
+     * What the conditions being configured will ask a contributor.
+     *
+     * The API's own wording, so the creator reads the sentence the contributor
+     * will read rather than a paraphrase kept in step by hand. It validates at
+     * the same time, so a condition that cannot be stored is reported while it is
+     * being written.
+     */
+    preview: (
+        conditions: {
+            provider: string
+            method: string
+            params: Record<string, unknown>
+        }[]
+    ) =>
+        api.post<{ data: PreviewedCondition[] }>("/api/v1/verification/preview", {
+            conditions,
+        }),
 
     /**
      * Run a submission's checks again.

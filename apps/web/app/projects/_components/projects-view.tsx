@@ -43,7 +43,7 @@ export function ProjectsView() {
             {items.map((project) => (
                 <Link
                     key={project.id}
-                    href={`/projects/${project.id}`}
+                    href={`/projects/${project.slug}`}
                     className="flex flex-col gap-2 rounded-lg border border-border p-4 transition-colors hover:border-foreground/25"
                 >
                     <p className="text-xs text-muted-foreground">

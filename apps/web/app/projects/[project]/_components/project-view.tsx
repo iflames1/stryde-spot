@@ -11,19 +11,22 @@ import { EmptyState } from "@/components/states/empty"
 /**
  * A project.
  *
- * What it does, who is behind it, and what work is available — in that order,
- * because somebody arriving here is deciding whether this project is worth their
- * time before they look at individual Strydes.
+ * What it does, who is behind it, and what Strydes are open, in that order:
+ * somebody arriving here is deciding whether the project is worth their time
+ * before they look at any single Stryde.
+ *
+ * Addressed by slug rather than id, so the URL says what it points at and can be
+ * read, shared and remembered.
  */
-export function ProjectView({ id }: { id: string }) {
+export function ProjectView({ reference }: { reference: string }) {
     const project = useQuery({
-        queryKey: ["project", id],
-        queryFn: () => projects.get(id),
+        queryKey: ["project", reference],
+        queryFn: () => projects.get(reference),
     })
 
     const strydes = useQuery({
-        queryKey: ["project", id, "strydes"],
-        queryFn: () => projects.strydes(id),
+        queryKey: ["project", reference, "strydes"],
+        queryFn: () => projects.strydes(reference),
         enabled: project.isSuccess,
     })
 
@@ -53,9 +56,10 @@ export function ProjectView({ id }: { id: string }) {
         <div className="space-y-10">
             <header className="space-y-3">
                 <p className="text-sm text-muted-foreground">
+                    Run by{" "}
                     <Link
                         href={`/o/${data.organization_slug}`}
-                        className="hover:underline"
+                        className="text-foreground underline-offset-4 hover:underline"
                     >
                         {data.organization_name}
                     </Link>
@@ -86,7 +90,7 @@ export function ProjectView({ id }: { id: string }) {
             <section className="space-y-4">
                 <div className="flex items-end justify-between gap-4">
                     <h2 className="text-base font-semibold tracking-[-0.01em]">
-                        Open work
+                        Open Strydes
                         {work.length > 0 ? (
                             <span className="ml-2 font-normal text-muted-foreground">
                                 {work.length}
@@ -104,7 +108,7 @@ export function ProjectView({ id }: { id: string }) {
                 ) : work.length === 0 ? (
                     <EmptyState
                         title="Nothing open right now"
-                        description="This project has no work accepting contributors at the moment."
+                        description="This project has no Strydes accepting contributors at the moment."
                     />
                 ) : (
                     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
