@@ -55,6 +55,20 @@ async fn pool() -> PgPool {
         .expect("the database must be reachable")
 }
 
+/// A project reference, built the way a caller holding a stored id would.
+///
+/// Tests create the project themselves and hold its id. The interface sends
+/// slugs instead. Both have to resolve, which is what these two cover.
+#[allow(dead_code)]
+fn project_ref(id: Uuid) -> stryde_api::modules::organizations::ByRef {
+    stryde_api::modules::organizations::ByRef::Id(id)
+}
+
+#[allow(dead_code)]
+fn project_slug_ref(slug: &str) -> stryde_api::modules::organizations::ByRef {
+    stryde_api::modules::organizations::ByRef::Slug(slug.to_string())
+}
+
 struct Fixture {
     pool: PgPool,
     owner: Uuid,
@@ -146,7 +160,7 @@ impl Fixture {
         let draft = strydes
             .create(
                 &self.owner(),
-                self.project_id,
+                &project_ref(self.project_id),
                 CreateStrydeRequest {
                     title: "Document the settlement flow".to_string(),
                     summary: Some("Explain how a reward becomes a payment".to_string()),

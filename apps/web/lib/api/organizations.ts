@@ -97,7 +97,17 @@ export const projects = {
             page: { next_cursor: string | null; has_more: boolean }
         }>(`/api/v1/projects${buildQuery(query ?? {})}`),
 
-    get: (id: string) => api.get<ProjectView>(`/api/v1/projects/${id}`),
+    /**
+     * One project, by slug or id.
+     *
+     * The slug is what callers should pass: it is unique across the network, so
+     * it identifies exactly one project without needing its organization as
+     * well, and it reads as itself in a URL.
+     */
+    get: (reference: string) =>
+        api.get<ProjectView>(
+            `/api/v1/projects/${encodeURIComponent(reference)}`
+        ),
 
     create: (
         organizationReference: string,
@@ -111,7 +121,7 @@ export const projects = {
         ),
 
     update: (
-        id: string,
+        reference: string,
         input: {
             name?: string
             summary?: string
@@ -119,13 +129,22 @@ export const projects = {
             visibility?: Visibility
         },
         token: string
-    ) => api.patch<ProjectView>(`/api/v1/projects/${id}`, input, { token }),
+    ) =>
+        api.patch<ProjectView>(
+            `/api/v1/projects/${encodeURIComponent(reference)}`,
+            input,
+            { token }
+        ),
 
-    archive: (id: string, token: string) =>
-        api.post<void>(`/api/v1/projects/${id}/archive`, {}, { token }),
+    archive: (reference: string, token: string) =>
+        api.post<void>(
+            `/api/v1/projects/${encodeURIComponent(reference)}/archive`,
+            {},
+            { token }
+        ),
 
-    strydes: (projectId: string) =>
+    strydes: (reference: string) =>
         api.get<{ data: import("./types").StrydeSummary[] }>(
-            `/api/v1/projects/${projectId}/strydes`
+            `/api/v1/projects/${encodeURIComponent(reference)}/strydes`
         ),
 }

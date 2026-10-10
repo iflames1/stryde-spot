@@ -175,6 +175,14 @@ impl OrganizationService {
 
         let mut tx = self.db.begin().await?;
 
+        if repo::name_exists(&mut tx, &name).await? {
+            tx.rollback().await?;
+            return Err(AppError::field(
+                "name",
+                "An organization already goes by that name.",
+            ));
+        }
+
         let slug = match &request.slug {
             Some(slug) => {
                 let slug = validate_slug(slug)?;
@@ -198,7 +206,17 @@ impl OrganizationService {
             description.as_deref(),
             user_id,
         )
-        .await?;
+        .await
+        .map_err(|error| {
+            crate::error::map_unique_violation(
+                error,
+                &[(
+                    "organizations_name_key",
+                    "name",
+                    "An organization already goes by that name.",
+                )],
+            )
+        })?;
 
         // The creator is an owner by membership as well as by column, so
         // authorization has one source of truth rather than two.
@@ -276,6 +294,16 @@ impl OrganizationService {
             None => None,
         };
 
+        if let Some(name) = &name
+            && repo::name_taken_by_another(&mut tx, organization.id, name).await?
+        {
+            tx.rollback().await?;
+            return Err(AppError::field(
+                "name",
+                "An organization already goes by that name.",
+            ));
+        }
+
         // `Some(None)` clears the field, `None` leaves it alone.
         let description: Option<Option<String>> = match &request.description {
             Some(value) => Some(validate_optional(
@@ -293,7 +321,17 @@ impl OrganizationService {
             description.as_ref().map(|value| value.as_deref()),
             request.logo_url.as_deref().map(Some),
         )
-        .await?
+        .await
+        .map_err(|error| {
+            crate::error::map_unique_violation(
+                error,
+                &[(
+                    "organizations_name_key",
+                    "name",
+                    "An organization already goes by that name.",
+                )],
+            )
+        })?
         .ok_or_else(|| AppError::not_found("No such organization."))?;
 
         crate::platform::events::append(
@@ -596,19 +634,27 @@ impl OrganizationService {
             &context,
         )?;
 
+        if repo::project_name_exists(&mut tx, organization.id, &name).await? {
+            tx.rollback().await?;
+            return Err(AppError::field(
+                "name",
+                "This organization already runs a project by that name.",
+            ));
+        }
+
         let slug = match &request.slug {
             Some(slug) => {
                 let slug = validate_slug(slug)?;
-                if repo::project_slug_exists(&mut tx, organization.id, &slug).await? {
+                if repo::find_project_by_slug(&mut tx, &slug).await?.is_some() {
                     tx.rollback().await?;
-                    return Err(AppError::conflict(
-                        codes::SLUG_TAKEN,
-                        "That project address is already taken in this organization.",
+                    return Err(AppError::field(
+                        "slug",
+                        "Another project already answers to that address.",
                     ));
                 }
                 slug
             }
-            None => unique_project_slug(&mut tx, organization.id, &name).await?,
+            None => unique_project_slug(&mut tx, &name).await?,
         };
 
         let project = repo::insert_project(
@@ -622,7 +668,24 @@ impl OrganizationService {
             request.visibility,
             user_id,
         )
-        .await?;
+        .await
+        .map_err(|error| {
+            crate::error::map_unique_violation(
+                error,
+                &[
+                    (
+                        "projects_org_name_key",
+                        "name",
+                        "This organization already runs a project by that name.",
+                    ),
+                    (
+                        "projects_slug_key",
+                        "slug",
+                        "Another project already answers to that address.",
+                    ),
+                ],
+            )
+        })?;
 
         crate::platform::events::append(
             &mut tx,
@@ -642,13 +705,17 @@ impl OrganizationService {
     }
 
     /// Load a project and the organization that owns it.
+    ///
+    /// The reference may be an id or a slug, so a caller holding either works:
+    /// stored ids keep resolving, and every link the product produces carries
+    /// the slug rather than a UUID.
     pub async fn resolve_project(
         &self,
-        project_id: Uuid,
+        reference: &ByRef,
     ) -> AppResult<(repo::Project, repo::Organization)> {
         let mut conn = self.db.acquire().await?;
 
-        let project = repo::find_project(&mut conn, project_id)
+        let project = repo::find_project_by_ref(&mut conn, reference)
             .await?
             .ok_or_else(|| AppError::not_found("No such project."))?;
 
@@ -662,10 +729,10 @@ impl OrganizationService {
     pub async fn update_project(
         &self,
         actor: &Actor,
-        project_id: Uuid,
+        reference: &ByRef,
         request: UpdateProjectRequest,
     ) -> AppResult<ProjectView> {
-        let (project, organization) = self.resolve_project(project_id).await?;
+        let (project, organization) = self.resolve_project(reference).await?;
 
         let mut tx = self.db.begin().await?;
 
@@ -681,6 +748,16 @@ impl OrganizationService {
             Some(name) => Some(validate_project_name(name)?),
             None => None,
         };
+
+        if let Some(name) = &name
+            && repo::project_name_taken_by_another(&mut tx, project.id, name).await?
+        {
+            tx.rollback().await?;
+            return Err(AppError::field(
+                "name",
+                "This organization already runs a project by that name.",
+            ));
+        }
 
         let summary = match &request.summary {
             Some(value) => Some(validate_optional(&Some(value.clone()), 280, "summary")?),
@@ -704,7 +781,24 @@ impl OrganizationService {
             description.as_ref().map(|value| value.as_deref()),
             request.visibility,
         )
-        .await?
+        .await
+        .map_err(|error| {
+            crate::error::map_unique_violation(
+                error,
+                &[
+                    (
+                        "projects_org_name_key",
+                        "name",
+                        "This organization already runs a project by that name.",
+                    ),
+                    (
+                        "projects_slug_key",
+                        "slug",
+                        "Another project already answers to that address.",
+                    ),
+                ],
+            )
+        })?
         .ok_or_else(|| AppError::not_found("No such project."))?;
 
         crate::platform::events::append(
@@ -724,8 +818,8 @@ impl OrganizationService {
         Ok(project_view(&updated, &organization))
     }
 
-    pub async fn archive_project(&self, actor: &Actor, project_id: Uuid) -> AppResult<()> {
-        let (project, organization) = self.resolve_project(project_id).await?;
+    pub async fn archive_project(&self, actor: &Actor, reference: &ByRef) -> AppResult<()> {
+        let (project, organization) = self.resolve_project(reference).await?;
 
         let mut tx = self.db.begin().await?;
 
@@ -1003,11 +1097,13 @@ async fn unique_org_slug(conn: &mut crate::platform::db::Conn, seed: &str) -> Ap
 
 async fn unique_project_slug(
     conn: &mut crate::platform::db::Conn,
-    organization_id: Uuid,
     seed: &str,
 ) -> AppResult<String> {
     for candidate in slug_candidates(seed, 40) {
-        if !repo::project_slug_exists(conn, organization_id, &candidate).await? {
+        if repo::find_project_by_slug(conn, &candidate)
+            .await?
+            .is_none()
+        {
             return Ok(candidate);
         }
     }

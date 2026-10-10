@@ -113,6 +113,28 @@ pub async fn verify_email(
     Ok(Json(state.auth.verify_email(&request.token).await?))
 }
 
+/// Send a confirmation link again.
+///
+/// Always accepted, for the same reason the reset request is: the answer must not
+/// depend on whether the address has an account.
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/verify-email/resend",
+    tag = "auth",
+    request_body = ForgotPasswordRequest,
+    responses(
+        (status = 202, description = "Accepted, whether or not the address has an account"),
+    ),
+)]
+pub async fn resend_verification(
+    State(state): State<AppState>,
+    Json(request): Json<ForgotPasswordRequest>,
+) -> AppResult<StatusCode> {
+    state.auth.resend_verification(&request.email).await?;
+
+    Ok(StatusCode::ACCEPTED)
+}
+
 /// Sign in with an email and password.
 #[utoipa::path(
     post,

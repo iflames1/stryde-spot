@@ -2,10 +2,11 @@
 
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { useMutation } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { auth, type OwnProfile } from "@/lib/api"
 import { useAuthActions } from "@/stores/auth-store"
+import { announceSessionEvent } from "@/lib/session-channel"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
 import {
@@ -21,6 +22,7 @@ import {
 /** The signed-in controls. */
 export function AccountMenu({ user }: { user: OwnProfile }) {
     const router = useRouter()
+    const queryClient = useQueryClient()
     const { clear } = useAuthActions()
 
     const logout = useMutation({
@@ -30,6 +32,9 @@ export function AccountMenu({ user }: { user: OwnProfile }) {
             // holding a token after a failed logout would be worse than the
             // failure.
             clear()
+            // Anything already fetched belonged to the session that just ended.
+            queryClient.clear()
+            announceSessionEvent({ kind: "signed-out" })
             router.push("/")
             toast.success("Signed out")
         },
@@ -50,6 +55,7 @@ export function AccountMenu({ user }: { user: OwnProfile }) {
                         variant="ghost"
                         size="icon"
                         className="rounded-full"
+                        aria-label="Your account"
                     />
                 }
             >
@@ -61,7 +67,6 @@ export function AccountMenu({ user }: { user: OwnProfile }) {
                         {initials}
                     </AvatarFallback>
                 </Avatar>
-                <span className="sr-only">Your account</span>
             </DropdownMenuTrigger>
 
             <DropdownMenuContent align="end" className="w-56">
@@ -104,10 +109,11 @@ export function AccountMenu({ user }: { user: OwnProfile }) {
                 <DropdownMenuSeparator />
 
                 <DropdownMenuItem
-                    onSelect={(event) => {
-                        event.preventDefault()
-                        logout.mutate()
-                    }}
+                    variant="destructive"
+                    // base-ui's menu item has no `onSelect`; the handler has to
+                    // be `onClick`, or the click is swallowed and nothing
+                    // happens.
+                    onClick={() => logout.mutate()}
                 >
                     Sign out
                 </DropdownMenuItem>

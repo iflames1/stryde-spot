@@ -483,3 +483,10 @@ export type ConditionOption = {
 }
 
 export type ConditionCatalog = { data: ConditionOption[] }
+
+/** One configured condition, in the words a contributor will read. */
+export type PreviewedCondition = {
+    summary: string
+    valid: boolean
+    problem: string | null
+}

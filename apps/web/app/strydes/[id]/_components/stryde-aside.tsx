@@ -68,7 +68,7 @@ export function StrydeAside({
 
                     <Fact label="Project">
                         <Link
-                            href={`/projects/${stryde.project_id}`}
+                            href={`/projects/${stryde.project_slug}`}
                             className="text-foreground hover:underline"
                         >
                             {stryde.project_name}

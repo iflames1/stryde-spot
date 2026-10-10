@@ -10,6 +10,7 @@ use crate::http::AppState;
 use crate::http::extract::{Authorized, MaybeActor};
 use crate::modules::applications::{AppliedWith, service::ApplicationService};
 use crate::modules::assignments::service::HeldWork;
+use crate::modules::organizations::ByRef;
 use crate::modules::strydes::service::{
     CreateStrydeRequest, RequirementView, SearchQuery, StrydePage, StrydeViewFull,
     TransitionRequest, UpdateStrydeRequest,
@@ -72,7 +73,7 @@ pub struct DecisionRequest {
 /// Create a draft Stryde in a project.
 #[utoipa::path(
     post,
-    path = "/api/v1/projects/{project_id}/strydes",
+    path = "/api/v1/projects/{project}/strydes",
     tag = "strydes",
     request_body = CreateStrydeRequest,
     responses(
@@ -84,12 +85,12 @@ pub struct DecisionRequest {
 pub async fn create(
     State(state): State<AppState>,
     authorized: Authorized,
-    Path(project_id): Path<Uuid>,
+    Path(reference): Path<String>,
     Json(request): Json<CreateStrydeRequest>,
 ) -> AppResult<(StatusCode, Json<StrydeViewFull>)> {
     let view = state
         .strydes
-        .create(&authorized.actor, project_id, request)
+        .create(&authorized.actor, &ByRef::parse(&reference), request)
         .await?;
 
     Ok((StatusCode::CREATED, Json(view)))
@@ -394,12 +395,15 @@ pub async fn abandon_work(
     ))
 }
 
-/// A project's published work.
+/// A project's published work, by id or slug.
 pub async fn for_project(
     State(state): State<AppState>,
-    Path(project_id): Path<Uuid>,
+    Path(reference): Path<String>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let data = state.strydes.for_project(project_id, 50).await?;
+    let data = state
+        .strydes
+        .for_project(&ByRef::parse(&reference), 50)
+        .await?;
 
     Ok(Json(serde_json::json!({ "data": data })))
 }

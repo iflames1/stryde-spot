@@ -20,7 +20,7 @@ import {
     SelectValue,
 } from "@/components/ui/select"
 import { EmptyState } from "@/components/states/empty"
-import { ButtonLink } from "@/components/ui/button-link"
+import { openDialog } from "@/stores/dialog-store"
 import {
     APPLICATION_MODES,
     REWARD_ASSETS,
@@ -35,7 +35,7 @@ import {
 } from "./verification-composer"
 
 /**
- * Publishing work.
+ * Publishing a Stryde.
  *
  * The reward fields appear only for the asset chosen, because the four assets
  * have different requirements and showing all of them at once invites a
@@ -48,9 +48,11 @@ export function CreateStrydeForm() {
     const token = useAuthToken()
     const queryClient = useQueryClient()
 
+    // A slug, not an id. Anything a person can see a URL for in this product
+    // names the thing it points at.
     const presetProject = params.get("project")
 
-    const [projectId, setProjectId] = useState(presetProject ?? "")
+    const [projectSlug, setProjectSlug] = useState(presetProject ?? "")
     const [title, setTitle] = useState("")
     const [summary, setSummary] = useState("")
     const [description, setDescription] = useState("")
@@ -90,7 +92,7 @@ export function CreateStrydeForm() {
 
     const create = useMutation({
         mutationFn: (input: CreateStrydeInput) =>
-            strydes.create(projectId, input, token ?? ""),
+            strydes.create(projectSlug, input, token ?? ""),
         onSuccess: async (stryde) => {
             await queryClient.invalidateQueries({ queryKey: ["strydes"] })
             toast.success("Draft created. Publish it when it is ready.")
@@ -108,14 +110,46 @@ export function CreateStrydeForm() {
     })
 
     if (organizations !== undefined && (projectList ?? []).length === 0) {
+        // Two different situations, and the reader can act on both from here.
+        // Naming the wrong one sends somebody to a page that then tells them to
+        // go somewhere else.
+        const hasOrganization = (organizations ?? []).length > 0
+        const first = organizations?.[0]
+
         return (
             <EmptyState
-                title="No project yet"
-                description="A Stryde is published against a project, and a project belongs to an organization. Create both, then come back."
+                title={
+                    hasOrganization
+                        ? "This organization has no project yet"
+                        : "Create an organization first"
+                }
+                description={
+                    hasOrganization
+                        ? "A Stryde is published against a project. Make one, and this page will have somewhere to put it."
+                        : "An organization holds projects, and a project holds Strydes. It takes a moment, and then this page has somewhere to put your work."
+                }
                 action={
-                    <ButtonLink href="/dashboard/organizations">
-                        Create a project
-                    </ButtonLink>
+                    hasOrganization && first ? (
+                        <Button
+                            onClick={() =>
+                                openDialog({
+                                    kind: "create-project",
+                                    organizationSlug: first.slug,
+                                    organizationName: first.name,
+                                })
+                            }
+                        >
+                            Create a project
+                        </Button>
+                    ) : (
+                        <Button
+                            onClick={() =>
+                                openDialog({ kind: "create-organization" })
+                            }
+                        >
+                            Create an organization
+                        </Button>
+                    )
                 }
             />
         )
@@ -158,18 +192,35 @@ export function CreateStrydeForm() {
                 create.mutate(input)
             }}
         >
-            <Field label="Project" error={errors.form}>
+            <Field
+                label="Project"
+                error={errors.form}
+                hint="A Stryde is published against one project."
+            >
                 <Select
-                    value={projectId}
-                    onValueChange={(value) => setProjectId(value ?? "")}
+                    value={projectSlug}
+                    onValueChange={(value) => setProjectSlug(value ?? "")}
                 >
                     <SelectTrigger className="w-full">
-                        <SelectValue placeholder="Choose a project" />
+                        {/* The trigger shows the project's name. Without a
+                            function child it would render the value it holds,
+                            which is the slug used in the URL. */}
+                        <SelectValue placeholder="Choose a project">
+                            {(value) =>
+                                (projectList ?? []).find(
+                                    (project) => project.slug === value
+                                )?.name ?? "Choose a project"
+                            }
+                        </SelectValue>
                     </SelectTrigger>
+
                     <SelectContent>
                         {(projectList ?? []).map((project) => (
-                            <SelectItem key={project.id} value={project.id}>
-                                {project.organization_name} · {project.name}
+                            <SelectItem key={project.id} value={project.slug}>
+                                {project.name}
+                                <span className="ml-2 text-muted-foreground">
+                                    {project.organization_name}
+                                </span>
                             </SelectItem>
                         ))}
                     </SelectContent>
@@ -397,7 +448,7 @@ export function CreateStrydeForm() {
             <div className="flex gap-2">
                 <Button
                     type="submit"
-                    disabled={create.isPending || projectId === ""}
+                    disabled={create.isPending || projectSlug === ""}
                 >
                     {create.isPending ? "Creating…" : "Create draft"}
                 </Button>

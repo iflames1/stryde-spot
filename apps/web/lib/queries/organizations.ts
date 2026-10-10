@@ -1,7 +1,12 @@
 "use client"
 
 import { useQuery } from "@tanstack/react-query"
-import { organizations, type OrganizationView } from "@/lib/api"
+import {
+    organizations,
+    projects,
+    type OrganizationView,
+    type ProjectView,
+} from "@/lib/api"
 import { useAuthToken } from "@/stores/auth-store"
 
 /**
@@ -28,5 +33,26 @@ export function useMyOrganizations() {
             return response.data
         },
         enabled: token !== null,
+    })
+}
+
+/**
+ * The projects one organization runs.
+ *
+ * Keyed by the organization so switching between them does not serve one's
+ * projects under another's heading. This is the query that makes an
+ * organization's page show its own work rather than everybody's.
+ */
+export function useOrganizationProjects(organizationId: string | undefined) {
+    return useQuery({
+        queryKey: ["organization", organizationId, "projects"],
+        queryFn: async (): Promise<ProjectView[]> => {
+            const response = await projects.list({
+                organization: organizationId,
+                limit: 50,
+            })
+            return response.data
+        },
+        enabled: organizationId !== undefined,
     })
 }

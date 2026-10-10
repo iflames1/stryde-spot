@@ -136,6 +136,10 @@ fn stryde_routes() -> Router<AppState> {
             get(crate::modules::verification::http::conditions),
         )
         .route(
+            "/verification/preview",
+            post(crate::modules::verification::http::preview),
+        )
+        .route(
             "/applications/{application_id}/accept",
             post(strydes::accept_application),
         )
@@ -150,7 +154,7 @@ fn stryde_routes() -> Router<AppState> {
         .route("/me/applications", get(strydes::my_applications))
         .route("/me/work", get(strydes::my_work))
         .route(
-            "/projects/{project_id}/strydes",
+            "/projects/{project}/strydes",
             get(strydes::for_project).post(strydes::create),
         )
 }
@@ -169,6 +173,7 @@ fn auth_routes() -> Router<AppState> {
     Router::new()
         .route("/auth/register", post(auth::register))
         .route("/auth/verify-email", post(auth::verify_email))
+        .route("/auth/verify-email/resend", post(auth::resend_verification))
         .route("/auth/login", post(auth::login))
         .route("/auth/refresh", post(auth::refresh))
         .route("/auth/logout", post(auth::logout))
@@ -269,13 +274,10 @@ fn organization_routes() -> Router<AppState> {
         )
         .route("/projects", get(orgs::list_projects))
         .route(
-            "/projects/{project_id}",
+            "/projects/{project}",
             get(orgs::get_project).patch(orgs::update_project),
         )
-        .route(
-            "/projects/{project_id}/archive",
-            post(orgs::archive_project),
-        )
+        .route("/projects/{project}/archive", post(orgs::archive_project))
 }
 
 /// The interactive reference.
@@ -374,6 +376,7 @@ async fn list_chains() -> impl IntoResponse {
         crate::modules::submissions::http::list,
         crate::modules::submissions::http::review,
         crate::modules::verification::http::conditions,
+        crate::modules::verification::http::preview,
         crate::modules::verification::http::reverify,
         crate::modules::connections::http::list,
         crate::modules::connections::http::start,
@@ -382,6 +385,7 @@ async fn list_chains() -> impl IntoResponse {
         crate::modules::users::http::get_profile,
         crate::modules::auth::http::register,
         crate::modules::auth::http::verify_email,
+        crate::modules::auth::http::resend_verification,
         crate::modules::auth::http::login,
         crate::modules::auth::http::wallet_challenge,
     ),
@@ -422,6 +426,10 @@ async fn list_chains() -> impl IntoResponse {
         crate::modules::verification::engine::ConditionOption,
         crate::modules::verification::engine::ConditionField,
         crate::modules::verification::engine::Group,
+        crate::modules::verification::http::PreviewRequest,
+        crate::modules::verification::http::PreviewCondition,
+        crate::modules::verification::http::PreviewResponse,
+        crate::modules::verification::http::PreviewedCondition,
         crate::modules::verification::params::FieldKind,
         crate::modules::connections::ConnectionView,
         crate::modules::connections::ConnectionsResponse,

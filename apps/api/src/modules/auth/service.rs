@@ -550,23 +550,58 @@ impl AuthService {
     }
 
     /// Consume an email verification token.
+    ///
+    /// Idempotent for the same token, because opening a confirmation link twice
+    /// is ordinary: a person clicks it, their client opens it again, a security
+    /// scanner follows it before they do, or they retry from the tab they had
+    /// open. None of that is a mistake, and answering it with "that link was
+    /// already used" turns a successful confirmation into a dead end. If the
+    /// token is ours and the address is already verified, the answer is success.
     pub async fn verify_email(&self, token: &str) -> AppResult<OwnProfile> {
         let hash = sha256_hex(token);
 
         let mut tx = self.db.begin().await?;
 
-        let row = repo::consume_verification_token(
+        let consumed = repo::consume_verification_token(
             &mut tx,
             &hash,
             VerificationTokenPurpose::EmailVerification,
         )
-        .await?
-        .ok_or_else(|| {
-            AppError::unauthenticated(
-                codes::INVALID_TOKEN,
-                "That confirmation link has expired or was already used.",
-            )
-        })?;
+        .await?;
+
+        let row = match consumed {
+            Some(row) => row,
+            None => {
+                let Some(existing) = repo::find_verification_token(
+                    &mut tx,
+                    &hash,
+                    VerificationTokenPurpose::EmailVerification,
+                )
+                .await?
+                else {
+                    return Err(invalid_confirmation_link());
+                };
+
+                // A link that expired without being used is a different answer
+                // from one already spent: the first can be replaced, the second
+                // needs nothing.
+                if existing.expires_at <= Utc::now() {
+                    return Err(invalid_confirmation_link());
+                }
+
+                let user = users_repo::find_by_id(&mut tx, existing.user_id)
+                    .await?
+                    .ok_or_else(|| AppError::not_found("That account no longer exists."))?;
+
+                if !user.email_is_verified() {
+                    return Err(invalid_confirmation_link());
+                }
+
+                tx.rollback().await?;
+
+                return Ok(OwnProfile::from(&user));
+            }
+        };
 
         let user = users_repo::mark_email_verified(&mut tx, row.user_id)
             .await?
@@ -956,6 +991,42 @@ impl AuthService {
             .collect())
     }
 
+    /// Send a confirmation link again.
+    ///
+    /// The screen that offers this is the one somebody sits on while they open
+    /// their mail, so the case it exists for is "the message never arrived".
+    /// Like the reset request it always reports success: answering differently
+    /// for an unknown address would turn it into a way to find out who has an
+    /// account. An address that is already confirmed gets nothing, because a
+    /// second confirmation would be confusing rather than helpful.
+    pub async fn resend_verification(&self, email: &str) -> AppResult<()> {
+        let Ok(email) = crate::modules::users::domain::normalize_email(email) else {
+            return Ok(());
+        };
+
+        let mut tx = self.db.begin().await?;
+
+        let user = match users_repo::find_by_email(&mut tx, &email).await? {
+            Some(user) => user,
+            None => {
+                tx.rollback().await?;
+                return Ok(());
+            }
+        };
+
+        if user.email_is_verified() || !user.is_active() {
+            tx.rollback().await?;
+            return Ok(());
+        }
+
+        self.send_verification_email(&mut tx, &user, VerificationTokenPurpose::EmailVerification)
+            .await?;
+
+        tx.commit().await?;
+
+        Ok(())
+    }
+
     /// Ask for a password reset link.
     ///
     /// Always reports success. Revealing that an address has no account would
@@ -1253,6 +1324,17 @@ pub fn validate_password(password: &str) -> AppResult<()> {
     }
 
     Ok(())
+}
+
+/// One answer for a confirmation link that cannot be completed.
+///
+/// Deliberately one message for "not ours", "expired", and "spent": the reader
+/// can act on all three the same way, by asking for another.
+fn invalid_confirmation_link() -> AppError {
+    AppError::unauthenticated(
+        codes::INVALID_TOKEN,
+        "That confirmation link has expired. Sign in and we can send another.",
+    )
 }
 
 fn invalid_credentials() -> AppError {

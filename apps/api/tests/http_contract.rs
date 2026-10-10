@@ -323,3 +323,173 @@ async fn the_rate_limiter_refuses_once_the_budget_is_spent() {
 
     state.cache.delete(&key).await.expect("clearing counters");
 }
+
+/// Post a JSON body, which the contract tests above do not need but the preview
+/// endpoint does.
+async fn post_json(
+    state: &AppState,
+    path: &str,
+    body: serde_json::Value,
+) -> axum::response::Response {
+    router::build(state.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(path)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .expect("valid request"),
+        )
+        .await
+        .expect("the router should answer")
+}
+
+#[tokio::test]
+async fn the_preview_writes_the_requirement_in_the_contributors_words() {
+    let state = state().await;
+
+    let response = post_json(
+        &state,
+        "/api/v1/verification/preview",
+        serde_json::json!({
+            "conditions": [
+                {
+                    "provider": "x",
+                    "method": "post_created",
+                    "params": { "must_contain": ["@stackswars"], "within_hours": 24 }
+                },
+                {
+                    "provider": "github",
+                    "method": "pr_merged",
+                    "params": { "repository": "botchain/core", "base_branch": "dev" }
+                }
+            ]
+        }),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_json(response).await;
+
+    let first = body["data"][0]["summary"]
+        .as_str()
+        .expect("a sentence for the first condition");
+
+    // The creator's own value is in the sentence, rather than a placeholder
+    // describing the field they filled in.
+    assert!(
+        first.contains("@stackswars"),
+        "the summary names what was actually asked for, got: {first}"
+    );
+    assert!(
+        first.contains("24 hours"),
+        "and the window that was set, got: {first}"
+    );
+
+    assert_eq!(body["data"][0]["valid"], true);
+    assert_eq!(body["data"][1]["valid"], true);
+    assert!(
+        body["data"][1]["summary"]
+            .as_str()
+            .expect("a sentence")
+            .contains("botchain/core"),
+        "a GitHub condition reads the same way"
+    );
+}
+
+#[tokio::test]
+async fn the_preview_reports_what_it_cannot_check_rather_than_guessing() {
+    let state = state().await;
+
+    let response = post_json(
+        &state,
+        "/api/v1/verification/preview",
+        serde_json::json!({
+            "conditions": [
+                { "provider": "github", "method": "something_invented", "params": {} }
+            ]
+        }),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_json(response).await;
+
+    assert_eq!(
+        body["data"][0]["valid"], false,
+        "an unknown method is not described as if it were real"
+    );
+    assert!(body["data"][0]["problem"].is_string());
+}
+
+#[tokio::test]
+async fn a_confirmation_link_can_be_opened_twice() {
+    use stryde_api::modules::users::domain::NewUser;
+    use stryde_api::platform::crypto::sha256_hex;
+    use stryde_api::platform::ids;
+
+    let state = state().await;
+    let mut conn = state.db.acquire().await.expect("a connection");
+
+    let suffix = stryde_api::modules::users::domain::random_suffix(8);
+    let user = stryde_api::modules::users::repo::insert(
+        &mut conn,
+        ids::new_id(),
+        &NewUser {
+            handle: format!("link-{suffix}"),
+            display_name: format!("Link {suffix}"),
+            primary_email: Some(format!("link-{suffix}@example.com")),
+            // Unverified: confirming is what this test is about.
+            email_verified_at: None,
+        },
+    )
+    .await
+    .expect("a user");
+
+    let raw = format!("confirmation-{suffix}");
+    stryde_api::modules::auth::repo::insert_verification_token(
+        &mut conn,
+        ids::new_id(),
+        user.id,
+        stryde_api::domain::VerificationTokenPurpose::EmailVerification,
+        &sha256_hex(&raw),
+        user.primary_email.as_deref(),
+        chrono::Utc::now() + chrono::Duration::hours(24),
+    )
+    .await
+    .expect("a token");
+
+    let first = state.auth.verify_email(&raw).await;
+    assert!(first.is_ok(), "the link confirms the address: {first:?}");
+
+    // The same link again. A person clicking twice, a scanner following it first,
+    // or a client re-opening it must not be told they did something wrong.
+    let second = state.auth.verify_email(&raw).await;
+    assert!(
+        second.is_ok(),
+        "re-opening a spent confirmation link still reports success: {second:?}"
+    );
+
+    assert_eq!(
+        first.expect("a profile").id,
+        second.expect("a profile").id,
+        "and it is the same account"
+    );
+}
+
+#[tokio::test]
+async fn a_link_that_is_not_ours_is_refused() {
+    let state = state().await;
+
+    let refused = state
+        .auth
+        .verify_email("not-a-token-anybody-was-sent")
+        .await
+        .expect_err("a made-up token");
+
+    assert_eq!(
+        refused.status(),
+        StatusCode::UNAUTHORIZED,
+        "an unknown token is a refusal, not a server failure"
+    );
+}

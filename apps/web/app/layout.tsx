@@ -4,6 +4,7 @@ import { SITE_DESCRIPTION, SITE_NAME, siteOrigin } from "@/lib/seo"
 import { APP_BACKGROUND, APP_BACKGROUND_DARK } from "@/lib/theme"
 import { Providers } from "./providers"
 import { SiteHeader } from "@/components/layout/site-header"
+import { DialogHost } from "@/components/dialogs/dialog-host"
 import { SiteFooter } from "@/components/layout/site-footer"
 import "./globals.css"
 
@@ -90,6 +91,10 @@ export default function RootLayout({
                         <SiteHeader />
                         <main className="flex-1">{children}</main>
                         <SiteFooter />
+                        {/* The two dialogs that several screens open. Mounted
+                            once, so a surface that wants them needs no callback
+                            threaded through it. */}
+                        <DialogHost />
                     </div>
                 </Providers>
             </body>

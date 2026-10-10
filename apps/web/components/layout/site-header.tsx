@@ -15,6 +15,7 @@ import { ButtonLink } from "@/components/ui/button-link"
 import { Wordmark } from "@/components/brand/wordmark"
 import { ThemeToggle } from "./theme-toggle"
 import { MobileNav } from "./mobile-nav"
+import { OrganizationSwitcher } from "./organization-switcher"
 
 const NAVIGATION = [
     { href: "/strydes", label: "Strydes" },
@@ -67,6 +68,14 @@ export function SiteHeader() {
                 </nav>
 
                 <div className="ml-auto flex items-center gap-2">
+                    {/* Only for somebody who belongs to an organization. For
+                        everyone else the header is the same as it is for a
+                        visitor, which is what keeps discovery free of
+                        account chrome. */}
+                    {signedIn && user ? (
+                        <OrganizationSwitcher />
+                    ) : null}
+
                     <ThemeToggle className="hidden sm:inline-flex" />
                     {/* A skeleton rather than a sign-in button, so a signed-in
                         visitor does not see the wrong control flash. */}

@@ -100,6 +100,20 @@ impl Provider for StubProvider {
     }
 }
 
+/// A project reference, built the way a caller holding a stored id would.
+///
+/// Tests create the project themselves and hold its id. The interface sends
+/// slugs instead. Both have to resolve, which is what these two cover.
+#[allow(dead_code)]
+fn project_ref(id: Uuid) -> stryde_api::modules::organizations::ByRef {
+    stryde_api::modules::organizations::ByRef::Id(id)
+}
+
+#[allow(dead_code)]
+fn project_slug_ref(slug: &str) -> stryde_api::modules::organizations::ByRef {
+    stryde_api::modules::organizations::ByRef::Slug(slug.to_string())
+}
+
 struct Fixture {
     pool: PgPool,
     owner: Uuid,
@@ -242,7 +256,7 @@ impl Fixture {
         let draft = strydes
             .create(
                 &self.owner(),
-                self.project_id,
+                &project_ref(self.project_id),
                 CreateStrydeRequest {
                     title: "Merge a pull request".to_string(),
                     summary: None,
@@ -787,7 +801,7 @@ async fn a_policy_of_any_is_satisfied_by_one_condition_among_several() {
     let draft = strydes
         .create(
             &fixture.owner(),
-            fixture.project_id,
+            &project_ref(fixture.project_id),
             CreateStrydeRequest {
                 title: "Either of two things".to_string(),
                 summary: None,

@@ -168,6 +168,36 @@ pub async fn slug_exists(conn: &mut Conn, slug: &str) -> sqlx::Result<bool> {
         .await
 }
 
+/// Whether a live organization already goes by this name.
+///
+/// Archived organizations are excluded, matching the partial unique index, so a
+/// name freed by archiving can be taken again.
+pub async fn name_exists(conn: &mut Conn, name: &str) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM organizations
+             WHERE lower(name) = lower($1) AND status <> 'archived'
+         )",
+    )
+    .bind(name)
+    .fetch_one(&mut *conn)
+    .await
+}
+
+/// The same question for an update, which must not collide with itself.
+pub async fn name_taken_by_another(conn: &mut Conn, id: Uuid, name: &str) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM organizations
+             WHERE lower(name) = lower($1) AND status <> 'archived' AND id <> $2
+         )",
+    )
+    .bind(name)
+    .bind(id)
+    .fetch_one(&mut *conn)
+    .await
+}
+
 /// The caller's role in an organization, if they belong to it.
 ///
 /// The single query every authorization decision about an organization begins
@@ -386,9 +416,9 @@ pub async fn find_project(conn: &mut Conn, id: Uuid) -> sqlx::Result<Option<Proj
 /// to make an ownership decision.
 pub async fn load_project_with_org(
     conn: &mut Conn,
-    project_id: Uuid,
+    reference: &super::ByRef,
 ) -> crate::error::AppResult<(Project, Organization)> {
-    let project = find_project(conn, project_id)
+    let project = find_project_by_ref(conn, reference)
         .await?
         .ok_or_else(|| crate::error::AppError::not_found("No such project."))?;
 
@@ -399,17 +429,33 @@ pub async fn load_project_with_org(
     Ok((project, organization))
 }
 
-pub async fn find_project_by_slug(
+/// A project named by either its id or its slug.
+///
+/// Both are accepted everywhere a project is referenced, so a stored id keeps
+/// working while every link and query string the product produces carries the
+/// slug.
+pub async fn find_project_by_ref(
     conn: &mut Conn,
-    organization_id: Uuid,
-    slug: &str,
+    reference: &super::ByRef,
 ) -> sqlx::Result<Option<Project>> {
+    match reference {
+        super::ByRef::Id(id) => find_project(conn, *id).await,
+        super::ByRef::Slug(slug) => find_project_by_slug(conn, slug).await,
+    }
+}
+
+/// A live project by slug.
+///
+/// Slugs are unique across the network rather than only within an organization,
+/// so a slug on its own is an address for exactly one project. That is what lets
+/// a project be linked, shared, and carried in a query string without anyone
+/// having to quote a UUID.
+pub async fn find_project_by_slug(conn: &mut Conn, slug: &str) -> sqlx::Result<Option<Project>> {
     let row = sqlx::query(concat!(
         "SELECT ",
         project_columns!(),
-        " FROM projects WHERE organization_id = $1 AND slug = lower($2)"
+        " FROM projects WHERE slug = lower($1) AND status <> 'archived'"
     ))
-    .bind(organization_id)
     .bind(slug)
     .fetch_optional(&mut *conn)
     .await?;
@@ -427,6 +473,45 @@ pub async fn project_slug_exists(
     )
     .bind(organization_id)
     .bind(slug)
+    .fetch_one(&mut *conn)
+    .await
+}
+
+/// Whether this organization already runs a live project by this name.
+pub async fn project_name_exists(
+    conn: &mut Conn,
+    organization_id: Uuid,
+    name: &str,
+) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM projects
+             WHERE organization_id = $1 AND lower(name) = lower($2) AND status <> 'archived'
+         )",
+    )
+    .bind(organization_id)
+    .bind(name)
+    .fetch_one(&mut *conn)
+    .await
+}
+
+/// The same question for an update, which must not collide with itself.
+pub async fn project_name_taken_by_another(
+    conn: &mut Conn,
+    project_id: Uuid,
+    name: &str,
+) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM projects
+             WHERE organization_id = (SELECT organization_id FROM projects WHERE id = $1)
+               AND lower(name) = lower($2)
+               AND status <> 'archived'
+               AND id <> $1
+         )",
+    )
+    .bind(project_id)
+    .bind(name)
     .fetch_one(&mut *conn)
     .await
 }
