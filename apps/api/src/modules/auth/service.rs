@@ -300,7 +300,6 @@ impl AuthService {
                             crate::platform::ids::new_id(),
                             wallet.user_id,
                             wallet.id,
-                            &verified.address,
                         )
                         .await?
                         .id
@@ -378,14 +377,9 @@ impl AuthService {
         )
         .await?;
 
-        let identity = repo::insert_wallet_identity(
-            conn,
-            crate::platform::ids::new_id(),
-            user.id,
-            wallet.id,
-            &verified.address,
-        )
-        .await?;
+        let identity =
+            repo::insert_wallet_identity(conn, crate::platform::ids::new_id(), user.id, wallet.id)
+                .await?;
 
         crate::platform::events::append(
             conn,
@@ -467,14 +461,8 @@ impl AuthService {
         )
         .await?;
 
-        repo::insert_wallet_identity(
-            &mut tx,
-            crate::platform::ids::new_id(),
-            user_id,
-            wallet.id,
-            &verified.address,
-        )
-        .await?;
+        repo::insert_wallet_identity(&mut tx, crate::platform::ids::new_id(), user_id, wallet.id)
+            .await?;
 
         crate::platform::events::append(
             &mut tx,

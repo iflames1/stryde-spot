@@ -324,22 +324,26 @@ pub async fn insert_google_identity(
     map_identity(&row)
 }
 
+/// Record a wallet as a way in.
+///
+/// `provider_subject` is left null. The address lives on the wallet row and
+/// `wallet_id` is the link, so storing it here too would be a second copy of one
+/// fact — and the shape constraint refuses it outright, because a wallet identity
+/// is defined by the wallet it points at and not by a subject of its own.
 pub async fn insert_wallet_identity(
     conn: &mut Conn,
     id: Uuid,
     user_id: Uuid,
     wallet_id: Uuid,
-    address: &str,
 ) -> sqlx::Result<IdentityRow> {
     let row = sqlx::query(concat!(
-        "INSERT INTO auth_identities (id, user_id, provider, provider_subject, wallet_id)
-         VALUES ($1, $2, 'wallet', lower($3), $4)
+        "INSERT INTO auth_identities (id, user_id, provider, wallet_id)
+         VALUES ($1, $2, 'wallet', $3)
          RETURNING ",
         identity_columns!()
     ))
     .bind(id)
     .bind(user_id)
-    .bind(address)
     .bind(wallet_id)
     .fetch_one(&mut *conn)
     .await?;
