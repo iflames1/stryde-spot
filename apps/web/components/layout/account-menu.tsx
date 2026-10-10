@@ -55,6 +55,7 @@ export function AccountMenu({ user }: { user: OwnProfile }) {
                         variant="ghost"
                         size="icon"
                         className="rounded-full"
+                        aria-label="Your account"
                     />
                 }
             >
@@ -66,7 +67,6 @@ export function AccountMenu({ user }: { user: OwnProfile }) {
                         {initials}
                     </AvatarFallback>
                 </Avatar>
-                <span className="sr-only">Your account</span>
             </DropdownMenuTrigger>
 
             <DropdownMenuContent align="end" className="w-56">

@@ -9,6 +9,7 @@ import { useAuthToken } from "@/stores/auth-store"
 import { openDialog } from "@/stores/dialog-store"
 import { StrydeCard } from "@/components/strydes/stryde-card"
 import { Button } from "@/components/ui/button"
+import { ButtonLink } from "@/components/ui/button-link"
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -92,13 +93,13 @@ export function OrganizationView({ slug }: { slug: string }) {
                     </div>
 
                     <div className="flex shrink-0 items-center gap-2">
-                        <Button
+                        <ButtonLink
+                            href={`/o/${data.slug}`}
                             variant="outline"
                             size="sm"
-                            render={<Link href={`/o/${data.slug}`} />}
                         >
                             Public page
-                        </Button>
+                        </ButtonLink>
 
                         {canAdminister ? (
                             <Button
