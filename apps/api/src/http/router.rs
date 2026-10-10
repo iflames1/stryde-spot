@@ -99,7 +99,7 @@ fn stryde_routes() -> Router<AppState> {
     Router::new()
         .route("/strydes", get(strydes::search))
         .route(
-            "/strydes/{stryde_id}",
+            "/strydes/{reference}",
             get(strydes::get).patch(strydes::update),
         )
         .route(

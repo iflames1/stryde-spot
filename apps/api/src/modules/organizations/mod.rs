@@ -54,7 +54,10 @@ impl ByRef {
 #[derive(Debug, Clone)]
 pub enum ProjectRef {
     Id(Uuid),
-    Slug { organization: String, project: String },
+    Slug {
+        organization: String,
+        project: String,
+    },
 }
 
 impl ProjectRef {
@@ -1132,12 +1135,7 @@ mod tests {
         // is a reasonable name. The old floor of three was arbitrary.
         assert_eq!(validate_slug("x").expect("valid"), "x");
 
-        for bad in [
-            "-leading",
-            "has space",
-            "has_underscore",
-            &"a".repeat(41),
-        ] {
+        for bad in ["-leading", "has space", "has_underscore", &"a".repeat(41)] {
             assert!(validate_slug(bad).is_err(), "{bad} should be rejected");
         }
     }
@@ -1176,5 +1174,4 @@ mod tests {
             "an organization that already has no owner is a pre-existing state, not a change"
         );
     }
-
 }

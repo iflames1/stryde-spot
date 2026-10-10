@@ -1237,11 +1237,12 @@ async fn a_project_resolves_by_slug_as_well_as_by_id() {
 
     // The organization's slug is part of the address, because the project's own
     // slug is only unique inside it.
-    let organization_slug: String = sqlx::query_scalar("SELECT slug FROM organizations WHERE id = $1")
-        .bind(fixture.organization_id)
-        .fetch_one(&mut *fixture.pool.acquire().await.expect("a connection"))
-        .await
-        .expect("the organization's slug");
+    let organization_slug: String =
+        sqlx::query_scalar("SELECT slug FROM organizations WHERE id = $1")
+            .bind(fixture.organization_id)
+            .fetch_one(&mut *fixture.pool.acquire().await.expect("a connection"))
+            .await
+            .expect("the organization's slug");
 
     let by_slug = strydes
         .create(
@@ -1411,11 +1412,83 @@ async fn two_organizations_can_run_a_project_of_the_same_name() {
     // Which is why a project is addressed by its organization as well: the slug
     // alone names both of them.
     let mut conn = fixture.pool.acquire().await.expect("a connection");
-    let found =
-        stryde_api::modules::organizations::repo::find_project_by_slug(&mut conn, other.id, "apollo")
-            .await
-            .expect("a query")
-            .expect("the second organization's Apollo");
+    let found = stryde_api::modules::organizations::repo::find_project_by_slug(
+        &mut conn, other.id, "apollo",
+    )
+    .await
+    .expect("a query")
+    .expect("the second organization's Apollo");
 
     assert_eq!(found.id, same_name_elsewhere.id);
+}
+
+#[tokio::test]
+async fn a_stryde_resolves_by_its_short_path() {
+    let fixture = Fixture::new().await;
+    let strydes = fixture.strydes();
+
+    let stryde_id = fixture.published_stryde().await;
+
+    let by_id = strydes
+        .view_by_id(&fixture.owner(), stryde_id)
+        .await
+        .expect("the Stryde");
+
+    assert_eq!(
+        by_id.path.len(),
+        8,
+        "every Stryde has an eight-character path: {}",
+        by_id.path
+    );
+
+    let by_path = strydes
+        .view_by_reference(&fixture.owner(), &by_id.path)
+        .await
+        .expect("the same Stryde, by path");
+
+    assert_eq!(by_path.id, stryde_id, "the path names the same Stryde");
+
+    // An id still resolves, because links already carrying one have to keep
+    // working while the product moves to paths.
+    let by_still_id = strydes
+        .view_by_reference(&fixture.owner(), &stryde_id.to_string())
+        .await
+        .expect("the same Stryde, by id");
+
+    assert_eq!(by_still_id.id, stryde_id);
+
+    // And neither shape, nor an invented path, is a 404 rather than an error.
+    let refused = strydes
+        .view_by_reference(&fixture.owner(), "not-a-path-at-all")
+        .await
+        .expect_err("something that is neither an id nor a path");
+
+    assert_eq!(refused.status(), axum::http::StatusCode::NOT_FOUND);
+
+    let invented = strydes
+        .view_by_reference(&fixture.owner(), "zzzzzzzz")
+        .await
+        .expect_err("a well-formed path that names nothing");
+
+    assert_eq!(invented.status(), axum::http::StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn two_strydes_never_share_a_path() {
+    let fixture = Fixture::new().await;
+
+    // The index is the guarantee, but a generator that repeated itself would only
+    // surface under load, which is the worst time to find out.
+    let mut paths = std::collections::HashSet::new();
+
+    for _ in 0..12 {
+        let id = fixture.published_stryde().await;
+        let view = fixture
+            .strydes()
+            .view_by_id(&fixture.owner(), id)
+            .await
+            .expect("the Stryde");
+
+        assert!(paths.insert(view.path.clone()), "path {} repeated", view.path);
+    }
 }

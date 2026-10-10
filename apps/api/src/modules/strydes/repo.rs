@@ -300,6 +300,26 @@ pub async fn find_row(conn: &mut Conn, id: Uuid) -> sqlx::Result<Option<StrydeRo
     row.as_ref().map(map_row).transpose()
 }
 
+/// A Stryde by its short public path.
+///
+/// Drafts are included deliberately: the path is reserved from creation, and
+/// whether a viewer may see a draft is a separate decision made after the row is
+/// loaded. Filtering here would turn "not yours" into "does not exist".
+pub async fn find_row_by_path(conn: &mut Conn, path: &str) -> sqlx::Result<Option<StrydeRow>> {
+    let row = sqlx::query(concat!(
+        "SELECT ",
+        owner_columns!(),
+        " ",
+        from_with_owner!(),
+        " WHERE s.path = $1"
+    ))
+    .bind(path)
+    .fetch_optional(&mut *conn)
+    .await?;
+
+    row.as_ref().map(map_row).transpose()
+}
+
 /// Read a Stryde for update, taking a row lock.
 ///
 /// The lock is what makes a transition and a capacity check safe against a

@@ -124,9 +124,11 @@ pub async fn search(
 pub async fn get(
     State(state): State<AppState>,
     MaybeActor(actor): MaybeActor,
-    Path(stryde_id): Path<Uuid>,
+    Path(reference): Path<String>,
 ) -> AppResult<Json<StrydeViewFull>> {
-    Ok(Json(state.strydes.view_visible(&actor, stryde_id).await?))
+    Ok(Json(
+        state.strydes.view_by_reference(&actor, &reference).await?,
+    ))
 }
 
 /// Edit a draft.

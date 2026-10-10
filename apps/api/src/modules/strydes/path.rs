@@ -44,10 +44,7 @@ pub fn generate() -> String {
 /// Used to tell a path from a uuid in a route, so both can be accepted while
 /// existing links are migrated.
 pub fn is_path(value: &str) -> bool {
-    value.len() == LENGTH
-        && value
-            .bytes()
-            .all(|byte| ALPHABET.contains(&byte))
+    value.len() == LENGTH && value.bytes().all(|byte| ALPHABET.contains(&byte))
 }
 
 #[cfg(test)]

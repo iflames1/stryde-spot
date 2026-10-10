@@ -37,6 +37,8 @@ use crate::platform::pagination::Page;
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct StrydeViewFull {
     pub id: Uuid,
+    /// The short public address. `/strydes/{path}`.
+    pub path: String,
     pub project_id: Uuid,
     pub project_slug: String,
     pub project_name: String,
@@ -145,6 +147,7 @@ impl StrydeViewFull {
 
         Self {
             id: stryde.id,
+            path: stryde.path.clone(),
             project_id: stryde.project_id,
             project_slug: row.project_slug.clone(),
             project_name: row.project_name.clone(),
@@ -189,6 +192,8 @@ impl StrydeViewFull {
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct StrydeSummary {
     pub id: Uuid,
+    /// The short public address. `/strydes/{path}`.
+    pub path: String,
     pub project_slug: String,
     pub project_name: String,
     pub organization_slug: String,
@@ -867,6 +872,32 @@ impl StrydeService {
         self.assemble(&mut conn, actor, row).await
     }
 
+    /// Read a Stryde by its short public path.
+    ///
+    /// A path and an id are both accepted, so links that already carry an id keep
+    /// working while every link the product produces carries the path. The two are
+    /// told apart by shape rather than by trying one and then the other, so a
+    /// request for something that is neither does not cost two queries.
+    pub async fn view_by_reference(
+        &self,
+        actor: &Actor,
+        reference: &str,
+    ) -> AppResult<StrydeViewFull> {
+        let mut conn = self.db.acquire().await?;
+
+        let row = if let Ok(id) = Uuid::parse_str(reference) {
+            repo::find_row(&mut conn, id).await?
+        } else if crate::modules::strydes::path::is_path(reference) {
+            repo::find_row_by_path(&mut conn, reference).await?
+        } else {
+            None
+        };
+
+        let row = row.ok_or_else(|| AppError::not_found("No such Stryde."))?;
+
+        self.assemble(&mut conn, actor, row).await
+    }
+
     /// Read a Stryde, refusing one the actor may not see.
     ///
     /// A draft belongs to its author and its organization. An unlisted Stryde is
@@ -1037,6 +1068,7 @@ impl StrydeService {
             .take(limit as usize)
             .map(|row| StrydeSummary {
                 id: row.stryde.id,
+                path: row.stryde.path.clone(),
                 project_slug: row.project_slug.clone(),
                 project_name: row.project_name.clone(),
                 organization_slug: row.organization_slug.clone(),
@@ -1086,6 +1118,7 @@ impl StrydeService {
             .iter()
             .map(|row| StrydeSummary {
                 id: row.stryde.id,
+                path: row.stryde.path.clone(),
                 project_slug: row.project_slug.clone(),
                 project_name: row.project_name.clone(),
                 organization_slug: row.organization_slug.clone(),
