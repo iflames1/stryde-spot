@@ -102,16 +102,20 @@ impl Provider for StubProvider {
 
 /// A project reference, built the way a caller holding a stored id would.
 ///
-/// Tests create the project themselves and hold its id. The interface sends
-/// slugs instead. Both have to resolve, which is what these two cover.
+/// Tests create the project themselves and hold its id. The interface sends an
+/// organization and a slug instead, because a slug is only unique inside its
+/// organization. Both have to resolve.
 #[allow(dead_code)]
-fn project_ref(id: Uuid) -> stryde_api::modules::organizations::ByRef {
-    stryde_api::modules::organizations::ByRef::Id(id)
+fn project_ref(id: Uuid) -> stryde_api::modules::organizations::ProjectRef {
+    stryde_api::modules::organizations::ProjectRef::Id(id)
 }
 
 #[allow(dead_code)]
-fn project_slug_ref(slug: &str) -> stryde_api::modules::organizations::ByRef {
-    stryde_api::modules::organizations::ByRef::Slug(slug.to_string())
+fn project_slug_ref(
+    organization: &str,
+    project: &str,
+) -> stryde_api::modules::organizations::ProjectRef {
+    stryde_api::modules::organizations::ProjectRef::from_paths(organization, project)
 }
 
 struct Fixture {
@@ -137,7 +141,6 @@ impl Fixture {
                 &owner_actor,
                 CreateOrganizationRequest {
                     name: format!("Verify Org {suffix}"),
-                    slug: Some(format!("verify-org-{suffix}")),
                     description: None,
                 },
                 &actor_user(&pool, owner).await,
@@ -151,7 +154,6 @@ impl Fixture {
                 &stryde_api::modules::organizations::ByRef::Id(organization.id),
                 CreateProjectRequest {
                     name: "Apollo".to_string(),
-                    slug: Some(format!("apollo-{suffix}")),
                     summary: None,
                     description: None,
                     visibility: Visibility::Public,

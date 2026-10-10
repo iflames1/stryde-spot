@@ -44,6 +44,34 @@ impl ByRef {
     }
 }
 
+/// A project, addressed the way a URL addresses it.
+///
+/// A project's slug is unique inside its organization, so a slug alone does not
+/// identify one: two organizations may both run a project called "Wallet". The
+/// organization is therefore part of the address, which is what `/o/{org}/{project}`
+/// spells out. An id still resolves on its own, because ids are unique everywhere
+/// and stored references to one should keep working.
+#[derive(Debug, Clone)]
+pub enum ProjectRef {
+    Id(Uuid),
+    Slug { organization: String, project: String },
+}
+
+impl ProjectRef {
+    /// Read a project address out of two path segments.
+    pub fn from_paths(organization: &str, project: &str) -> Self {
+        // A uuid in the project position is an id, matching how every other
+        // reference in the API is read.
+        match Uuid::parse_str(project) {
+            Ok(id) => ProjectRef::Id(id),
+            Err(_) => ProjectRef::Slug {
+                organization: organization.to_lowercase(),
+                project: project.to_lowercase(),
+            },
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct OrganizationView {
     pub id: Uuid,
@@ -99,8 +127,8 @@ pub struct ProjectView {
 
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct CreateOrganizationRequest {
+    /// Also the address. `/o/{slug}` where the slug is this name, slugified.
     pub name: String,
-    pub slug: Option<String>,
     pub description: Option<String>,
 }
 
@@ -130,8 +158,8 @@ pub struct ChangeRoleRequest {
 
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct CreateProjectRequest {
+    /// Also the address, within its organization.
     pub name: String,
-    pub slug: Option<String>,
     pub summary: Option<String>,
     pub description: Option<String>,
     #[serde(default = "default_visibility")]
@@ -173,30 +201,22 @@ impl OrganizationService {
         let name = validate_org_name(&request.name)?;
         let description = validate_optional(&request.description, 1000, "description")?;
 
+        let slug = derive_slug(&name)?;
+
         let mut tx = self.db.begin().await?;
 
-        if repo::name_exists(&mut tx, &name).await? {
+        // Checked on the address rather than the name, because the address is
+        // what has to be unique and the two are the same thing. Reported against
+        // `name` because that is the field the person filled in. Two names that
+        // slugify identically are the same address, so the second is refused
+        // rather than silently given a different one.
+        if repo::slug_exists(&mut tx, &slug).await? {
             tx.rollback().await?;
             return Err(AppError::field(
                 "name",
-                "An organization already goes by that name.",
+                "An organization already uses that name.",
             ));
         }
-
-        let slug = match &request.slug {
-            Some(slug) => {
-                let slug = validate_slug(slug)?;
-                if repo::slug_exists(&mut tx, &slug).await? {
-                    tx.rollback().await?;
-                    return Err(AppError::conflict(
-                        codes::SLUG_TAKEN,
-                        "That organization address is already taken.",
-                    ));
-                }
-                slug
-            }
-            None => unique_org_slug(&mut tx, &name).await?,
-        };
 
         let organization = repo::insert_organization(
             &mut tx,
@@ -294,14 +314,9 @@ impl OrganizationService {
             None => None,
         };
 
-        if let Some(name) = &name
-            && repo::name_taken_by_another(&mut tx, organization.id, name).await?
-        {
+        if name.is_some() {
             tx.rollback().await?;
-            return Err(AppError::field(
-                "name",
-                "An organization already goes by that name.",
-            ));
+            return Err(rename_not_supported("organization"));
         }
 
         // `Some(None)` clears the field, `None` leaves it alone.
@@ -634,28 +649,18 @@ impl OrganizationService {
             &context,
         )?;
 
-        if repo::project_name_exists(&mut tx, organization.id, &name).await? {
+        let slug = derive_slug(&name)?;
+
+        // Unique within the organization, not the network: two organizations may
+        // both run a project called "Wallet", which is why a project is addressed
+        // as /o/{organization}/{project} rather than by a name of its own.
+        if repo::project_slug_exists(&mut tx, organization.id, &slug).await? {
             tx.rollback().await?;
             return Err(AppError::field(
                 "name",
-                "This organization already runs a project by that name.",
+                "This organization already has a project with that name.",
             ));
         }
-
-        let slug = match &request.slug {
-            Some(slug) => {
-                let slug = validate_slug(slug)?;
-                if repo::find_project_by_slug(&mut tx, &slug).await?.is_some() {
-                    tx.rollback().await?;
-                    return Err(AppError::field(
-                        "slug",
-                        "Another project already answers to that address.",
-                    ));
-                }
-                slug
-            }
-            None => unique_project_slug(&mut tx, &name).await?,
-        };
 
         let project = repo::insert_project(
             &mut tx,
@@ -711,7 +716,7 @@ impl OrganizationService {
     /// the slug rather than a UUID.
     pub async fn resolve_project(
         &self,
-        reference: &ByRef,
+        reference: &ProjectRef,
     ) -> AppResult<(repo::Project, repo::Organization)> {
         let mut conn = self.db.acquire().await?;
 
@@ -729,7 +734,7 @@ impl OrganizationService {
     pub async fn update_project(
         &self,
         actor: &Actor,
-        reference: &ByRef,
+        reference: &ProjectRef,
         request: UpdateProjectRequest,
     ) -> AppResult<ProjectView> {
         let (project, organization) = self.resolve_project(reference).await?;
@@ -749,14 +754,9 @@ impl OrganizationService {
             None => None,
         };
 
-        if let Some(name) = &name
-            && repo::project_name_taken_by_another(&mut tx, project.id, name).await?
-        {
+        if name.is_some() {
             tx.rollback().await?;
-            return Err(AppError::field(
-                "name",
-                "This organization already runs a project by that name.",
-            ));
+            return Err(rename_not_supported("project"));
         }
 
         let summary = match &request.summary {
@@ -818,7 +818,7 @@ impl OrganizationService {
         Ok(project_view(&updated, &organization))
     }
 
-    pub async fn archive_project(&self, actor: &Actor, reference: &ByRef) -> AppResult<()> {
+    pub async fn archive_project(&self, actor: &Actor, reference: &ProjectRef) -> AppResult<()> {
         let (project, organization) = self.resolve_project(reference).await?;
 
         let mut tx = self.db.begin().await?;
@@ -975,6 +975,11 @@ fn activity_actor(actor: &Actor) -> ActorRef {
 }
 
 /// Validate an organization name.
+/// A name, which is also the URL.
+///
+/// The cap is 40 rather than 80 because the slug is derived from the name and a
+/// slug is 40 at most: a name longer than that could not become an address, and
+/// the two being the same thing is the point.
 pub fn validate_org_name(name: &str) -> AppResult<String> {
     let name = name.trim().to_string();
 
@@ -982,10 +987,10 @@ pub fn validate_org_name(name: &str) -> AppResult<String> {
         return Err(AppError::field("name", "A name is required."));
     }
 
-    if name.chars().count() > 80 {
+    if name.chars().count() > 40 {
         return Err(AppError::field(
             "name",
-            "A name may be at most 80 characters.",
+            "A name may be at most 40 characters, because it is also the address.",
         ));
     }
 
@@ -999,21 +1004,54 @@ pub fn validate_project_name(name: &str) -> AppResult<String> {
         return Err(AppError::field("name", "A name is required."));
     }
 
-    if name.chars().count() > 120 {
+    if name.chars().count() > 40 {
         return Err(AppError::field(
             "name",
-            "A name may be at most 120 characters.",
+            "A name may be at most 40 characters, because it is also the address.",
         ));
     }
 
     Ok(name)
 }
 
+/// Refuse a rename, explicitly.
+///
+/// The address of a resource is its name, so renaming one would break every link
+/// to it, and the old address would stop working by design. Rather than accept a
+/// change that quietly invalidates URLs, this says so. The field stays on the
+/// request so the refusal is a clear answer rather than a value that is ignored.
+fn rename_not_supported(what: &str) -> AppError {
+    AppError::field(
+        "name",
+        format!(
+            "A {what} cannot be renamed yet. Its name is its address, so renaming it would break every link to it."
+        ),
+    )
+}
+
+/// The address a name becomes.
+///
+/// Derived, never chosen. The URL for a resource is its name, so there is one
+/// thing for a person to remember and one thing for the product to keep in step.
+/// A name that cannot become a valid address is refused rather than silently
+/// mangled into one, because a URL that does not match the name it came from is
+/// worse than being told to adjust the name.
+pub fn derive_slug(name: &str) -> AppResult<String> {
+    let derived = slug_from_seed(name);
+
+    validate_slug(&derived).map_err(|_| {
+        AppError::field(
+            "name",
+            "That name cannot be used as an address. Include at least one letter or number.",
+        )
+    })
+}
+
 /// Validate a slug, reusing the handle rules.
 pub fn validate_slug(raw: &str) -> AppResult<String> {
     let slug = raw.trim().to_lowercase();
 
-    let valid = (3..=40).contains(&slug.len())
+    let valid = (1..=40).contains(&slug.len())
         && slug.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
         && slug
             .chars()
@@ -1055,65 +1093,6 @@ fn validate_optional(value: &Option<String>, max: usize, field: &str) -> AppResu
 ///
 /// Pure, so the shaping is testable without a database. The first candidate is
 /// the name itself; the rest carry a short random suffix.
-fn slug_candidates(seed: &str, max_len: usize) -> Vec<String> {
-    let mut base: String = slug_from_seed(seed).chars().take(max_len).collect();
-    base = base.trim_matches('-').to_string();
-
-    if base.len() < 3 {
-        base = format!("org-{}", crate::modules::users::domain::random_suffix(3));
-    }
-
-    // A slug must start with a letter or a number; a derived one can start with
-    // a hyphen if the name began with punctuation.
-    if !base.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit()) {
-        base = format!("o{base}");
-    }
-
-    let mut candidates = vec![base.clone()];
-
-    for _ in 0..8 {
-        let mut candidate: String = base.chars().take(max_len - 4).collect();
-        candidate = candidate.trim_end_matches('-').to_string();
-        candidate.push('-');
-        candidate.push_str(&crate::modules::users::domain::random_suffix(3));
-        candidates.push(candidate);
-    }
-
-    candidates
-}
-
-async fn unique_org_slug(conn: &mut crate::platform::db::Conn, seed: &str) -> AppResult<String> {
-    for candidate in slug_candidates(seed, 40) {
-        if !repo::slug_exists(conn, &candidate).await? {
-            return Ok(candidate);
-        }
-    }
-
-    Err(AppError::conflict(
-        codes::SLUG_TAKEN,
-        "We could not allocate an address just now. Try a different name.",
-    ))
-}
-
-async fn unique_project_slug(
-    conn: &mut crate::platform::db::Conn,
-    seed: &str,
-) -> AppResult<String> {
-    for candidate in slug_candidates(seed, 40) {
-        if repo::find_project_by_slug(conn, &candidate)
-            .await?
-            .is_none()
-        {
-            return Ok(candidate);
-        }
-    }
-
-    Err(AppError::conflict(
-        codes::SLUG_TAKEN,
-        "We could not allocate an address just now. Try a different name.",
-    ))
-}
-
 /// Whether a proposed change would leave an organization without an owner.
 ///
 /// Pure, because the rule is the thing worth testing: an organization with no
@@ -1149,8 +1128,11 @@ mod tests {
         assert_eq!(validate_slug("acme").expect("valid"), "acme");
         assert_eq!(validate_slug("  ACME-labs  ").expect("valid"), "acme-labs");
 
+        // A single character is allowed: a slug is derived from a name, and "X"
+        // is a reasonable name. The old floor of three was arbitrary.
+        assert_eq!(validate_slug("x").expect("valid"), "x");
+
         for bad in [
-            "ab",
             "-leading",
             "has space",
             "has_underscore",
@@ -1195,30 +1177,4 @@ mod tests {
         );
     }
 
-    #[test]
-    fn slug_candidates_are_always_valid_and_start_with_the_name() {
-        for seed in ["Acme", "Acme Labs", "a", "!!!", "Ünïcödé", &"n".repeat(60)] {
-            let candidates = slug_candidates(seed, 40);
-            assert!(!candidates.is_empty());
-
-            for candidate in &candidates {
-                assert!(
-                    validate_slug(candidate).is_ok(),
-                    "seed {seed:?} produced invalid slug {candidate:?}"
-                );
-            }
-        }
-
-        assert_eq!(slug_candidates("Acme Labs", 40)[0], "acme-labs");
-    }
-
-    #[test]
-    fn later_slug_candidates_differ_from_the_first() {
-        // Otherwise a collision would be retried with the same value.
-        let candidates = slug_candidates("acme", 40);
-
-        assert!(candidates.len() > 1);
-        let unique: std::collections::HashSet<_> = candidates.iter().collect();
-        assert_eq!(unique.len(), candidates.len(), "candidates must differ");
-    }
 }

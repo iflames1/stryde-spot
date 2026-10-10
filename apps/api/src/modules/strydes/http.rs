@@ -10,7 +10,7 @@ use crate::http::AppState;
 use crate::http::extract::{Authorized, MaybeActor};
 use crate::modules::applications::{AppliedWith, service::ApplicationService};
 use crate::modules::assignments::service::HeldWork;
-use crate::modules::organizations::ByRef;
+use crate::modules::organizations::ProjectRef;
 use crate::modules::strydes::service::{
     CreateStrydeRequest, RequirementView, SearchQuery, StrydePage, StrydeViewFull,
     TransitionRequest, UpdateStrydeRequest,
@@ -85,12 +85,16 @@ pub struct DecisionRequest {
 pub async fn create(
     State(state): State<AppState>,
     authorized: Authorized,
-    Path(reference): Path<String>,
+    Path((organization, project)): Path<(String, String)>,
     Json(request): Json<CreateStrydeRequest>,
 ) -> AppResult<(StatusCode, Json<StrydeViewFull>)> {
     let view = state
         .strydes
-        .create(&authorized.actor, &ByRef::parse(&reference), request)
+        .create(
+            &authorized.actor,
+            &ProjectRef::from_paths(&organization, &project),
+            request,
+        )
         .await?;
 
     Ok((StatusCode::CREATED, Json(view)))
@@ -395,14 +399,14 @@ pub async fn abandon_work(
     ))
 }
 
-/// A project's published work, by id or slug.
+/// A project's published work.
 pub async fn for_project(
     State(state): State<AppState>,
-    Path(reference): Path<String>,
+    Path((organization, project)): Path<(String, String)>,
 ) -> AppResult<Json<serde_json::Value>> {
     let data = state
         .strydes
-        .for_project(&ByRef::parse(&reference), 50)
+        .for_project(&ProjectRef::from_paths(&organization, &project), 50)
         .await?;
 
     Ok(Json(serde_json::json!({ "data": data })))
@@ -411,3 +415,33 @@ pub async fn for_project(
 /// Keeps the service type in scope for the handlers above.
 #[allow(dead_code)]
 fn _services_in_scope(_: ApplicationService) {}
+
+// ─── The id form of the same two endpoints ────────────────────────────────────
+
+/// Create a draft against a project named by its id.
+pub async fn create_by_id(
+    State(state): State<AppState>,
+    authorized: Authorized,
+    Path(project_id): Path<Uuid>,
+    Json(request): Json<CreateStrydeRequest>,
+) -> AppResult<(StatusCode, Json<StrydeViewFull>)> {
+    let view = state
+        .strydes
+        .create(&authorized.actor, &ProjectRef::Id(project_id), request)
+        .await?;
+
+    Ok((StatusCode::CREATED, Json(view)))
+}
+
+/// A project's published work, named by the project's id.
+pub async fn for_project_by_id(
+    State(state): State<AppState>,
+    Path(project_id): Path<Uuid>,
+) -> AppResult<Json<serde_json::Value>> {
+    let data = state
+        .strydes
+        .for_project(&ProjectRef::Id(project_id), 50)
+        .await?;
+
+    Ok(Json(serde_json::json!({ "data": data })))
+}

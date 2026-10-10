@@ -423,7 +423,7 @@ impl StrydeService {
     pub async fn create(
         &self,
         actor: &Actor,
-        reference: &organizations::ByRef,
+        reference: &organizations::ProjectRef,
         request: CreateStrydeRequest,
     ) -> AppResult<StrydeViewFull> {
         let user_id = require_user(actor)?;
@@ -1071,7 +1071,7 @@ impl StrydeService {
     /// A project's work, for its page.
     pub async fn for_project(
         &self,
-        reference: &organizations::ByRef,
+        reference: &organizations::ProjectRef,
         limit: i64,
     ) -> AppResult<Vec<StrydeSummary>> {
         let mut conn = self.db.acquire().await?;

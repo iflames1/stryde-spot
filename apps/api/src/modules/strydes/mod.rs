@@ -7,6 +7,7 @@
 //! placeholders for.
 
 pub mod domain;
+pub mod path;
 pub mod http;
 pub mod repo;
 pub mod service;

@@ -75,16 +75,20 @@ async fn pool() -> PgPool {
 /// A fresh set of actors, so tests do not collide in a shared database.
 /// A project reference, built the way a caller holding a stored id would.
 ///
-/// Tests create the project themselves and hold its id. The interface sends
-/// slugs instead. Both have to resolve, which is what these two cover.
+/// Tests create the project themselves and hold its id. The interface sends an
+/// organization and a slug instead, because a slug is only unique inside its
+/// organization. Both have to resolve.
 #[allow(dead_code)]
-fn project_ref(id: Uuid) -> stryde_api::modules::organizations::ByRef {
-    stryde_api::modules::organizations::ByRef::Id(id)
+fn project_ref(id: Uuid) -> stryde_api::modules::organizations::ProjectRef {
+    stryde_api::modules::organizations::ProjectRef::Id(id)
 }
 
 #[allow(dead_code)]
-fn project_slug_ref(slug: &str) -> stryde_api::modules::organizations::ByRef {
-    stryde_api::modules::organizations::ByRef::Slug(slug.to_string())
+fn project_slug_ref(
+    organization: &str,
+    project: &str,
+) -> stryde_api::modules::organizations::ProjectRef {
+    stryde_api::modules::organizations::ProjectRef::from_paths(organization, project)
 }
 
 struct Fixture {
@@ -114,7 +118,6 @@ impl Fixture {
                 &owner_actor,
                 CreateOrganizationRequest {
                     name: format!("Test Org {suffix}"),
-                    slug: Some(format!("test-org-{suffix}")),
                     description: None,
                 },
                 &actor_user(&pool, owner).await,
@@ -128,7 +131,6 @@ impl Fixture {
                 &stryde_api::modules::organizations::ByRef::Id(organization.id),
                 CreateProjectRequest {
                     name: "Apollo".to_string(),
-                    slug: Some(format!("apollo-{suffix}")),
                     summary: None,
                     description: None,
                     visibility: stryde_api::domain::Visibility::Public,
@@ -1233,18 +1235,18 @@ async fn a_project_resolves_by_slug_as_well_as_by_id() {
     let fixture = Fixture::new().await;
     let strydes = fixture.strydes();
 
-    let project = stryde_api::modules::organizations::repo::find_project(
-        &mut fixture.pool.acquire().await.expect("a connection"),
-        fixture.project_id,
-    )
-    .await
-    .expect("the project")
-    .expect("which exists");
+    // The organization's slug is part of the address, because the project's own
+    // slug is only unique inside it.
+    let organization_slug: String = sqlx::query_scalar("SELECT slug FROM organizations WHERE id = $1")
+        .bind(fixture.organization_id)
+        .fetch_one(&mut *fixture.pool.acquire().await.expect("a connection"))
+        .await
+        .expect("the organization's slug");
 
     let by_slug = strydes
         .create(
             &fixture.owner(),
-            &project_slug_ref(&project.slug),
+            &project_slug_ref(&organization_slug, "apollo"),
             CreateStrydeRequest {
                 title: "Publish the docs".to_string(),
                 summary: None,
@@ -1295,7 +1297,7 @@ async fn a_project_resolves_by_slug_as_well_as_by_id() {
         .expect("published");
 
     let listed = strydes
-        .for_project(&project_slug_ref(&project.slug), 10)
+        .for_project(&project_slug_ref(&organization_slug, "apollo"), 10)
         .await
         .expect("the project's work");
 
@@ -1324,7 +1326,6 @@ async fn an_organization_cannot_reuse_a_live_name() {
             &owner,
             CreateOrganizationRequest {
                 name: current.name.to_uppercase(),
-                slug: None,
                 description: None,
             },
             &actor_user(&fixture.pool, fixture.owner).await,
@@ -1352,7 +1353,6 @@ async fn a_project_name_is_unique_within_its_organization() {
             &stryde_api::modules::organizations::ByRef::Id(fixture.organization_id),
             CreateProjectRequest {
                 name: "apollo".to_string(),
-                slug: None,
                 summary: None,
                 description: None,
                 visibility: stryde_api::domain::Visibility::Public,
@@ -1370,18 +1370,16 @@ async fn a_project_name_is_unique_within_its_organization() {
 }
 
 #[tokio::test]
-async fn a_project_slug_is_unique_across_the_network() {
+async fn two_organizations_can_run_a_project_of_the_same_name() {
     let fixture = Fixture::new().await;
     let organizations = OrganizationService::new(fixture.pool.clone(), Arc::new(SystemClock));
     let owner = fixture.owner();
 
-    // A different organization, asked for a project whose slug is already taken.
     let other = organizations
         .create(
             &owner,
             CreateOrganizationRequest {
                 name: format!("Second Org {}", unique_suffix()),
-                slug: Some(format!("second-org-{}", unique_suffix())),
                 description: None,
             },
             &actor_user(&fixture.pool, fixture.owner).await,
@@ -1389,35 +1387,35 @@ async fn a_project_slug_is_unique_across_the_network() {
         .await
         .expect("a second organization");
 
-    let project = stryde_api::modules::organizations::repo::find_project(
-        &mut fixture.pool.acquire().await.expect("a connection"),
-        fixture.project_id,
-    )
-    .await
-    .expect("the project")
-    .expect("which exists");
-
-    let created = organizations
+    // The fixture's organization already runs "Apollo".
+    let same_name_elsewhere = organizations
         .create_project(
             &owner,
             &stryde_api::modules::organizations::ByRef::Id(other.id),
             CreateProjectRequest {
-                name: "Wallet".to_string(),
-                slug: Some(project.slug.clone()),
+                name: "Apollo".to_string(),
                 summary: None,
                 description: None,
                 visibility: stryde_api::domain::Visibility::Public,
             },
         )
         .await
-        .expect_err("a slug another project already answers to");
+        .expect("a project of the same name in a different organization");
 
+    assert_eq!(same_name_elsewhere.slug, "apollo");
     assert_eq!(
-        created
-            .field_errors()
-            .first()
-            .map(|error| error.field.as_str()),
-        Some("slug"),
-        "the refusal is about the address, not an internal failure"
+        same_name_elsewhere.organization_id, other.id,
+        "the same name in two organizations is two different projects"
     );
+
+    // Which is why a project is addressed by its organization as well: the slug
+    // alone names both of them.
+    let mut conn = fixture.pool.acquire().await.expect("a connection");
+    let found =
+        stryde_api::modules::organizations::repo::find_project_by_slug(&mut conn, other.id, "apollo")
+            .await
+            .expect("a query")
+            .expect("the second organization's Apollo");
+
+    assert_eq!(found.id, same_name_elsewhere.id);
 }
