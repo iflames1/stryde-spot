@@ -389,6 +389,37 @@ impl From<sqlx::Error> for AppError {
     }
 }
 
+/// Turn a unique-index violation into the field error that caused it.
+///
+/// A uniqueness check before the write is the ordinary path, and it produces a
+/// good message. This exists for the case that check cannot cover: two requests
+/// passing it at the same moment. Without this the loser of that race is told
+/// the server broke, when the truth is that somebody used the name a moment
+/// earlier and a different name will do.
+///
+/// Each entry is a constraint name, the field it is about, and what to say. The
+/// constraints are named explicitly, so an unexpected violation still surfaces as
+/// an internal error rather than being blamed on a field that had nothing to do
+/// with it.
+pub fn map_unique_violation(error: sqlx::Error, known: &[(&str, &str, &str)]) -> AppError {
+    let Some(constraint) = error
+        .as_database_error()
+        .filter(|database| database.code().as_deref() == Some("23505"))
+        .and_then(|database| database.constraint())
+    else {
+        return AppError::from(error);
+    };
+
+    match known
+        .iter()
+        .find(|(name, _, _)| *name == constraint)
+        .map(|(_, field, message)| (*field, *message))
+    {
+        Some((field, message)) => AppError::field(field, message),
+        None => AppError::from(error),
+    }
+}
+
 impl From<redis::RedisError> for AppError {
     fn from(error: redis::RedisError) -> Self {
         AppError::Internal(anyhow::Error::new(error).context("cache error"))

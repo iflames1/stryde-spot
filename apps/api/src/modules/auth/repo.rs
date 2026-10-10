@@ -507,6 +507,40 @@ pub struct VerificationTokenRow {
     pub expires_at: DateTime<Utc>,
 }
 
+/// A token by its hash, whatever its state.
+///
+/// Used to tell "this link was already used" apart from "this link is not ours".
+/// The first is somebody opening their own confirmation link twice, which is not
+/// a failure and should not be treated as one. The second is a bad link.
+pub async fn find_verification_token(
+    conn: &mut Conn,
+    token_hash: &str,
+    purpose: VerificationTokenPurpose,
+) -> sqlx::Result<Option<VerificationTokenRow>> {
+    let row = sqlx::query(
+        "SELECT id, user_id, purpose, target_email, expires_at
+         FROM verification_tokens WHERE token_hash = $1 AND purpose = $2",
+    )
+    .bind(token_hash)
+    .bind(purpose.as_str())
+    .fetch_optional(&mut *conn)
+    .await?;
+
+    row.map(|row| {
+        let purpose: String = row.try_get("purpose")?;
+
+        Ok(VerificationTokenRow {
+            id: row.try_get("id")?,
+            user_id: row.try_get("user_id")?,
+            purpose: VerificationTokenPurpose::from_str(&purpose)
+                .map_err(|_| sqlx::Error::Decode(format!("unknown purpose `{purpose}`").into()))?,
+            target_email: row.try_get("target_email")?,
+            expires_at: row.try_get("expires_at")?,
+        })
+    })
+    .transpose()
+}
+
 /// Consume a token, returning it only if it was valid and unused.
 ///
 /// The update and the check are one statement, so two concurrent requests cannot

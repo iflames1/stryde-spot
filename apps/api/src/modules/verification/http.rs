@@ -1,19 +1,54 @@
 //! Verification endpoints.
 //!
-//! Two, and both are about information the interface cannot derive itself: the
-//! catalog of conditions, which must come from the same table creation validates
-//! against, and on-demand re-running of a check whose provider was briefly
-//! unavailable.
+//! Three: the catalog of conditions, which must come from the same table
+//! creation validates against; a preview, so a creator reads the requirement in
+//! the contributor's own words while they are still choosing it; and on-demand
+//! re-running of a check whose provider was briefly unavailable.
 
 use axum::Json;
 use axum::extract::{Path, State};
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::domain::VerificationProvider;
 use crate::error::AppResult;
 use crate::http::AppState;
 use crate::http::extract::Authorized;
 use crate::modules::submissions::SubmissionView;
 use crate::modules::verification::engine::ConditionCatalog;
+use crate::modules::verification::params;
+
+/// One condition as it is being configured, before any Stryde exists.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct PreviewCondition {
+    pub provider: VerificationProvider,
+    pub method: String,
+    #[serde(default)]
+    pub params: serde_json::Value,
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct PreviewRequest {
+    pub conditions: Vec<PreviewCondition>,
+}
+
+/// What one configured condition reads as, and whether it could be stored.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct PreviewedCondition {
+    /// The sentence a contributor will be shown, with the creator's own values
+    /// in it.
+    pub summary: String,
+    /// Whether the values are complete and well-formed enough to publish.
+    pub valid: bool,
+    /// Why not, when they are not. Written for a creator rather than a
+    /// developer.
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct PreviewResponse {
+    pub data: Vec<PreviewedCondition>,
+}
 
 /// Every condition a creator can configure.
 ///
@@ -30,6 +65,60 @@ use crate::modules::verification::engine::ConditionCatalog;
 )]
 pub async fn conditions() -> AppResult<Json<ConditionCatalog>> {
     Ok(Json(crate::modules::verification::catalog()))
+}
+
+/// What the conditions being configured will ask of a contributor.
+///
+/// The same `summarise` the requirement list uses, so a creator reads the
+/// contributor's sentence while choosing the condition rather than a paraphrase
+/// that has to be kept in step. Validation runs here too, so a condition that
+/// cannot be stored is reported while it is being written instead of when the
+/// Stryde is published.
+#[utoipa::path(
+    post,
+    path = "/api/v1/verification/preview",
+    tag = "verification",
+    request_body = PreviewRequest,
+    responses(
+        (status = 200, description = "The conditions in the contributor's words", body = PreviewResponse),
+    ),
+)]
+pub async fn preview(Json(request): Json<PreviewRequest>) -> AppResult<Json<PreviewResponse>> {
+    let data = request
+        .conditions
+        .iter()
+        .map(|condition| {
+            // The catalog, not the request, decides whether a method exists, so
+            // an unknown one is reported rather than summarised as if it were
+            // real.
+            if !params::is_supported(condition.provider, &condition.method) {
+                return PreviewedCondition {
+                    summary: "A condition this version cannot check.".to_string(),
+                    valid: false,
+                    problem: Some("That is not something StrydeSpot can check.".to_string()),
+                };
+            }
+
+            match params::validate(condition.provider, &condition.method, &condition.params) {
+                Ok(normalised) => PreviewedCondition {
+                    summary: params::summarise(condition.provider, &condition.method, &normalised),
+                    valid: true,
+                    problem: None,
+                },
+                Err(error) => PreviewedCondition {
+                    summary: params::summarise(
+                        condition.provider,
+                        &condition.method,
+                        &condition.params,
+                    ),
+                    valid: false,
+                    problem: Some(error.detail()),
+                },
+            }
+        })
+        .collect();
+
+    Ok(Json(PreviewResponse { data }))
 }
 
 /// Run a submission's checks again.

@@ -214,12 +214,15 @@ pub async fn list_projects(
     }))
 }
 
-/// One project.
+/// One project, by id or slug.
 pub async fn get_project(
     State(state): State<AppState>,
-    Path(project_id): Path<Uuid>,
+    Path(reference): Path<String>,
 ) -> AppResult<Json<ProjectView>> {
-    let (project, organization) = state.organizations.resolve_project(project_id).await?;
+    let (project, organization) = state
+        .organizations
+        .resolve_project(&ByRef::parse(&reference))
+        .await?;
 
     Ok(Json(crate::modules::organizations::project_view_for(
         &project,
@@ -227,30 +230,30 @@ pub async fn get_project(
     )))
 }
 
-/// Update a project.
+/// Update a project, by id or slug.
 pub async fn update_project(
     State(state): State<AppState>,
     authorized: Authorized,
-    Path(project_id): Path<Uuid>,
+    Path(reference): Path<String>,
     Json(request): Json<UpdateProjectRequest>,
 ) -> AppResult<Json<ProjectView>> {
     Ok(Json(
         state
             .organizations
-            .update_project(&authorized.actor, project_id, request)
+            .update_project(&authorized.actor, &ByRef::parse(&reference), request)
             .await?,
     ))
 }
 
-/// Archive a project.
+/// Archive a project, by id or slug.
 pub async fn archive_project(
     State(state): State<AppState>,
     authorized: Authorized,
-    Path(project_id): Path<Uuid>,
+    Path(reference): Path<String>,
 ) -> AppResult<StatusCode> {
     state
         .organizations
-        .archive_project(&authorized.actor, project_id)
+        .archive_project(&authorized.actor, &ByRef::parse(&reference))
         .await?;
 
     Ok(StatusCode::NO_CONTENT)

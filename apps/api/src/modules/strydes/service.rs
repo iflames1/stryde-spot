@@ -423,7 +423,7 @@ impl StrydeService {
     pub async fn create(
         &self,
         actor: &Actor,
-        project_id: Uuid,
+        reference: &organizations::ByRef,
         request: CreateStrydeRequest,
     ) -> AppResult<StrydeViewFull> {
         let user_id = require_user(actor)?;
@@ -431,7 +431,7 @@ impl StrydeService {
         let mut tx = self.db.begin().await?;
 
         let (project, organization) =
-            organizations::repo::load_project_with_org(&mut tx, project_id).await?;
+            organizations::repo::load_project_with_org(&mut tx, reference).await?;
 
         let context = organizations::authz_context(&mut tx, actor, organization.id).await?;
         crate::authz::policy::authorize(
@@ -447,7 +447,7 @@ impl StrydeService {
             &mut tx,
             ids::new_id(),
             &NewStryde {
-                project_id,
+                project_id: project.id,
                 created_by: user_id,
                 ..validated.into_new_stryde()
             },
@@ -476,7 +476,7 @@ impl StrydeService {
             &stryde,
             actor,
             serde_json::json!({
-                "project_id": project_id,
+                "project_id": project.id,
                 "kind": stryde.kind.as_str(),
             }),
         )
@@ -1069,10 +1069,18 @@ impl StrydeService {
     }
 
     /// A project's work, for its page.
-    pub async fn for_project(&self, project_id: Uuid, limit: i64) -> AppResult<Vec<StrydeSummary>> {
+    pub async fn for_project(
+        &self,
+        reference: &organizations::ByRef,
+        limit: i64,
+    ) -> AppResult<Vec<StrydeSummary>> {
         let mut conn = self.db.acquire().await?;
 
-        let rows = repo::list_for_project(&mut conn, project_id, repo::BROWSABLE, limit).await?;
+        let project = organizations::repo::find_project_by_ref(&mut conn, reference)
+            .await?
+            .ok_or_else(|| AppError::not_found("No such project."))?;
+
+        let rows = repo::list_for_project(&mut conn, project.id, repo::BROWSABLE, limit).await?;
 
         Ok(rows
             .iter()
