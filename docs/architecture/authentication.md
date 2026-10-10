@@ -66,6 +66,12 @@ Authorization-code flow with PKCE, implemented server-side. The web app never se
 
 `provider_subject` (`sub`) is the identity key, never the email. A user changing their Google email must not become a different account.
 
+### Configuring a Google client
+
+`GOOGLE_REDIRECT_URI` must be registered on the client **byte for byte** as an authorized redirect URI, or Google refuses the request before it ever reaches the API with `Error 400: redirect_uri_mismatch`. There is no way for the API to catch this, because the rejection happens on Google's consent screen and not in our callback. Locally the value is `http://localhost:8080/api/v1/auth/google/callback`; any deployment needs its own public equivalent added to the same client.
+
+`http://localhost` is exempt from Google's HTTPS requirement for redirect URIs, but no other host is, so a staging or production origin must be HTTPS and must be listed explicitly.
+
 ## Wallet authentication
 
 Sign-In With Ethereum (EIP-4361) message, signature verified in Rust.
