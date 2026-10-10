@@ -6,6 +6,7 @@ import { ArrowLeft, Check, Plus, X } from "lucide-react"
 import {
     verification,
     type ConditionOption,
+    type PreviewedCondition,
     type RequirementView,
 } from "@/lib/api"
 import { Button } from "@/components/ui/button"
@@ -35,6 +36,18 @@ export type DraftCondition = {
     provider: string
     method: string
     params: Record<string, unknown>
+    /**
+     * The sentence the API wrote for these values, captured when the condition
+     * was saved.
+     *
+     * Held rather than re-derived. The API normalises what it is given, so
+     * "a post containing #a #b" typed as one string becomes a list, and any
+     * local reimplementation of that rule is a second definition of it. That is
+     * not hypothetical: the row here used to rebuild the sentence itself, and
+     * showed "the words you set" for a condition whose values were set, because
+     * it only understood the normalised shape and not the typed one.
+     */
+    summary?: string
 }
 
 export type Policy = "all" | "any"
@@ -250,7 +263,9 @@ function ConditionRow({
 
             <div className="min-w-0 flex-1">
                 <p className="text-sm leading-relaxed">
-                    {option ? describe(option, condition) : "This condition"}
+                    {condition.summary ??
+                        option?.label ??
+                        "This condition"}
                 </p>
                 <p className="mt-0.5 text-xs text-muted-foreground">
                     {option?.automatic
@@ -335,9 +350,16 @@ function ConditionDialog({
         example: catalog.find((entry) => entry.group === candidate),
     })).filter((entry) => entry.example !== undefined)
 
+    const previewed = useConditionPreview(working)
+
     const incomplete = (option?.fields ?? []).filter(
         (field) => field.required && !isFilled(working.params[field.name])
     )
+
+    // Saving waits for the API to have understood the values. Otherwise a
+    // condition could be listed with no sentence, and the creator would have no
+    // way to tell a value the API rejected from one it accepted.
+    const ready = incomplete.length === 0 && previewed?.valid === true
 
     function chooseSource(chosen: string) {
         const first = catalog.find((candidate) => candidate.group === chosen)
@@ -467,7 +489,7 @@ function ConditionDialog({
                             </p>
                         )}
 
-                        <PreviewLine condition={working} />
+                        <PreviewLine previewed={previewed} />
 
                         {option.fields.length > 0 ? (
                             <Button
@@ -491,8 +513,13 @@ function ConditionDialog({
                     {step === "configure" ? (
                         <Button
                             type="button"
-                            disabled={incomplete.length > 0}
-                            onClick={() => onSave(working)}
+                            disabled={!ready}
+                            onClick={() =>
+                                onSave({
+                                    ...working,
+                                    summary: previewed?.summary,
+                                })
+                            }
                         >
                             <Check aria-hidden className="size-4" />
                             {position === null ? "Add condition" : "Save"}
@@ -505,15 +532,14 @@ function ConditionDialog({
 }
 
 /**
- * The condition as a contributor will read it.
+ * The API's own sentence for a condition being written.
  *
- * Asked of the API while the creator types, so the sentence is the real one with
- * their own values in it: a post containing "@stackswars", not "the words you
- * set". The request is debounced, because a round trip per keystroke would be
- * wasteful, and the previous answer is held while the next is in flight so the
- * line does not flicker.
+ * Debounced, because a round trip per keystroke would be wasteful, and the
+ * previous answer is held while the next is in flight so the line does not
+ * flicker as somebody types. The result also decides whether saving is allowed,
+ * so a condition cannot be added before the API has understood it.
  */
-function PreviewLine({ condition }: { condition: DraftCondition }) {
+function useConditionPreview(condition: DraftCondition) {
     const [settled, setSettled] = useState<DraftCondition>(condition)
 
     useEffect(() => {
@@ -541,8 +567,15 @@ function PreviewLine({ condition }: { condition: DraftCondition }) {
         retry: false,
     })
 
-    const previewed = data?.data[0]
+    return data?.data[0]
+}
 
+/** The sentence, as the creator will see it and the contributor later will. */
+function PreviewLine({
+    previewed,
+}: {
+    previewed: PreviewedCondition | undefined
+}) {
     if (!previewed) return null
 
     return (
@@ -700,70 +733,6 @@ function PolicyButton({
             </span>
         </button>
     )
-}
-
-/**
- * One condition, in words.
- *
- * Used to list a condition in the form, before the Stryde exists and so before
- * the API has anything to summarise. It mirrors the API's wording for the fields
- * this form can set, and the moment the condition is saved the dialog has already
- * shown the API's own sentence, so the two are checked against each other as the
- * creator writes.
- */
-function describe(option: ConditionOption, condition: DraftCondition): string {
-    const text = (name: string) => {
-        const value = condition.params[name]
-        return typeof value === "string" && value.trim() !== ""
-            ? value
-            : undefined
-    }
-
-    switch (`${option.provider}/${option.method}`) {
-        case "github/pr_merged": {
-            const repo = text("repository") ?? "a repository"
-            const branch = text("base_branch")
-            return `Open a pull request in ${repo}${
-                branch ? ` against ${branch}` : ""
-            }, and have it merged.`
-        }
-        case "github/pr_opened":
-            return `Open a pull request in ${text("repository") ?? "a repository"}.`
-        case "github/issue_opened":
-            return `Open an issue in ${text("repository") ?? "a repository"}.`
-        case "github/pr_reviewed":
-            return `Review a pull request in ${text("repository") ?? "a repository"}.`
-        case "x/post_created": {
-            const words = condition.params.must_contain
-            const list =
-                Array.isArray(words) && words.length > 0
-                    ? words.map((word) => `"${String(word)}"`).join(" and ")
-                    : "the words you set"
-            const hours = condition.params.within_hours
-            return `Publish a post containing ${list}${
-                typeof hours === "number" ? ` within ${hours} hours` : ""
-            }.`
-        }
-        case "x/account_interaction": {
-            const verb =
-                condition.params.interaction === "like"
-                    ? "Like"
-                    : condition.params.interaction === "repost"
-                      ? "Repost"
-                      : "Like or repost"
-            return `${verb} ${text("post_url") ?? "the post you name"}.`
-        }
-        case "x/mentions_account":
-            return `Publish a post mentioning @${text("handle") ?? "you"}.`
-        case "human/manual_approval": {
-            const expectation = text("expectation")
-            return expectation
-                ? `You check this yourself: ${expectation}`
-                : "You check this yourself."
-        }
-        default:
-            return option.label
-    }
 }
 
 /** The requirement rows these conditions become. */
