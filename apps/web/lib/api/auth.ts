@@ -25,6 +25,10 @@ export const auth = {
     verifyEmail: (token: string) =>
         api.post<OwnProfile>("/api/v1/auth/verify-email", { token }),
 
+    /** Ask for another confirmation link. Always accepted. */
+    resendVerification: (email: string) =>
+        api.post<void>("/api/v1/auth/verify-email/resend", { email }),
+
     login: (email: string, password: string) =>
         api.post<SessionResponse>("/api/v1/auth/login", { email, password }),
 
