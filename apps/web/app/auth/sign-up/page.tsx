@@ -13,7 +13,7 @@ export default function SignUpPage() {
     return (
         <AuthShell
             title="Create an account"
-            description="No wallet needed. You can add one later if you take on paid work."
+            description="With your email, Google, or a wallet."
             footer={
                 <>
                     Already have one?{" "}

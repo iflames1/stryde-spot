@@ -83,7 +83,7 @@ export function DiscoveryView() {
                     />
                 ) : (
                     <EmptyState
-                        title="No work is open right now"
+                        title="No Strydes are open yet"
                         description="When a project publishes a Stryde it will appear here."
                     />
                 )

@@ -904,6 +904,51 @@ async fn the_timeline_records_what_happened() {
     }
 }
 
+/// Regression: signing up with a wallet returned a 500.
+///
+/// The insert wrote the address into `provider_subject`, but the shape constraint
+/// requires it to be null for a wallet identity — the address lives on the wallet
+/// row and `wallet_id` is the link, so the second copy was both redundant and
+/// refused. Nothing caught it because no test had ever created a wallet identity,
+/// only a wallet.
+#[tokio::test]
+async fn a_wallet_can_be_recorded_as_a_way_in() {
+    let pool = pool().await;
+    let user = create_user(&pool, "wallet-identity").await;
+
+    let mut conn = pool.acquire().await.expect("a connection");
+    let address = unique_address();
+
+    let wallet = stryde_api::modules::wallets::repo::insert(
+        &mut conn,
+        ids::new_id(),
+        user,
+        968,
+        &address,
+        None,
+        true,
+    )
+    .await
+    .expect("a wallet");
+
+    let identity = auth_repo::insert_wallet_identity(&mut conn, ids::new_id(), user, wallet.id)
+        .await
+        .expect("a wallet identity must satisfy `auth_identities_shape_valid`");
+
+    assert_eq!(identity.provider, IdentityProvider::Wallet);
+    assert_eq!(identity.wallet_id, Some(wallet.id));
+    assert!(
+        identity.provider_subject.is_none(),
+        "the address belongs on the wallet, not duplicated onto the identity"
+    );
+
+    // And the same wallet cannot be a way in twice.
+    let duplicate =
+        auth_repo::insert_wallet_identity(&mut conn, ids::new_id(), user, wallet.id).await;
+
+    assert!(duplicate.is_err(), "one wallet, one identity");
+}
+
 /// The identity rules the engine leans on.
 #[tokio::test]
 async fn a_wallet_address_cannot_be_claimed_twice() {

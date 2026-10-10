@@ -17,7 +17,7 @@ import { ThemeToggle } from "./theme-toggle"
 import { MobileNav } from "./mobile-nav"
 
 const NAVIGATION = [
-    { href: "/strydes", label: "Work" },
+    { href: "/strydes", label: "Strydes" },
     { href: "/projects", label: "Projects" },
 ]
 

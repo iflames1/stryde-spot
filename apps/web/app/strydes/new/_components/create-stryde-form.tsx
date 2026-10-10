@@ -7,6 +7,7 @@ import { toast } from "sonner"
 import { ApiError, projects, strydes, type CreateStrydeInput } from "@/lib/api"
 import { useAuthToken } from "@/stores/auth-store"
 import { SUPPORTED_CHAINS } from "@/lib/chains"
+import { useMyOrganizations } from "@/lib/queries/organizations"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -70,17 +71,9 @@ export function CreateStrydeForm() {
     const [policy, setPolicy] = useState<Policy>("all")
 
     // Every project the viewer can administer, gathered from the organizations
-    // they belong to.
-    const { data: organizations } = useQuery({
-        queryKey: ["organizations", "mine"],
-        queryFn: async () => {
-            const response = await (
-                await import("@/lib/api")
-            ).organizations.mine(token ?? "")
-            return response.data
-        },
-        enabled: token !== null,
-    })
+    // they belong to. The hook is shared with the organizations page so the two
+    // cannot cache different shapes under one key.
+    const { data: organizations } = useMyOrganizations()
 
     const { data: projectList } = useQuery({
         queryKey: ["projects", "for-create", organizations?.map((o) => o.id)],
@@ -118,7 +111,7 @@ export function CreateStrydeForm() {
         return (
             <EmptyState
                 title="No project yet"
-                description="Work is published under a project. Create an organization and a project, then post work against it."
+                description="A Stryde is published against a project, and a project belongs to an organization. Create both, then come back."
                 action={
                     <ButtonLink href="/dashboard/organizations">
                         Create a project

@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import { ThemeProvider as NextThemesProvider, useTheme } from "next-themes"
+import { setWalletTheme } from "@/lib/wallet/config"
 
 function ThemeProvider({
     children,
@@ -16,9 +17,27 @@ function ThemeProvider({
             {...props}
         >
             <ThemeHotkey />
+            <WalletTheme />
             {children}
         </NextThemesProvider>
     )
+}
+
+/**
+ * Keeps the wallet modal on the same side of light and dark as the page.
+ *
+ * The modal is a separate surface rendered outside the app's tree, so it does
+ * not inherit the theme class. Without this, toggling the theme would leave the
+ * wallet modal looking like a window from a different product.
+ */
+function WalletTheme() {
+    const { resolvedTheme } = useTheme()
+
+    React.useEffect(() => {
+        setWalletTheme(resolvedTheme === "dark" ? "dark" : "light")
+    }, [resolvedTheme])
+
+    return null
 }
 
 function isTypingTarget(target: EventTarget | null) {

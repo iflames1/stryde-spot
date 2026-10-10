@@ -68,8 +68,7 @@ export function SignUpForm() {
                     >
                         sign in
                     </Link>{" "}
-                    straight away. Confirming the address is what lets you
-                    publish work.
+                    straight away. Confirming the address unlocks publishing.
                 </p>
             </div>
         )
@@ -100,7 +99,7 @@ export function SignUpForm() {
                         </p>
                     ) : (
                         <p className="text-xs text-muted-foreground">
-                            How you appear on work you take on.
+                            How you appear on Strydes you take on.
                         </p>
                     )}
                 </div>
@@ -166,10 +165,6 @@ export function SignUpForm() {
                 <WalletSignIn purpose="sign_in" />
             </div>
 
-            <p className="text-xs text-muted-foreground">
-                Signing up with a wallet creates an account owned by that
-                address. You can add an email later.
-            </p>
         </div>
     )
 }

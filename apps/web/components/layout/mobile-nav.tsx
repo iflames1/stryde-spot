@@ -19,13 +19,13 @@ import { ThemeToggle } from "./theme-toggle"
 
 /** The same destinations the desktop nav has, plus the ones that did not fit. */
 const NAVIGATION = [
-    { href: "/strydes", label: "Find work" },
+    { href: "/strydes", label: "Find Strydes" },
     { href: "/projects", label: "Projects" },
 ]
 
 const ACCOUNT = [
     { href: "/dashboard", label: "Dashboard" },
-    { href: "/strydes/new", label: "Post work" },
+    { href: "/strydes/new", label: "Post a Stryde" },
     { href: "/dashboard/settings", label: "Settings" },
 ]
 

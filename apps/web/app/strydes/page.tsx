@@ -2,9 +2,9 @@ import type { Metadata } from "next"
 import { DiscoveryView } from "./_components/discovery-view"
 
 export const metadata: Metadata = {
-    title: "Find work",
+    title: "Find Strydes",
     description:
-        "Browse open work across every project on StrydeSpot. Filter by type, reward and deadline. No account needed to look.",
+        "Open Strydes from every project on StrydeSpot. Filter by type, reward and deadline.",
 }
 
 export default function StrydesPage() {
@@ -12,10 +12,10 @@ export default function StrydesPage() {
         <div className="mx-auto max-w-6xl px-4 py-12">
             <header className="mb-8 max-w-2xl">
                 <h1 className="text-3xl font-semibold tracking-[-0.02em]">
-                    Find work
+                    Find Strydes
                 </h1>
                 <p className="mt-1.5 text-sm text-muted-foreground">
-                    Open work from every project on the network.
+                    Open Strydes from every project on the network.
                 </p>
             </header>
 

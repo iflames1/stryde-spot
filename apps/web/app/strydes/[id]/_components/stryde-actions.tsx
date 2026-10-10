@@ -90,7 +90,7 @@ export function StrydeActions({
     if (stryde.viewer.is_assignee) {
         return (
             <div className="flex flex-wrap items-center gap-2 rounded-sm border border-border bg-primary/5 px-4 py-3">
-                <p className="mr-auto text-sm">This work is yours.</p>
+                <p className="mr-auto text-sm">This Stryde is yours.</p>
 
                 {/* Absent while a revision is under review: one may wait at a
                     time, so the button would only produce a refusal. */}
@@ -129,7 +129,7 @@ export function StrydeActions({
                     trigger="claim"
                     token={token}
                     variant="default"
-                    label="Claim this work"
+                    label="Claim this Stryde"
                 />
             ) : null}
 
