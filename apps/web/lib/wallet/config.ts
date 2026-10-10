@@ -9,9 +9,9 @@
  * way to sign a message.
  */
 
-import { createConfig, http } from "wagmi"
+import { WagmiAdapter } from "@reown/appkit-adapter-wagmi"
+import { createAppKit } from "@reown/appkit/react"
 import { mainnet } from "wagmi/chains"
-import { walletConnect, injected } from "wagmi/connectors"
 import { BOT_MAINNET, BOT_TESTNET } from "@/lib/chains"
 import { walletConnectEnabled, walletConnectProjectId } from "@/lib/config"
 
@@ -61,43 +61,106 @@ export const walletChains = [botTestnet, botMainnet, mainnet] as const
 const projectId = walletConnectProjectId()
 
 /**
- * Connectors, most specific first.
+ * Wallet connection goes through Reown AppKit, which is WalletConnect's own
+ * wallet-selection experience.
  *
- * WalletConnect is only offered when a project id is configured. A connector
- * that appears in the list and then fails is worse than one that is absent, so
- * the absence is what tells the wallet sheet to explain itself.
+ * The previous version listed whatever wagmi could find and drew its own buttons,
+ * which meant an injected-wallet list with no QR, no mobile wallets, and no way to
+ * connect a wallet that is not installed in this browser. AppKit provides one
+ * modal containing all of it: installed extensions, the WalletConnect QR, and the
+ * mobile ecosystem behind it.
+ *
+ * It is initialized only when a project id is configured. AppKit's modal is
+ * served from Reown, so without a project id it would open an empty frame; the
+ * interface offers the injected connectors directly in that case instead, and the
+ * account sheet says which mode it is in.
  */
-const connectors = [
-    injected({ shimDisconnect: true }),
-    ...(projectId !== undefined
-        ? [
-              walletConnect({
-                  projectId,
-                  showQrModal: true,
-                  metadata: {
-                      name: "StrydeSpot",
-                      description: "Where ecosystem work gets done.",
-                      url:
-                          typeof window !== "undefined"
-                              ? window.location.origin
-                              : "https://strydespot.io",
-                      icons: [],
-                  },
-              }),
-          ]
-        : []),
-]
+const metadata = {
+    name: "StrydeSpot",
+    description: "Where BOT Chain ecosystem work gets done.",
+    url:
+        typeof window !== "undefined"
+            ? window.location.origin
+            : "https://strydespot.io",
+    icons: [],
+}
 
-export const wagmiConfig = createConfig({
-    chains: walletChains,
-    connectors,
-    transports: {
-        [botTestnet.id]: http(BOT_TESTNET.rpcUrl),
-        [botMainnet.id]: http(BOT_MAINNET.rpcUrl),
-        [mainnet.id]: http(),
-    },
+const adapter = new WagmiAdapter({
+    networks: [...walletChains],
+    projectId: projectId ?? "",
     ssr: true,
 })
 
+export const wagmiConfig = adapter.wagmiConfig
+
+let appKit: ReturnType<typeof createAppKit> | undefined
+
+if (projectId !== undefined && typeof window !== "undefined") {
+    appKit = createAppKit({
+        adapters: [adapter],
+        networks: [...walletChains],
+        projectId,
+        metadata,
+        // The modal is the whole point of using it; the rest of Reown's feature
+        // set is a product we are not selling.
+        features: { analytics: false, email: false, socials: false },
+        // Base Account is aliased away in `next.config.ts`, so the connector is
+        // disabled here rather than left in a state where it would fail on use.
+        enableBaseAccount: false,
+        themeMode: currentThemeMode(),
+        themeVariables: { "--w3m-border-radius-master": "4px" },
+    })
+}
+
+/**
+ * Whether the AppKit modal is usable on this deployment.
+ *
+ * False on the server and false without a project id, in both of which cases
+ * there is no modal to open and the interface falls back to the injected
+ * connectors.
+ */
+export function appKitAvailable(): boolean {
+    return appKit !== undefined
+}
+
+/** Opens WalletConnect's wallet-selection modal. Returns false if unavailable. */
+export function openWalletModal(): boolean {
+    if (!appKit) return false
+
+    void appKit.open()
+    return true
+}
+
+/**
+ * Closes WalletConnect's modal.
+ *
+ * Called once a wallet is connected and the signature is under way: the choice
+ * has been made, and leaving the chooser open over the page while the wallet
+ * asks for approval reads as two competing prompts.
+ */
+export function closeWalletModal(): void {
+    void appKit?.close()
+}
+
+/** Matches the wallet modal to the app's theme. */
+export function setWalletTheme(mode: "light" | "dark"): void {
+    appKit?.setThemeMode(mode)
+}
+
 /** Whether WalletConnect can be offered at all on this deployment. */
 export const hasWalletConnect = walletConnectEnabled()
+
+/**
+ * The app's current theme, as AppKit wants it.
+ *
+ * next-themes writes the theme onto `<html>` before hydration, so by the time
+ * this module runs the class is already there. Reading it keeps the wallet modal
+ * on the same side of light and dark as the page it opened over.
+ */
+function currentThemeMode(): "light" | "dark" {
+    if (typeof document === "undefined") return "light"
+
+    return document.documentElement.classList.contains("dark")
+        ? "dark"
+        : "light"
+}
