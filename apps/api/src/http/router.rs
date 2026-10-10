@@ -173,6 +173,7 @@ fn auth_routes() -> Router<AppState> {
     Router::new()
         .route("/auth/register", post(auth::register))
         .route("/auth/verify-email", post(auth::verify_email))
+        .route("/auth/verify-email/resend", post(auth::resend_verification))
         .route("/auth/login", post(auth::login))
         .route("/auth/refresh", post(auth::refresh))
         .route("/auth/logout", post(auth::logout))
@@ -384,6 +385,7 @@ async fn list_chains() -> impl IntoResponse {
         crate::modules::users::http::get_profile,
         crate::modules::auth::http::register,
         crate::modules::auth::http::verify_email,
+        crate::modules::auth::http::resend_verification,
         crate::modules::auth::http::login,
         crate::modules::auth::http::wallet_challenge,
     ),

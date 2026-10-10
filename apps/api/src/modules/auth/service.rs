@@ -991,6 +991,42 @@ impl AuthService {
             .collect())
     }
 
+    /// Send a confirmation link again.
+    ///
+    /// The screen that offers this is the one somebody sits on while they open
+    /// their mail, so the case it exists for is "the message never arrived".
+    /// Like the reset request it always reports success: answering differently
+    /// for an unknown address would turn it into a way to find out who has an
+    /// account. An address that is already confirmed gets nothing, because a
+    /// second confirmation would be confusing rather than helpful.
+    pub async fn resend_verification(&self, email: &str) -> AppResult<()> {
+        let Ok(email) = crate::modules::users::domain::normalize_email(email) else {
+            return Ok(());
+        };
+
+        let mut tx = self.db.begin().await?;
+
+        let user = match users_repo::find_by_email(&mut tx, &email).await? {
+            Some(user) => user,
+            None => {
+                tx.rollback().await?;
+                return Ok(());
+            }
+        };
+
+        if user.email_is_verified() || !user.is_active() {
+            tx.rollback().await?;
+            return Ok(());
+        }
+
+        self.send_verification_email(&mut tx, &user, VerificationTokenPurpose::EmailVerification)
+            .await?;
+
+        tx.commit().await?;
+
+        Ok(())
+    }
+
     /// Ask for a password reset link.
     ///
     /// Always reports success. Revealing that an address has no account would
