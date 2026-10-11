@@ -56,3 +56,27 @@ export function useOrganizationProjects(organizationId: string | undefined) {
         enabled: organizationId !== undefined,
     })
 }
+
+/**
+ * One organization, as the current session sees it.
+ *
+ * The session is part of the cache key, and that is the whole point. Without it
+ * the first request wins for everybody: a page loaded signed out caches
+ * `viewer_role: null`, and a signed-in viewer then reads that cached answer,
+ * concludes they are not a member, and is never offered the controls they are
+ * entitled to. Which is exactly how the New Stryde action went missing on a
+ * project page while working on the organization page beside it, where the
+ * organization had been fetched after signing in.
+ *
+ * Keyed by presence rather than by the token itself, because the token rotates
+ * and a key that changed with it would refetch on every refresh.
+ */
+export function useOrganization(reference: string | undefined) {
+    const token = useAuthToken()
+
+    return useQuery({
+        queryKey: ["organization", reference, token !== null],
+        queryFn: () => organizations.get(reference!, { token }),
+        enabled: reference !== undefined,
+    })
+}

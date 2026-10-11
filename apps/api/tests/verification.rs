@@ -100,25 +100,24 @@ impl Provider for StubProvider {
     }
 }
 
-/// A project reference, built the way a caller holding a stored id would.
+/// A project address, built from the slugs the fixture created.
 ///
-/// Tests create the project themselves and hold its id. The interface sends
-/// slugs instead. Both have to resolve, which is what these two cover.
+/// A project is named by its organization and its own slug, because the slug is
+/// unique inside an organization and nowhere else.
 #[allow(dead_code)]
-fn project_ref(id: Uuid) -> stryde_api::modules::organizations::ByRef {
-    stryde_api::modules::organizations::ByRef::Id(id)
-}
-
-#[allow(dead_code)]
-fn project_slug_ref(slug: &str) -> stryde_api::modules::organizations::ByRef {
-    stryde_api::modules::organizations::ByRef::Slug(slug.to_string())
+fn project_ref(
+    organization: &str,
+    project: &str,
+) -> stryde_api::modules::organizations::ProjectRef {
+    stryde_api::modules::organizations::ProjectRef::from_paths(organization, project)
 }
 
 struct Fixture {
     pool: PgPool,
     owner: Uuid,
     contributor: Uuid,
-    project_id: Uuid,
+    organization_slug: String,
+    project_slug: String,
 }
 
 impl Fixture {
@@ -137,7 +136,6 @@ impl Fixture {
                 &owner_actor,
                 CreateOrganizationRequest {
                     name: format!("Verify Org {suffix}"),
-                    slug: Some(format!("verify-org-{suffix}")),
                     description: None,
                 },
                 &actor_user(&pool, owner).await,
@@ -151,7 +149,6 @@ impl Fixture {
                 &stryde_api::modules::organizations::ByRef::Id(organization.id),
                 CreateProjectRequest {
                     name: "Apollo".to_string(),
-                    slug: Some(format!("apollo-{suffix}")),
                     summary: None,
                     description: None,
                     visibility: Visibility::Public,
@@ -164,7 +161,8 @@ impl Fixture {
             pool,
             owner,
             contributor,
-            project_id: project.id,
+            organization_slug: organization.slug.clone(),
+            project_slug: project.slug.clone(),
         }
     }
 
@@ -256,7 +254,7 @@ impl Fixture {
         let draft = strydes
             .create(
                 &self.owner(),
-                &project_ref(self.project_id),
+                &project_ref(&self.organization_slug, &self.project_slug),
                 CreateStrydeRequest {
                     title: "Merge a pull request".to_string(),
                     summary: None,
@@ -801,7 +799,7 @@ async fn a_policy_of_any_is_satisfied_by_one_condition_among_several() {
     let draft = strydes
         .create(
             &fixture.owner(),
-            &project_ref(fixture.project_id),
+            &project_ref(&fixture.organization_slug, &fixture.project_slug),
             CreateStrydeRequest {
                 title: "Either of two things".to_string(),
                 summary: None,

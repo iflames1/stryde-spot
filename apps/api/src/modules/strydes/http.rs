@@ -10,7 +10,7 @@ use crate::http::AppState;
 use crate::http::extract::{Authorized, MaybeActor};
 use crate::modules::applications::{AppliedWith, service::ApplicationService};
 use crate::modules::assignments::service::HeldWork;
-use crate::modules::organizations::ByRef;
+use crate::modules::organizations::ProjectRef;
 use crate::modules::strydes::service::{
     CreateStrydeRequest, RequirementView, SearchQuery, StrydePage, StrydeViewFull,
     TransitionRequest, UpdateStrydeRequest,
@@ -73,8 +73,12 @@ pub struct DecisionRequest {
 /// Create a draft Stryde in a project.
 #[utoipa::path(
     post,
-    path = "/api/v1/projects/{project}/strydes",
+    path = "/api/v1/organizations/{organization}/projects/{project}/strydes",
     tag = "strydes",
+    params(
+        ("organization" = String, Path, description = "The organization's slug"),
+        ("project" = String, Path, description = "The project's slug, unique inside the organization"),
+    ),
     request_body = CreateStrydeRequest,
     responses(
         (status = 201, description = "Draft created", body = StrydeViewFull),
@@ -85,12 +89,16 @@ pub struct DecisionRequest {
 pub async fn create(
     State(state): State<AppState>,
     authorized: Authorized,
-    Path(reference): Path<String>,
+    Path((organization, project)): Path<(String, String)>,
     Json(request): Json<CreateStrydeRequest>,
 ) -> AppResult<(StatusCode, Json<StrydeViewFull>)> {
     let view = state
         .strydes
-        .create(&authorized.actor, &ByRef::parse(&reference), request)
+        .create(
+            &authorized.actor,
+            &ProjectRef::from_paths(&organization, &project),
+            request,
+        )
         .await?;
 
     Ok((StatusCode::CREATED, Json(view)))
@@ -116,13 +124,27 @@ pub async fn search(
     Ok(Json(state.strydes.search(&actor, query).await?))
 }
 
-/// One Stryde.
+/// One Stryde, by its short path.
+///
+/// Public, like discovery: reading a published Stryde should not need an account.
+/// What a draft or an unlisted Stryde holds back is decided after the row is
+/// loaded, not by whether a token was sent.
+#[utoipa::path(
+    get,
+    path = "/api/v1/strydes/{reference}",
+    tag = "strydes",
+    params(("reference" = String, Path, description = "The Stryde's short path")),
+    responses(
+        (status = 200, description = "The Stryde", body = StrydeViewFull),
+        (status = 404, description = "No such Stryde, or not visible to the caller", body = crate::error::ProblemDetails),
+    ),
+)]
 pub async fn get(
     State(state): State<AppState>,
     MaybeActor(actor): MaybeActor,
-    Path(stryde_id): Path<Uuid>,
+    Path(reference): Path<String>,
 ) -> AppResult<Json<StrydeViewFull>> {
-    Ok(Json(state.strydes.view_visible(&actor, stryde_id).await?))
+    Ok(Json(state.strydes.view_by_path(&actor, &reference).await?))
 }
 
 /// Edit a draft.
@@ -395,14 +417,14 @@ pub async fn abandon_work(
     ))
 }
 
-/// A project's published work, by id or slug.
+/// A project's published work.
 pub async fn for_project(
     State(state): State<AppState>,
-    Path(reference): Path<String>,
+    Path((organization, project)): Path<(String, String)>,
 ) -> AppResult<Json<serde_json::Value>> {
     let data = state
         .strydes
-        .for_project(&ByRef::parse(&reference), 50)
+        .for_project(&ProjectRef::from_paths(&organization, &project), 50)
         .await?;
 
     Ok(Json(serde_json::json!({ "data": data })))

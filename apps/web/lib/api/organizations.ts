@@ -98,15 +98,20 @@ export const projects = {
         }>(`/api/v1/projects${buildQuery(query ?? {})}`),
 
     /**
-     * One project, by slug or id.
+     * One project, addressed as `/o/{organization}/{project}`.
      *
-     * The slug is what callers should pass: it is unique across the network, so
-     * it identifies exactly one project without needing its organization as
-     * well, and it reads as itself in a URL.
+     * The organization is part of the address because a project's slug is only
+     * unique inside it: two organizations may both run a project called
+     * "Wallet". Reads take the pair, writes take the id that the read returns,
+     * so a caller never has to compose an address to change something.
      */
-    get: (reference: string) =>
+    get: (
+        reference: { organization: string; project: string },
+        options?: { token?: string | null }
+    ) =>
         api.get<ProjectView>(
-            `/api/v1/projects/${encodeURIComponent(reference)}`
+            `/api/v1/organizations/${encodeURIComponent(reference.organization)}/projects/${encodeURIComponent(reference.project)}`,
+            options
         ),
 
     create: (
@@ -121,9 +126,8 @@ export const projects = {
         ),
 
     update: (
-        reference: string,
+        reference: { organization: string; project: string },
         input: {
-            name?: string
             summary?: string
             description?: string
             visibility?: Visibility
@@ -131,20 +135,19 @@ export const projects = {
         token: string
     ) =>
         api.patch<ProjectView>(
-            `/api/v1/projects/${encodeURIComponent(reference)}`,
+            `/api/v1/organizations/${encodeURIComponent(reference.organization)}/projects/${encodeURIComponent(reference.project)}`,
             input,
             { token }
         ),
 
-    archive: (reference: string, token: string) =>
-        api.post<void>(
-            `/api/v1/projects/${encodeURIComponent(reference)}/archive`,
-            {},
+    archive: (reference: { organization: string; project: string }, token: string) =>
+        api.delete<void>(
+            `/api/v1/organizations/${encodeURIComponent(reference.organization)}/projects/${encodeURIComponent(reference.project)}`,
             { token }
         ),
 
-    strydes: (reference: string) =>
+    strydes: (reference: { organization: string; project: string }) =>
         api.get<{ data: import("./types").StrydeSummary[] }>(
-            `/api/v1/projects/${encodeURIComponent(reference)}/strydes`
+            `/api/v1/organizations/${encodeURIComponent(reference.organization)}/projects/${encodeURIComponent(reference.project)}/strydes`
         ),
 }

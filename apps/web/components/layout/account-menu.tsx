@@ -91,18 +91,18 @@ export function AccountMenu({ user }: { user: OwnProfile }) {
 
                 <DropdownMenuSeparator />
 
-                <DropdownMenuItem render={<Link href="/dashboard" />}>
+                <DropdownMenuItem render={<Link href="/me" />}>
                     Your Strydes
                 </DropdownMenuItem>
                 <DropdownMenuItem render={<Link href={`/u/${user.handle}`} />}>
                     Your profile
                 </DropdownMenuItem>
                 <DropdownMenuItem
-                    render={<Link href="/dashboard/organizations" />}
+                    render={<Link href="/organizations" />}
                 >
                     Organizations
                 </DropdownMenuItem>
-                <DropdownMenuItem render={<Link href="/dashboard/settings" />}>
+                <DropdownMenuItem render={<Link href="/me/settings" />}>
                     Settings
                 </DropdownMenuItem>
 

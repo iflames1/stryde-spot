@@ -73,18 +73,16 @@ async fn pool() -> PgPool {
 }
 
 /// A fresh set of actors, so tests do not collide in a shared database.
-/// A project reference, built the way a caller holding a stored id would.
+/// A project address, built from the slugs the fixture created.
 ///
-/// Tests create the project themselves and hold its id. The interface sends
-/// slugs instead. Both have to resolve, which is what these two cover.
+/// A project is named by its organization and its own slug, because the slug is
+/// unique inside an organization and nowhere else.
 #[allow(dead_code)]
-fn project_ref(id: Uuid) -> stryde_api::modules::organizations::ByRef {
-    stryde_api::modules::organizations::ByRef::Id(id)
-}
-
-#[allow(dead_code)]
-fn project_slug_ref(slug: &str) -> stryde_api::modules::organizations::ByRef {
-    stryde_api::modules::organizations::ByRef::Slug(slug.to_string())
+fn project_ref(
+    organization: &str,
+    project: &str,
+) -> stryde_api::modules::organizations::ProjectRef {
+    stryde_api::modules::organizations::ProjectRef::from_paths(organization, project)
 }
 
 struct Fixture {
@@ -93,7 +91,9 @@ struct Fixture {
     contributor: Uuid,
     outsider: Uuid,
     organization_id: Uuid,
+    organization_slug: String,
     project_id: Uuid,
+    project_slug: String,
 }
 
 impl Fixture {
@@ -114,7 +114,6 @@ impl Fixture {
                 &owner_actor,
                 CreateOrganizationRequest {
                     name: format!("Test Org {suffix}"),
-                    slug: Some(format!("test-org-{suffix}")),
                     description: None,
                 },
                 &actor_user(&pool, owner).await,
@@ -128,7 +127,6 @@ impl Fixture {
                 &stryde_api::modules::organizations::ByRef::Id(organization.id),
                 CreateProjectRequest {
                     name: "Apollo".to_string(),
-                    slug: Some(format!("apollo-{suffix}")),
                     summary: None,
                     description: None,
                     visibility: stryde_api::domain::Visibility::Public,
@@ -143,7 +141,9 @@ impl Fixture {
             contributor,
             outsider,
             organization_id: organization.id,
+            organization_slug: organization.slug.clone(),
             project_id: project.id,
+            project_slug: project.slug.clone(),
         }
     }
 
@@ -179,7 +179,7 @@ impl Fixture {
         let draft = strydes
             .create(
                 &self.owner(),
-                &project_ref(self.project_id),
+                &project_ref(&self.organization_slug, &self.project_slug),
                 CreateStrydeRequest {
                     title: "Add wallet connect to the app".to_string(),
                     summary: Some("Wire up the standard wallet connection flow".to_string()),
@@ -538,7 +538,7 @@ async fn publishing_requires_a_requirement() {
     let draft = strydes
         .create(
             &fixture.owner(),
-            &project_ref(fixture.project_id),
+            &project_ref(&fixture.organization_slug, &fixture.project_slug),
             CreateStrydeRequest {
                 title: "A Stryde with no requirements".to_string(),
                 summary: None,
@@ -586,7 +586,7 @@ async fn an_unsupported_verification_provider_is_refused_at_creation() {
         .strydes()
         .create(
             &fixture.owner(),
-            &project_ref(fixture.project_id),
+            &project_ref(&fixture.organization_slug, &fixture.project_slug),
             CreateStrydeRequest {
                 title: "A Stryde needing a GitHub check".to_string(),
                 summary: None,
@@ -665,7 +665,7 @@ async fn a_draft_is_not_discoverable() {
     let draft = strydes
         .create(
             &fixture.owner(),
-            &project_ref(fixture.project_id),
+            &project_ref(&fixture.organization_slug, &fixture.project_slug),
             CreateStrydeRequest {
                 title: "An unpublished draft".to_string(),
                 summary: None,
@@ -729,7 +729,7 @@ async fn a_stranger_cannot_read_a_draft() {
     let draft = strydes
         .create(
             &fixture.owner(),
-            &project_ref(fixture.project_id),
+            &project_ref(&fixture.organization_slug, &fixture.project_slug),
             CreateStrydeRequest {
                 title: "An unpublished draft".to_string(),
                 summary: None,
@@ -786,7 +786,7 @@ async fn unlisted_work_is_hidden_from_a_stranger_but_visible_to_the_team() {
     let draft = strydes
         .create(
             &fixture.owner(),
-            &project_ref(fixture.project_id),
+            &project_ref(&fixture.organization_slug, &fixture.project_slug),
             CreateStrydeRequest {
                 title: "Unlisted work for the team".to_string(),
                 summary: None,
@@ -1233,18 +1233,19 @@ async fn a_project_resolves_by_slug_as_well_as_by_id() {
     let fixture = Fixture::new().await;
     let strydes = fixture.strydes();
 
-    let project = stryde_api::modules::organizations::repo::find_project(
-        &mut fixture.pool.acquire().await.expect("a connection"),
-        fixture.project_id,
-    )
-    .await
-    .expect("the project")
-    .expect("which exists");
+    // The organization's slug is part of the address, because the project's own
+    // slug is only unique inside it.
+    let organization_slug: String =
+        sqlx::query_scalar("SELECT slug FROM organizations WHERE id = $1")
+            .bind(fixture.organization_id)
+            .fetch_one(&mut *fixture.pool.acquire().await.expect("a connection"))
+            .await
+            .expect("the organization's slug");
 
     let by_slug = strydes
         .create(
             &fixture.owner(),
-            &project_slug_ref(&project.slug),
+            &project_ref(&organization_slug, "apollo"),
             CreateStrydeRequest {
                 title: "Publish the docs".to_string(),
                 summary: None,
@@ -1295,7 +1296,7 @@ async fn a_project_resolves_by_slug_as_well_as_by_id() {
         .expect("published");
 
     let listed = strydes
-        .for_project(&project_slug_ref(&project.slug), 10)
+        .for_project(&project_ref(&organization_slug, "apollo"), 10)
         .await
         .expect("the project's work");
 
@@ -1324,7 +1325,6 @@ async fn an_organization_cannot_reuse_a_live_name() {
             &owner,
             CreateOrganizationRequest {
                 name: current.name.to_uppercase(),
-                slug: None,
                 description: None,
             },
             &actor_user(&fixture.pool, fixture.owner).await,
@@ -1352,7 +1352,6 @@ async fn a_project_name_is_unique_within_its_organization() {
             &stryde_api::modules::organizations::ByRef::Id(fixture.organization_id),
             CreateProjectRequest {
                 name: "apollo".to_string(),
-                slug: None,
                 summary: None,
                 description: None,
                 visibility: stryde_api::domain::Visibility::Public,
@@ -1370,18 +1369,16 @@ async fn a_project_name_is_unique_within_its_organization() {
 }
 
 #[tokio::test]
-async fn a_project_slug_is_unique_across_the_network() {
+async fn two_organizations_can_run_a_project_of_the_same_name() {
     let fixture = Fixture::new().await;
     let organizations = OrganizationService::new(fixture.pool.clone(), Arc::new(SystemClock));
     let owner = fixture.owner();
 
-    // A different organization, asked for a project whose slug is already taken.
     let other = organizations
         .create(
             &owner,
             CreateOrganizationRequest {
                 name: format!("Second Org {}", unique_suffix()),
-                slug: Some(format!("second-org-{}", unique_suffix())),
                 description: None,
             },
             &actor_user(&fixture.pool, fixture.owner).await,
@@ -1389,35 +1386,110 @@ async fn a_project_slug_is_unique_across_the_network() {
         .await
         .expect("a second organization");
 
-    let project = stryde_api::modules::organizations::repo::find_project(
-        &mut fixture.pool.acquire().await.expect("a connection"),
-        fixture.project_id,
-    )
-    .await
-    .expect("the project")
-    .expect("which exists");
-
-    let created = organizations
+    // The fixture's organization already runs "Apollo".
+    let same_name_elsewhere = organizations
         .create_project(
             &owner,
             &stryde_api::modules::organizations::ByRef::Id(other.id),
             CreateProjectRequest {
-                name: "Wallet".to_string(),
-                slug: Some(project.slug.clone()),
+                name: "Apollo".to_string(),
                 summary: None,
                 description: None,
                 visibility: stryde_api::domain::Visibility::Public,
             },
         )
         .await
-        .expect_err("a slug another project already answers to");
+        .expect("a project of the same name in a different organization");
+
+    assert_eq!(same_name_elsewhere.slug, "apollo");
+    assert_eq!(
+        same_name_elsewhere.organization_id, other.id,
+        "the same name in two organizations is two different projects"
+    );
+
+    // Which is why a project is addressed by its organization as well: the slug
+    // alone names both of them.
+    let mut conn = fixture.pool.acquire().await.expect("a connection");
+    let found = stryde_api::modules::organizations::repo::find_project_by_slug(
+        &mut conn, other.id, "apollo",
+    )
+    .await
+    .expect("a query")
+    .expect("the second organization's Apollo");
+
+    assert_eq!(found.id, same_name_elsewhere.id);
+}
+
+#[tokio::test]
+async fn a_stryde_resolves_by_its_short_path() {
+    let fixture = Fixture::new().await;
+    let strydes = fixture.strydes();
+
+    let stryde_id = fixture.published_stryde().await;
+
+    let by_id = strydes
+        .view_by_id(&fixture.owner(), stryde_id)
+        .await
+        .expect("the Stryde");
 
     assert_eq!(
-        created
-            .field_errors()
-            .first()
-            .map(|error| error.field.as_str()),
-        Some("slug"),
-        "the refusal is about the address, not an internal failure"
+        by_id.path.len(),
+        8,
+        "every Stryde has an eight-character path: {}",
+        by_id.path
     );
+
+    let by_path = strydes
+        .view_by_path(&fixture.owner(), &by_id.path)
+        .await
+        .expect("the same Stryde, by path");
+
+    assert_eq!(by_path.id, stryde_id, "the path names the same Stryde");
+
+    // There is one way to address a Stryde. An id is not it, and neither is a
+    // malformed value.
+    let refused = strydes
+        .view_by_path(&fixture.owner(), &stryde_id.to_string())
+        .await
+        .expect_err("an id is not a path");
+
+    assert_eq!(refused.status(), axum::http::StatusCode::NOT_FOUND);
+
+    let malformed = strydes
+        .view_by_path(&fixture.owner(), "not-a-path-at-all")
+        .await
+        .expect_err("something that is not shaped like a path");
+
+    assert_eq!(malformed.status(), axum::http::StatusCode::NOT_FOUND);
+
+    let invented = strydes
+        .view_by_path(&fixture.owner(), "zzzzzzzz")
+        .await
+        .expect_err("a well-formed path that names nothing");
+
+    assert_eq!(invented.status(), axum::http::StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn two_strydes_never_share_a_path() {
+    let fixture = Fixture::new().await;
+
+    // The index is the guarantee, but a generator that repeated itself would only
+    // surface under load, which is the worst time to find out.
+    let mut paths = std::collections::HashSet::new();
+
+    for _ in 0..12 {
+        let id = fixture.published_stryde().await;
+        let view = fixture
+            .strydes()
+            .view_by_id(&fixture.owner(), id)
+            .await
+            .expect("the Stryde");
+
+        assert!(
+            paths.insert(view.path.clone()),
+            "path {} repeated",
+            view.path
+        );
+    }
 }

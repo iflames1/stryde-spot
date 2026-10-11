@@ -3,9 +3,7 @@ import { Geist_Mono, Manrope, Space_Grotesk } from "next/font/google"
 import { SITE_DESCRIPTION, SITE_NAME, siteOrigin } from "@/lib/seo"
 import { APP_BACKGROUND, APP_BACKGROUND_DARK } from "@/lib/theme"
 import { Providers } from "./providers"
-import { SiteHeader } from "@/components/layout/site-header"
 import { DialogHost } from "@/components/dialogs/dialog-host"
-import { SiteFooter } from "@/components/layout/site-footer"
 import "./globals.css"
 
 /**
@@ -82,20 +80,15 @@ export default function RootLayout({
         >
             <body>
                 <Providers>
-                    {/* `overflow-x: clip` rather than `hidden`: clip does not
-                        create a scroll container, so the sticky header keeps
-                        working. This is what stops a decorative element that
-                        deliberately bleeds past its bounds from scrolling the
-                        whole page sideways. */}
-                    <div className="flex min-h-svh flex-col overflow-x-clip">
-                        <SiteHeader />
-                        <main className="flex-1">{children}</main>
-                        <SiteFooter />
-                        {/* The two dialogs that several screens open. Mounted
-                            once, so a surface that wants them needs no callback
-                            threaded through it. */}
-                        <DialogHost />
-                    </div>
+                    {/* The chrome belongs to the layout a page is in, not to the
+                        root: the public pages and the workspace wear different
+                        headers, and the root is the only place both can be
+                        mounted without nesting one inside the other. */}
+                    {children}
+                    {/* The two dialogs that several screens open, mounted once so
+                        a surface that wants them needs no callback threaded
+                        through it. */}
+                    <DialogHost />
                 </Providers>
             </body>
         </html>

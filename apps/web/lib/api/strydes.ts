@@ -73,10 +73,15 @@ export const strydes = {
             options
         ),
 
+    /** One Stryde, by its short path. */
     get: (
-        id: string,
+        reference: string,
         options?: { token?: string | null; signal?: AbortSignal }
-    ) => api.get<StrydeView>(`/api/v1/strydes/${id}`, options),
+    ) =>
+        api.get<StrydeView>(
+            `/api/v1/strydes/${encodeURIComponent(reference)}`,
+            options
+        ),
 
     requirements: (id: string) =>
         api.get<{ data: RequirementView[] }>(
@@ -92,10 +97,19 @@ export const strydes = {
             options
         ),
 
-    /** Create a draft against a project, named by its slug. */
-    create: (projectReference: string, input: CreateStrydeInput, token: string) =>
+    /**
+     * Create a draft against a project.
+     *
+     * The address is the organization and the project together, because a
+     * project's slug is unique only inside its organization.
+     */
+    create: (
+        reference: { organization: string; project: string },
+        input: CreateStrydeInput,
+        token: string
+    ) =>
         api.post<StrydeView>(
-            `/api/v1/projects/${encodeURIComponent(projectReference)}/strydes`,
+            `/api/v1/organizations/${encodeURIComponent(reference.organization)}/projects/${encodeURIComponent(reference.project)}/strydes`,
             input,
             { token }
         ),

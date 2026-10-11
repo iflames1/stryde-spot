@@ -8,6 +8,7 @@
 
 pub mod domain;
 pub mod http;
+pub mod path;
 pub mod repo;
 pub mod service;
 

@@ -13,7 +13,8 @@ use crate::http::AppState;
 use crate::http::extract::{Authorized, MaybeActor};
 use crate::modules::organizations::{
     AddMemberRequest, ByRef, ChangeRoleRequest, CreateOrganizationRequest, CreateProjectRequest,
-    MemberView, OrganizationView, ProjectView, UpdateOrganizationRequest, UpdateProjectRequest,
+    MemberView, OrganizationView, ProjectRef, ProjectView, UpdateOrganizationRequest,
+    UpdateProjectRequest,
 };
 use crate::platform::pagination::Page;
 
@@ -214,14 +215,18 @@ pub async fn list_projects(
     }))
 }
 
-/// One project, by id or slug.
+/// One project, addressed as `/o/{organization}/{project}`.
+///
+/// The organization is in the path because a project's slug is unique inside its
+/// organization and nowhere else. An id in the project position still resolves,
+/// so a stored reference keeps working.
 pub async fn get_project(
     State(state): State<AppState>,
-    Path(reference): Path<String>,
+    Path((organization, project)): Path<(String, String)>,
 ) -> AppResult<Json<ProjectView>> {
     let (project, organization) = state
         .organizations
-        .resolve_project(&ByRef::parse(&reference))
+        .resolve_project(&ProjectRef::from_paths(&organization, &project))
         .await?;
 
     Ok(Json(crate::modules::organizations::project_view_for(
@@ -230,30 +235,37 @@ pub async fn get_project(
     )))
 }
 
-/// Update a project, by id or slug.
+/// Update a project.
 pub async fn update_project(
     State(state): State<AppState>,
     authorized: Authorized,
-    Path(reference): Path<String>,
+    Path((organization, project)): Path<(String, String)>,
     Json(request): Json<UpdateProjectRequest>,
 ) -> AppResult<Json<ProjectView>> {
     Ok(Json(
         state
             .organizations
-            .update_project(&authorized.actor, &ByRef::parse(&reference), request)
+            .update_project(
+                &authorized.actor,
+                &ProjectRef::from_paths(&organization, &project),
+                request,
+            )
             .await?,
     ))
 }
 
-/// Archive a project, by id or slug.
+/// Archive a project.
 pub async fn archive_project(
     State(state): State<AppState>,
     authorized: Authorized,
-    Path(reference): Path<String>,
+    Path((organization, project)): Path<(String, String)>,
 ) -> AppResult<StatusCode> {
     state
         .organizations
-        .archive_project(&authorized.actor, &ByRef::parse(&reference))
+        .archive_project(
+            &authorized.actor,
+            &ProjectRef::from_paths(&organization, &project),
+        )
         .await?;
 
     Ok(StatusCode::NO_CONTENT)

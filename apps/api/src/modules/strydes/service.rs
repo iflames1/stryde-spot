@@ -37,6 +37,8 @@ use crate::platform::pagination::Page;
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct StrydeViewFull {
     pub id: Uuid,
+    /// The short public address. `/strydes/{path}`.
+    pub path: String,
     pub project_id: Uuid,
     pub project_slug: String,
     pub project_name: String,
@@ -145,6 +147,7 @@ impl StrydeViewFull {
 
         Self {
             id: stryde.id,
+            path: stryde.path.clone(),
             project_id: stryde.project_id,
             project_slug: row.project_slug.clone(),
             project_name: row.project_name.clone(),
@@ -189,6 +192,8 @@ impl StrydeViewFull {
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct StrydeSummary {
     pub id: Uuid,
+    /// The short public address. `/strydes/{path}`.
+    pub path: String,
     pub project_slug: String,
     pub project_name: String,
     pub organization_slug: String,
@@ -423,7 +428,7 @@ impl StrydeService {
     pub async fn create(
         &self,
         actor: &Actor,
-        reference: &organizations::ByRef,
+        reference: &organizations::ProjectRef,
         request: CreateStrydeRequest,
     ) -> AppResult<StrydeViewFull> {
         let user_id = require_user(actor)?;
@@ -867,6 +872,25 @@ impl StrydeService {
         self.assemble(&mut conn, actor, row).await
     }
 
+    /// Read a Stryde by its short public path.
+    ///
+    /// One way to address a Stryde, not two. A value that is not shaped like a
+    /// path is refused before the query, so a request that cannot succeed costs
+    /// nothing.
+    pub async fn view_by_path(&self, actor: &Actor, path: &str) -> AppResult<StrydeViewFull> {
+        if !crate::modules::strydes::path::is_path(path) {
+            return Err(AppError::not_found("No such Stryde."));
+        }
+
+        let mut conn = self.db.acquire().await?;
+
+        let row = repo::find_row_by_path(&mut conn, path)
+            .await?
+            .ok_or_else(|| AppError::not_found("No such Stryde."))?;
+
+        self.assemble(&mut conn, actor, row).await
+    }
+
     /// Read a Stryde, refusing one the actor may not see.
     ///
     /// A draft belongs to its author and its organization. An unlisted Stryde is
@@ -1037,6 +1061,7 @@ impl StrydeService {
             .take(limit as usize)
             .map(|row| StrydeSummary {
                 id: row.stryde.id,
+                path: row.stryde.path.clone(),
                 project_slug: row.project_slug.clone(),
                 project_name: row.project_name.clone(),
                 organization_slug: row.organization_slug.clone(),
@@ -1071,7 +1096,7 @@ impl StrydeService {
     /// A project's work, for its page.
     pub async fn for_project(
         &self,
-        reference: &organizations::ByRef,
+        reference: &organizations::ProjectRef,
         limit: i64,
     ) -> AppResult<Vec<StrydeSummary>> {
         let mut conn = self.db.acquire().await?;
@@ -1086,6 +1111,7 @@ impl StrydeService {
             .iter()
             .map(|row| StrydeSummary {
                 id: row.stryde.id,
+                path: row.stryde.path.clone(),
                 project_slug: row.project_slug.clone(),
                 project_name: row.project_name.clone(),
                 organization_slug: row.organization_slug.clone(),

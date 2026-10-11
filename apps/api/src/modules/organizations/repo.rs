@@ -416,7 +416,7 @@ pub async fn find_project(conn: &mut Conn, id: Uuid) -> sqlx::Result<Option<Proj
 /// to make an ownership decision.
 pub async fn load_project_with_org(
     conn: &mut Conn,
-    reference: &super::ByRef,
+    reference: &super::ProjectRef,
 ) -> crate::error::AppResult<(Project, Organization)> {
     let project = find_project_by_ref(conn, reference)
         .await?
@@ -429,33 +429,35 @@ pub async fn load_project_with_org(
     Ok((project, organization))
 }
 
-/// A project named by either its id or its slug.
-///
-/// Both are accepted everywhere a project is referenced, so a stored id keeps
-/// working while every link and query string the product produces carries the
-/// slug.
+/// A project named by the organization and project that address it.
 pub async fn find_project_by_ref(
     conn: &mut Conn,
-    reference: &super::ByRef,
+    reference: &super::ProjectRef,
 ) -> sqlx::Result<Option<Project>> {
-    match reference {
-        super::ByRef::Id(id) => find_project(conn, *id).await,
-        super::ByRef::Slug(slug) => find_project_by_slug(conn, slug).await,
-    }
+    let Some(organization) = find_organization_by_slug(conn, &reference.organization).await? else {
+        return Ok(None);
+    };
+
+    find_project_by_slug(conn, organization.id, &reference.project).await
 }
 
-/// A live project by slug.
+/// A live project by slug, within its organization.
 ///
-/// Slugs are unique across the network rather than only within an organization,
-/// so a slug on its own is an address for exactly one project. That is what lets
-/// a project be linked, shared, and carried in a query string without anyone
-/// having to quote a UUID.
-pub async fn find_project_by_slug(conn: &mut Conn, slug: &str) -> sqlx::Result<Option<Project>> {
+/// A slug is unique inside one organization, not across the network: two
+/// organizations may both run a project called "Wallet". Which is why the
+/// organization is part of the address, and why this takes both.
+pub async fn find_project_by_slug(
+    conn: &mut Conn,
+    organization_id: Uuid,
+    slug: &str,
+) -> sqlx::Result<Option<Project>> {
     let row = sqlx::query(concat!(
         "SELECT ",
         project_columns!(),
-        " FROM projects WHERE slug = lower($1) AND status <> 'archived'"
+        " FROM projects
+          WHERE organization_id = $1 AND slug = lower($2) AND status <> 'archived'"
     ))
+    .bind(organization_id)
     .bind(slug)
     .fetch_optional(&mut *conn)
     .await?;

@@ -29,7 +29,7 @@ export function StrydeCard({
 
     return (
         <Link
-            href={`/strydes/${stryde.id}`}
+            href={`/strydes/${stryde.path}`}
             className={cn(
                 "group relative flex flex-col gap-4 rounded-xl border border-border bg-card p-5",
                 "transition-[transform,border-color,box-shadow] duration-200",

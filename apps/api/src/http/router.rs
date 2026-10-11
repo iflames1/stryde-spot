@@ -99,7 +99,7 @@ fn stryde_routes() -> Router<AppState> {
     Router::new()
         .route("/strydes", get(strydes::search))
         .route(
-            "/strydes/{stryde_id}",
+            "/strydes/{reference}",
             get(strydes::get).patch(strydes::update),
         )
         .route(
@@ -154,7 +154,7 @@ fn stryde_routes() -> Router<AppState> {
         .route("/me/applications", get(strydes::my_applications))
         .route("/me/work", get(strydes::my_work))
         .route(
-            "/projects/{project}/strydes",
+            "/organizations/{organization}/projects/{project}/strydes",
             get(strydes::for_project).post(strydes::create),
         )
 }
@@ -274,10 +274,11 @@ fn organization_routes() -> Router<AppState> {
         )
         .route("/projects", get(orgs::list_projects))
         .route(
-            "/projects/{project}",
-            get(orgs::get_project).patch(orgs::update_project),
+            "/organizations/{organization}/projects/{project}",
+            get(orgs::get_project)
+                .patch(orgs::update_project)
+                .delete(orgs::archive_project),
         )
-        .route("/projects/{project}/archive", post(orgs::archive_project))
 }
 
 /// The interactive reference.

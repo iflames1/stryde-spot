@@ -12,7 +12,7 @@ use crate::platform::pagination::Cursor;
 
 macro_rules! stryde_columns {
     () => {
-        "id, project_id, created_by, title, summary, description, kind, status, visibility, \
+        "id, path, project_id, created_by, title, summary, description, kind, status, visibility, \
          application_mode, capacity, reward_asset, reward_amount::text AS reward_amount, \
          reward_chain_id, reward_token_address, reward_currency, deadline_at, published_at, \
          assigned_at, submitted_at, completed_at, cancelled_at, version, created_at, updated_at"
@@ -29,6 +29,8 @@ macro_rules! requirement_columns {
 #[derive(Debug, Clone)]
 pub struct Stryde {
     pub id: Uuid,
+    /// The short, public address of this Stryde. `/strydes/{path}`.
+    pub path: String,
     pub project_id: Uuid,
     pub created_by: Uuid,
     pub title: String,
@@ -169,6 +171,7 @@ fn map_stryde(row: &sqlx::postgres::PgRow) -> Result<Stryde, sqlx::Error> {
 
     Ok(Stryde {
         id: row.try_get("id")?,
+        path: row.try_get("path")?,
         project_id: row.try_get("project_id")?,
         created_by: row.try_get("created_by")?,
         title: row.try_get("title")?,
@@ -231,7 +234,7 @@ fn map_requirement(row: &sqlx::postgres::PgRow) -> Result<Requirement, sqlx::Err
 
 macro_rules! owner_columns {
     () => {
-        "s.id, s.project_id, s.created_by, s.title, s.summary, s.description, s.kind, s.status, \
+        "s.id, s.path, s.project_id, s.created_by, s.title, s.summary, s.description, s.kind, s.status, \
          s.visibility, s.application_mode, s.capacity, s.reward_asset, \
          s.reward_amount::text AS reward_amount, s.reward_chain_id, s.reward_token_address, \
          s.reward_currency, s.deadline_at, s.published_at, s.assigned_at, s.submitted_at, \
@@ -251,14 +254,15 @@ macro_rules! from_with_owner {
 pub async fn insert(conn: &mut Conn, id: Uuid, new: &NewStryde) -> sqlx::Result<Stryde> {
     let row = sqlx::query(concat!(
         "INSERT INTO strydes
-             (id, project_id, created_by, title, summary, description, kind, visibility,
+             (id, path, project_id, created_by, title, summary, description, kind, visibility,
               application_mode, capacity, reward_asset, reward_amount, reward_chain_id,
               reward_token_address, reward_currency, deadline_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::numeric, $13, $14, $15, $16)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::numeric, $14, $15, $16, $17)
          RETURNING ",
         stryde_columns!()
     ))
     .bind(id)
+    .bind(crate::modules::strydes::path::generate())
     .bind(new.project_id)
     .bind(new.created_by)
     .bind(&new.title)
@@ -290,6 +294,26 @@ pub async fn find_row(conn: &mut Conn, id: Uuid) -> sqlx::Result<Option<StrydeRo
         " WHERE s.id = $1"
     ))
     .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?;
+
+    row.as_ref().map(map_row).transpose()
+}
+
+/// A Stryde by its short public path.
+///
+/// Drafts are included deliberately: the path is reserved from creation, and
+/// whether a viewer may see a draft is a separate decision made after the row is
+/// loaded. Filtering here would turn "not yours" into "does not exist".
+pub async fn find_row_by_path(conn: &mut Conn, path: &str) -> sqlx::Result<Option<StrydeRow>> {
+    let row = sqlx::query(concat!(
+        "SELECT ",
+        owner_columns!(),
+        " ",
+        from_with_owner!(),
+        " WHERE s.path = $1"
+    ))
+    .bind(path)
     .fetch_optional(&mut *conn)
     .await?;
 

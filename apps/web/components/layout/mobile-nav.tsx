@@ -24,9 +24,10 @@ const NAVIGATION = [
 ]
 
 const ACCOUNT = [
-    { href: "/dashboard", label: "Dashboard" },
+    { href: "/organizations", label: "Organizations" },
+    { href: "/me", label: "Your work" },
     { href: "/strydes/new", label: "Post a Stryde" },
-    { href: "/dashboard/settings", label: "Settings" },
+    { href: "/me/settings", label: "Settings" },
 ]
 
 /**
