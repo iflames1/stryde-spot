@@ -95,6 +95,8 @@ export type ViewerState = {
 
 export type StrydeView = {
     id: string
+    /** The short public address. `/strydes/{path}`. */
+    path: string
     project_id: string
     project_slug: string
     project_name: string
@@ -122,6 +124,8 @@ export type StrydeView = {
 
 export type StrydeSummary = {
     id: string
+    /** The short public address. `/strydes/{path}`. */
+    path: string
     project_slug: string
     project_name: string
     organization_slug: string

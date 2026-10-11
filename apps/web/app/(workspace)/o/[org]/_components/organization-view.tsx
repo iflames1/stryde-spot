@@ -82,7 +82,7 @@ export function OrganizationView({ slug }: { slug: string }) {
                             <p className="max-w-[65ch] text-sm text-muted-foreground">
                                 No description yet.{" "}
                                 <Link
-                                    href="/dashboard/settings"
+                                    href={`/o/${data.slug}/settings`}
                                     className="text-foreground underline-offset-4 hover:underline"
                                 >
                                     Add one
@@ -219,27 +219,56 @@ function Projects({
     return (
         <div className="grid gap-4 sm:grid-cols-2">
             {items.map((project) => (
-                <Link
+                <div
                     key={project.id}
-                    href={`/projects/${project.slug}`}
-                    className="group flex flex-col gap-2 rounded-xl border border-border p-5 transition-colors hover:border-foreground/25"
+                    className="flex flex-col gap-3 rounded-xl border border-border p-5"
                 >
-                    <h3 className="text-sm font-medium">{project.name}</h3>
+                    {/* The card is not one big link any more, because it holds
+                        its own actions. Nesting a button inside an anchor is
+                        invalid, and it also made the whole card look clickable
+                        when only part of it was. */}
+                    <div className="min-w-0 space-y-1.5">
+                        <h3 className="text-sm font-medium">
+                            <Link
+                                href={`/o/${organizationSlug}/${project.slug}`}
+                                className="underline-offset-4 hover:underline"
+                            >
+                                {project.name}
+                            </Link>
+                        </h3>
 
-                    {project.summary ? (
-                        <p className="line-clamp-2 text-sm leading-relaxed text-muted-foreground">
-                            {project.summary}
-                        </p>
-                    ) : (
-                        <p className="text-sm text-muted-foreground">
-                            No description yet.
-                        </p>
-                    )}
+                        {project.summary ? (
+                            <p className="line-clamp-2 text-sm leading-relaxed text-muted-foreground">
+                                {project.summary}
+                            </p>
+                        ) : (
+                            <p className="text-sm text-muted-foreground">
+                                No description yet.
+                            </p>
+                        )}
+                    </div>
 
-                    <span className="mt-auto pt-2 text-xs text-muted-foreground">
-                        /{project.slug}
-                    </span>
-                </Link>
+                    <div className="mt-auto flex flex-wrap items-center gap-2 pt-1">
+                        {canAdminister ? (
+                            <ButtonLink
+                                href={`/o/${organizationSlug}/${project.slug}/new`}
+                                size="sm"
+                                variant="outline"
+                            >
+                                <Plus aria-hidden className="size-4" />
+                                New Stryde
+                            </ButtonLink>
+                        ) : null}
+
+                        <ButtonLink
+                            href={`/o/${organizationSlug}/${project.slug}`}
+                            size="sm"
+                            variant="ghost"
+                        >
+                            View
+                        </ButtonLink>
+                    </div>
+                </div>
             ))}
         </div>
     )

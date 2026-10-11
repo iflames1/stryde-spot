@@ -97,7 +97,7 @@ function BoardRow({ stryde }: { stryde: StrydeSummary }) {
 
     return (
         <Link
-            href={`/strydes/${stryde.id}`}
+            href={`/strydes/${stryde.path}`}
             className={cn(
                 "block px-4 py-3 transition-colors",
                 "hover:bg-secondary/60 focus-visible:bg-secondary/60"

@@ -1,14 +1,14 @@
 import type { Metadata } from "next"
 import { OrganizationView } from "./_components/organization-view"
 
-type Params = { params: Promise<{ slug: string }> }
+type Params = { params: Promise<{ org: string }> }
 
 export async function generateMetadata({ params }: Params): Promise<Metadata> {
-    const { slug } = await params
+    const { org } = await params
 
     try {
         const { organizations } = await import("@/lib/api")
-        const organization = await organizations.get(slug)
+        const organization = await organizations.get(org)
 
         return {
             title: organization.name,
@@ -22,11 +22,11 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
 }
 
 export default async function OrganizationPage({ params }: Params) {
-    const { slug } = await params
+    const { org } = await params
 
     return (
         <div className="mx-auto max-w-6xl px-4 py-10">
-            <OrganizationView slug={slug} />
+            <OrganizationView slug={org} />
         </div>
     )
 }

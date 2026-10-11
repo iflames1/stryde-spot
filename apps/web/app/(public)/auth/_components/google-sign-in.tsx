@@ -23,7 +23,7 @@ export function GoogleSignIn() {
         setRedirecting(true)
 
         try {
-            const { authorization_url } = await auth.googleStart("/dashboard")
+            const { authorization_url } = await auth.googleStart("/me")
             window.location.assign(authorization_url)
         } catch (error) {
             setRedirecting(false)

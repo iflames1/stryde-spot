@@ -30,7 +30,7 @@ export function StrydeHeader({ stryde }: { stryde: StrydeView }) {
 
             <p className="text-sm text-muted-foreground">
                 <Link
-                    href={`/projects/${stryde.project_slug}`}
+                    href={`/o/${stryde.organization_slug}/${stryde.project_slug}`}
                     className="text-foreground hover:underline"
                 >
                     {stryde.project_name}

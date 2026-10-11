@@ -23,7 +23,7 @@ import { SubmitWorkDialog } from "./stryde-submit-form"
  * owns the rules, and a second opinion in the browser is a second thing to keep
  * in step.
  */
-export function StrydeDetail({ id }: { id: string }) {
+export function StrydeDetail({ reference }: { reference: string }) {
     const token = useAuthToken()
     const [submitting, setSubmitting] = useState(false)
 
@@ -33,19 +33,19 @@ export function StrydeDetail({ id }: { id: string }) {
         error,
         refetch,
     } = useQuery({
-        queryKey: ["stryde", id, token ? "signed-in" : "anonymous"],
-        queryFn: () => strydes.get(id, { token }),
+        queryKey: ["stryde", reference, token ? "signed-in" : "anonymous"],
+        queryFn: () => strydes.get(reference, { token }),
     })
 
     const { data: requirements } = useQuery({
-        queryKey: ["stryde", id, "requirements"],
-        queryFn: () => strydes.requirements(id),
+        queryKey: ["stryde", reference, "requirements"],
+        queryFn: () => strydes.requirements(stryde!.id),
         enabled: stryde !== undefined,
     })
 
     const { data: timeline } = useQuery({
-        queryKey: ["stryde", id, "timeline"],
-        queryFn: () => strydes.timeline(id, { token, limit: 25 }),
+        queryKey: ["stryde", reference, "timeline"],
+        queryFn: () => strydes.timeline(reference, { token, limit: 25 }),
         enabled: stryde !== undefined,
     })
 
@@ -103,14 +103,14 @@ export function StrydeDetail({ id }: { id: string }) {
 
                 {stryde.viewer.can_edit ||
                 stryde.available_triggers.includes("assign") ? (
-                    <StrydeApplications strydeId={id} />
+                    <StrydeApplications strydeId={stryde.id} />
                 ) : null}
 
                 <StrydeTimeline entries={timeline?.data ?? []} />
             </div>
 
             <SubmitWorkDialog
-                strydeId={id}
+                strydeId={stryde.id}
                 requirements={requirements?.data ?? []}
                 open={submitting}
                 onOpenChange={setSubmitting}
