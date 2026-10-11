@@ -100,18 +100,12 @@ impl Provider for StubProvider {
     }
 }
 
-/// A project reference, built the way a caller holding a stored id would.
+/// A project address, built from the slugs the fixture created.
 ///
-/// Tests create the project themselves and hold its id. The interface sends an
-/// organization and a slug instead, because a slug is only unique inside its
-/// organization. Both have to resolve.
+/// A project is named by its organization and its own slug, because the slug is
+/// unique inside an organization and nowhere else.
 #[allow(dead_code)]
-fn project_ref(id: Uuid) -> stryde_api::modules::organizations::ProjectRef {
-    stryde_api::modules::organizations::ProjectRef::Id(id)
-}
-
-#[allow(dead_code)]
-fn project_slug_ref(
+fn project_ref(
     organization: &str,
     project: &str,
 ) -> stryde_api::modules::organizations::ProjectRef {
@@ -122,7 +116,8 @@ struct Fixture {
     pool: PgPool,
     owner: Uuid,
     contributor: Uuid,
-    project_id: Uuid,
+    organization_slug: String,
+    project_slug: String,
 }
 
 impl Fixture {
@@ -166,7 +161,8 @@ impl Fixture {
             pool,
             owner,
             contributor,
-            project_id: project.id,
+            organization_slug: organization.slug.clone(),
+            project_slug: project.slug.clone(),
         }
     }
 
@@ -258,7 +254,7 @@ impl Fixture {
         let draft = strydes
             .create(
                 &self.owner(),
-                &project_ref(self.project_id),
+                &project_ref(&self.organization_slug, &self.project_slug),
                 CreateStrydeRequest {
                     title: "Merge a pull request".to_string(),
                     summary: None,
@@ -803,7 +799,7 @@ async fn a_policy_of_any_is_satisfied_by_one_condition_among_several() {
     let draft = strydes
         .create(
             &fixture.owner(),
-            &project_ref(fixture.project_id),
+            &project_ref(&fixture.organization_slug, &fixture.project_slug),
             CreateStrydeRequest {
                 title: "Either of two things".to_string(),
                 summary: None,

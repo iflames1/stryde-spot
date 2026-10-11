@@ -73,18 +73,12 @@ async fn pool() -> PgPool {
 }
 
 /// A fresh set of actors, so tests do not collide in a shared database.
-/// A project reference, built the way a caller holding a stored id would.
+/// A project address, built from the slugs the fixture created.
 ///
-/// Tests create the project themselves and hold its id. The interface sends an
-/// organization and a slug instead, because a slug is only unique inside its
-/// organization. Both have to resolve.
+/// A project is named by its organization and its own slug, because the slug is
+/// unique inside an organization and nowhere else.
 #[allow(dead_code)]
-fn project_ref(id: Uuid) -> stryde_api::modules::organizations::ProjectRef {
-    stryde_api::modules::organizations::ProjectRef::Id(id)
-}
-
-#[allow(dead_code)]
-fn project_slug_ref(
+fn project_ref(
     organization: &str,
     project: &str,
 ) -> stryde_api::modules::organizations::ProjectRef {
@@ -97,7 +91,9 @@ struct Fixture {
     contributor: Uuid,
     outsider: Uuid,
     organization_id: Uuid,
+    organization_slug: String,
     project_id: Uuid,
+    project_slug: String,
 }
 
 impl Fixture {
@@ -145,7 +141,9 @@ impl Fixture {
             contributor,
             outsider,
             organization_id: organization.id,
+            organization_slug: organization.slug.clone(),
             project_id: project.id,
+            project_slug: project.slug.clone(),
         }
     }
 
@@ -181,7 +179,7 @@ impl Fixture {
         let draft = strydes
             .create(
                 &self.owner(),
-                &project_ref(self.project_id),
+                &project_ref(&self.organization_slug, &self.project_slug),
                 CreateStrydeRequest {
                     title: "Add wallet connect to the app".to_string(),
                     summary: Some("Wire up the standard wallet connection flow".to_string()),
@@ -540,7 +538,7 @@ async fn publishing_requires_a_requirement() {
     let draft = strydes
         .create(
             &fixture.owner(),
-            &project_ref(fixture.project_id),
+            &project_ref(&fixture.organization_slug, &fixture.project_slug),
             CreateStrydeRequest {
                 title: "A Stryde with no requirements".to_string(),
                 summary: None,
@@ -588,7 +586,7 @@ async fn an_unsupported_verification_provider_is_refused_at_creation() {
         .strydes()
         .create(
             &fixture.owner(),
-            &project_ref(fixture.project_id),
+            &project_ref(&fixture.organization_slug, &fixture.project_slug),
             CreateStrydeRequest {
                 title: "A Stryde needing a GitHub check".to_string(),
                 summary: None,
@@ -667,7 +665,7 @@ async fn a_draft_is_not_discoverable() {
     let draft = strydes
         .create(
             &fixture.owner(),
-            &project_ref(fixture.project_id),
+            &project_ref(&fixture.organization_slug, &fixture.project_slug),
             CreateStrydeRequest {
                 title: "An unpublished draft".to_string(),
                 summary: None,
@@ -731,7 +729,7 @@ async fn a_stranger_cannot_read_a_draft() {
     let draft = strydes
         .create(
             &fixture.owner(),
-            &project_ref(fixture.project_id),
+            &project_ref(&fixture.organization_slug, &fixture.project_slug),
             CreateStrydeRequest {
                 title: "An unpublished draft".to_string(),
                 summary: None,
@@ -788,7 +786,7 @@ async fn unlisted_work_is_hidden_from_a_stranger_but_visible_to_the_team() {
     let draft = strydes
         .create(
             &fixture.owner(),
-            &project_ref(fixture.project_id),
+            &project_ref(&fixture.organization_slug, &fixture.project_slug),
             CreateStrydeRequest {
                 title: "Unlisted work for the team".to_string(),
                 summary: None,
@@ -1247,7 +1245,7 @@ async fn a_project_resolves_by_slug_as_well_as_by_id() {
     let by_slug = strydes
         .create(
             &fixture.owner(),
-            &project_slug_ref(&organization_slug, "apollo"),
+            &project_ref(&organization_slug, "apollo"),
             CreateStrydeRequest {
                 title: "Publish the docs".to_string(),
                 summary: None,
@@ -1298,7 +1296,7 @@ async fn a_project_resolves_by_slug_as_well_as_by_id() {
         .expect("published");
 
     let listed = strydes
-        .for_project(&project_slug_ref(&organization_slug, "apollo"), 10)
+        .for_project(&project_ref(&organization_slug, "apollo"), 10)
         .await
         .expect("the project's work");
 
@@ -1442,31 +1440,30 @@ async fn a_stryde_resolves_by_its_short_path() {
     );
 
     let by_path = strydes
-        .view_by_reference(&fixture.owner(), &by_id.path)
+        .view_by_path(&fixture.owner(), &by_id.path)
         .await
         .expect("the same Stryde, by path");
 
     assert_eq!(by_path.id, stryde_id, "the path names the same Stryde");
 
-    // An id still resolves, because links already carrying one have to keep
-    // working while the product moves to paths.
-    let by_still_id = strydes
-        .view_by_reference(&fixture.owner(), &stryde_id.to_string())
-        .await
-        .expect("the same Stryde, by id");
-
-    assert_eq!(by_still_id.id, stryde_id);
-
-    // And neither shape, nor an invented path, is a 404 rather than an error.
+    // There is one way to address a Stryde. An id is not it, and neither is a
+    // malformed value.
     let refused = strydes
-        .view_by_reference(&fixture.owner(), "not-a-path-at-all")
+        .view_by_path(&fixture.owner(), &stryde_id.to_string())
         .await
-        .expect_err("something that is neither an id nor a path");
+        .expect_err("an id is not a path");
 
     assert_eq!(refused.status(), axum::http::StatusCode::NOT_FOUND);
 
+    let malformed = strydes
+        .view_by_path(&fixture.owner(), "not-a-path-at-all")
+        .await
+        .expect_err("something that is not shaped like a path");
+
+    assert_eq!(malformed.status(), axum::http::StatusCode::NOT_FOUND);
+
     let invented = strydes
-        .view_by_reference(&fixture.owner(), "zzzzzzzz")
+        .view_by_path(&fixture.owner(), "zzzzzzzz")
         .await
         .expect_err("a well-formed path that names nothing");
 
@@ -1489,6 +1486,10 @@ async fn two_strydes_never_share_a_path() {
             .await
             .expect("the Stryde");
 
-        assert!(paths.insert(view.path.clone()), "path {} repeated", view.path);
+        assert!(
+            paths.insert(view.path.clone()),
+            "path {} repeated",
+            view.path
+        );
     }
 }

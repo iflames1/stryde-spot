@@ -874,26 +874,19 @@ impl StrydeService {
 
     /// Read a Stryde by its short public path.
     ///
-    /// A path and an id are both accepted, so links that already carry an id keep
-    /// working while every link the product produces carries the path. The two are
-    /// told apart by shape rather than by trying one and then the other, so a
-    /// request for something that is neither does not cost two queries.
-    pub async fn view_by_reference(
-        &self,
-        actor: &Actor,
-        reference: &str,
-    ) -> AppResult<StrydeViewFull> {
+    /// One way to address a Stryde, not two. A value that is not shaped like a
+    /// path is refused before the query, so a request that cannot succeed costs
+    /// nothing.
+    pub async fn view_by_path(&self, actor: &Actor, path: &str) -> AppResult<StrydeViewFull> {
+        if !crate::modules::strydes::path::is_path(path) {
+            return Err(AppError::not_found("No such Stryde."));
+        }
+
         let mut conn = self.db.acquire().await?;
 
-        let row = if let Ok(id) = Uuid::parse_str(reference) {
-            repo::find_row(&mut conn, id).await?
-        } else if crate::modules::strydes::path::is_path(reference) {
-            repo::find_row_by_path(&mut conn, reference).await?
-        } else {
-            None
-        };
-
-        let row = row.ok_or_else(|| AppError::not_found("No such Stryde."))?;
+        let row = repo::find_row_by_path(&mut conn, path)
+            .await?
+            .ok_or_else(|| AppError::not_found("No such Stryde."))?;
 
         self.assemble(&mut conn, actor, row).await
     }

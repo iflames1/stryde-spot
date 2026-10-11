@@ -157,12 +157,6 @@ fn stryde_routes() -> Router<AppState> {
             "/organizations/{organization}/projects/{project}/strydes",
             get(strydes::for_project).post(strydes::create),
         )
-        // The id form, kept while callers still hold one. It cannot carry an
-        // organization, so it names the project on its own.
-        .route(
-            "/projects/{project}/strydes",
-            get(strydes::for_project_by_id).post(strydes::create_by_id),
-        )
 }
 
 fn metadata_routes() -> Router<AppState> {
@@ -281,19 +275,9 @@ fn organization_routes() -> Router<AppState> {
         .route("/projects", get(orgs::list_projects))
         .route(
             "/organizations/{organization}/projects/{project}",
-            get(orgs::get_project).patch(orgs::update_project),
-        )
-        .route(
-            "/organizations/{organization}/projects/{project}/archive",
-            post(orgs::archive_project),
-        )
-        // The id form. Every response carries an id, so a client that has one can
-        // still act, and the slug form is what every link uses.
-        .route(
-            "/projects/{project}",
-            get(orgs::get_project_by_id)
-                .patch(orgs::update_project_by_id)
-                .post(orgs::update_project_by_id),
+            get(orgs::get_project)
+                .patch(orgs::update_project)
+                .delete(orgs::archive_project),
         )
 }
 

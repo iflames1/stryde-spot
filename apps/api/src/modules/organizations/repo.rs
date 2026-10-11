@@ -429,24 +429,16 @@ pub async fn load_project_with_org(
     Ok((project, organization))
 }
 
-/// A project named by either an id or an organization-scoped slug.
+/// A project named by the organization and project that address it.
 pub async fn find_project_by_ref(
     conn: &mut Conn,
     reference: &super::ProjectRef,
 ) -> sqlx::Result<Option<Project>> {
-    match reference {
-        super::ProjectRef::Id(id) => find_project(conn, *id).await,
-        super::ProjectRef::Slug {
-            organization,
-            project,
-        } => {
-            let Some(organization) = find_organization_by_slug(conn, organization).await? else {
-                return Ok(None);
-            };
+    let Some(organization) = find_organization_by_slug(conn, &reference.organization).await? else {
+        return Ok(None);
+    };
 
-            find_project_by_slug(conn, organization.id, project).await
-        }
-    }
+    find_project_by_slug(conn, organization.id, &reference.project).await
 }
 
 /// A live project by slug, within its organization.

@@ -73,8 +73,12 @@ pub struct DecisionRequest {
 /// Create a draft Stryde in a project.
 #[utoipa::path(
     post,
-    path = "/api/v1/projects/{project}/strydes",
+    path = "/api/v1/organizations/{organization}/projects/{project}/strydes",
     tag = "strydes",
+    params(
+        ("organization" = String, Path, description = "The organization's slug"),
+        ("project" = String, Path, description = "The project's slug, unique inside the organization"),
+    ),
     request_body = CreateStrydeRequest,
     responses(
         (status = 201, description = "Draft created", body = StrydeViewFull),
@@ -120,15 +124,27 @@ pub async fn search(
     Ok(Json(state.strydes.search(&actor, query).await?))
 }
 
-/// One Stryde.
+/// One Stryde, by its short path.
+///
+/// Public, like discovery: reading a published Stryde should not need an account.
+/// What a draft or an unlisted Stryde holds back is decided after the row is
+/// loaded, not by whether a token was sent.
+#[utoipa::path(
+    get,
+    path = "/api/v1/strydes/{reference}",
+    tag = "strydes",
+    params(("reference" = String, Path, description = "The Stryde's short path")),
+    responses(
+        (status = 200, description = "The Stryde", body = StrydeViewFull),
+        (status = 404, description = "No such Stryde, or not visible to the caller", body = crate::error::ProblemDetails),
+    ),
+)]
 pub async fn get(
     State(state): State<AppState>,
     MaybeActor(actor): MaybeActor,
     Path(reference): Path<String>,
 ) -> AppResult<Json<StrydeViewFull>> {
-    Ok(Json(
-        state.strydes.view_by_reference(&actor, &reference).await?,
-    ))
+    Ok(Json(state.strydes.view_by_path(&actor, &reference).await?))
 }
 
 /// Edit a draft.
@@ -417,33 +433,3 @@ pub async fn for_project(
 /// Keeps the service type in scope for the handlers above.
 #[allow(dead_code)]
 fn _services_in_scope(_: ApplicationService) {}
-
-// ─── The id form of the same two endpoints ────────────────────────────────────
-
-/// Create a draft against a project named by its id.
-pub async fn create_by_id(
-    State(state): State<AppState>,
-    authorized: Authorized,
-    Path(project_id): Path<Uuid>,
-    Json(request): Json<CreateStrydeRequest>,
-) -> AppResult<(StatusCode, Json<StrydeViewFull>)> {
-    let view = state
-        .strydes
-        .create(&authorized.actor, &ProjectRef::Id(project_id), request)
-        .await?;
-
-    Ok((StatusCode::CREATED, Json(view)))
-}
-
-/// A project's published work, named by the project's id.
-pub async fn for_project_by_id(
-    State(state): State<AppState>,
-    Path(project_id): Path<Uuid>,
-) -> AppResult<Json<serde_json::Value>> {
-    let data = state
-        .strydes
-        .for_project(&ProjectRef::Id(project_id), 50)
-        .await?;
-
-    Ok(Json(serde_json::json!({ "data": data })))
-}

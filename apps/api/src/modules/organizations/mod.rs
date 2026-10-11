@@ -48,29 +48,25 @@ impl ByRef {
 ///
 /// A project's slug is unique inside its organization, so a slug alone does not
 /// identify one: two organizations may both run a project called "Wallet". The
-/// organization is therefore part of the address, which is what `/o/{org}/{project}`
-/// spells out. An id still resolves on its own, because ids are unique everywhere
-/// and stored references to one should keep working.
+/// organization is therefore part of the address, which is what
+/// `/o/{organization}/{project}` spells out.
+///
+/// There is no id form. Responses carry an id, but the routes that act on a
+/// project take its address, so a client composes an address rather than carrying
+/// an identifier around. A second way to name the same thing would be a second
+/// path to keep working and a second path to test.
 #[derive(Debug, Clone)]
-pub enum ProjectRef {
-    Id(Uuid),
-    Slug {
-        organization: String,
-        project: String,
-    },
+pub struct ProjectRef {
+    pub organization: String,
+    pub project: String,
 }
 
 impl ProjectRef {
     /// Read a project address out of two path segments.
     pub fn from_paths(organization: &str, project: &str) -> Self {
-        // A uuid in the project position is an id, matching how every other
-        // reference in the API is read.
-        match Uuid::parse_str(project) {
-            Ok(id) => ProjectRef::Id(id),
-            Err(_) => ProjectRef::Slug {
-                organization: organization.to_lowercase(),
-                project: project.to_lowercase(),
-            },
+        Self {
+            organization: organization.to_lowercase(),
+            project: project.to_lowercase(),
         }
     }
 }
