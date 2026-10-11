@@ -42,17 +42,26 @@ export function WorkspaceHeader() {
         ? pathname.slice("/o/".length).split("/")[0]
         : null
 
-    const items = segment
+    // Members and settings are behind a session, so offering them to a visitor
+    // would be a link that bounces to sign-in and a claim about the organization
+    // that the visitor cannot act on. A visitor gets the public destinations
+    // instead, and the organization's page is still fully readable.
+    const items = !signedIn
         ? [
-              { href: `/o/${segment}`, label: "Overview" },
-              { href: `/o/${segment}/members`, label: "Members" },
-              { href: `/o/${segment}/settings`, label: "Settings" },
-          ]
-        : [
-              { href: "/organizations", label: "Organizations" },
-              { href: "/me", label: "Your work" },
               { href: "/strydes", label: "Find Strydes" },
+              { href: "/projects", label: "Projects" },
           ]
+        : segment
+          ? [
+                { href: `/o/${segment}`, label: "Overview" },
+                { href: `/o/${segment}/members`, label: "Members" },
+                { href: `/o/${segment}/settings`, label: "Settings" },
+            ]
+          : [
+                { href: "/organizations", label: "Organizations" },
+                { href: "/me", label: "Your work" },
+                { href: "/strydes", label: "Find Strydes" },
+            ]
 
     return (
         <header className="sticky top-0 z-40 border-b border-border/70 bg-background/80 backdrop-blur-md">

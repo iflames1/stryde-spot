@@ -3,9 +3,8 @@
 import Link from "next/link"
 import { useQuery } from "@tanstack/react-query"
 import { Plus } from "lucide-react"
-import { organizations, strydes } from "@/lib/api"
-import { useOrganizationProjects } from "@/lib/queries/organizations"
-import { useAuthToken } from "@/stores/auth-store"
+import { strydes } from "@/lib/api"
+import { useOrganization, useOrganizationProjects } from "@/lib/queries/organizations"
 import { openDialog } from "@/stores/dialog-store"
 import { StrydeCard } from "@/components/strydes/stryde-card"
 import { Button } from "@/components/ui/button"
@@ -29,12 +28,7 @@ import { EmptyState } from "@/components/states/empty"
  * follow.
  */
 export function OrganizationView({ slug }: { slug: string }) {
-    const token = useAuthToken()
-
-    const organization = useQuery({
-        queryKey: ["organization", slug],
-        queryFn: () => organizations.get(slug, { token }),
-    })
+    const organization = useOrganization(slug)
 
     if (organization.isPending) {
         return (

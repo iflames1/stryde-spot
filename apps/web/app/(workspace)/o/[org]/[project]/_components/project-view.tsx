@@ -2,9 +2,9 @@
 
 import Link from "next/link"
 import { useQuery } from "@tanstack/react-query"
+import { useOrganization } from "@/lib/queries/organizations"
 import { Building2, Plus, Settings } from "lucide-react"
-import { organizations, projects } from "@/lib/api"
-import { useAuthToken } from "@/stores/auth-store"
+import { projects } from "@/lib/api"
 import { StrydeCard } from "@/components/strydes/stryde-card"
 import { ButtonLink } from "@/components/ui/button-link"
 import { Badge } from "@/components/ui/badge"
@@ -31,12 +31,7 @@ export function ProjectView({
     organizationSlug: string
     projectSlug: string
 }) {
-    const token = useAuthToken()
-
-    const organization = useQuery({
-        queryKey: ["organization", organizationSlug],
-        queryFn: () => organizations.get(organizationSlug, { token }),
-    })
+    const organization = useOrganization(organizationSlug)
 
     const project = useQuery({
         queryKey: ["project", organizationSlug, projectSlug],

@@ -5,8 +5,9 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
-import { ApiError, organizations, projects, strydes, type CreateStrydeInput } from "@/lib/api"
+import { ApiError, projects, strydes, type CreateStrydeInput } from "@/lib/api"
 import { useAuthToken } from "@/stores/auth-store"
+import { useOrganization } from "@/lib/queries/organizations"
 import { SUPPORTED_CHAINS } from "@/lib/chains"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -77,10 +78,7 @@ export function ProjectStrydeForm({
 
     // Read for the heading, so the creator can see which project they are
     // publishing into without being able to change it by accident.
-    const organization = useQuery({
-        queryKey: ["organization", organizationSlug],
-        queryFn: () => organizations.get(organizationSlug, { token }),
-    })
+    const organization = useOrganization(organizationSlug)
 
     const project = useQuery({
         queryKey: ["project", organizationSlug, projectSlug],

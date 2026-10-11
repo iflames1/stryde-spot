@@ -5,6 +5,7 @@ import { toast } from "sonner"
 import { useState } from "react"
 import { ApiError, organizations, type OrgRole } from "@/lib/api"
 import { useAuthToken, useAuthUser } from "@/stores/auth-store"
+import { useOrganization } from "@/lib/queries/organizations"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -39,10 +40,7 @@ export function MembersView({ organizationSlug }: { organizationSlug: string }) 
     const [handle, setHandle] = useState("")
     const [role, setRole] = useState<OrgRole>("member")
 
-    const organization = useQuery({
-        queryKey: ["organization", organizationSlug],
-        queryFn: () => organizations.get(organizationSlug, { token }),
-    })
+    const organization = useOrganization(organizationSlug)
 
     const members = useQuery({
         queryKey: ["organization", organizationSlug, "members"],
