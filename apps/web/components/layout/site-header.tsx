@@ -33,7 +33,7 @@ export function SiteHeader() {
                 <Link
                     href="/"
                     aria-label={`${SITE_NAME} home`}
-                    className="rounded-md text-foreground transition-colors hover:text-primary"
+                    className="flex items-center rounded-md text-foreground transition-colors hover:text-primary"
                 >
                     <Wordmark />
                 </Link>
@@ -48,7 +48,7 @@ export function SiteHeader() {
                                 href={item.href}
                                 aria-current={active ? "page" : undefined}
                                 className={cn(
-                                    "relative rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+                                    "relative rounded-lg px-3 text-sm font-medium transition-colors",
                                     active
                                         ? "text-foreground"
                                         : "text-muted-foreground hover:text-foreground"

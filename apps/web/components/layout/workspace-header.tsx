@@ -69,7 +69,7 @@ export function WorkspaceHeader() {
                 <Link
                     href="/"
                     aria-label={`${SITE_NAME} home`}
-                    className="shrink-0 rounded-md text-foreground transition-colors hover:text-primary"
+                    className="flex shrink-0 items-center rounded-md text-foreground transition-colors hover:text-primary"
                 >
                     <Wordmark />
                 </Link>
@@ -87,7 +87,7 @@ export function WorkspaceHeader() {
                                 href={item.href}
                                 aria-current={active ? "page" : undefined}
                                 className={cn(
-                                    "relative rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+                                    "relative rounded-lg px-3 text-sm font-medium transition-colors",
                                     active
                                         ? "text-foreground"
                                         : "text-muted-foreground hover:text-foreground"
