@@ -7,6 +7,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { ApiError, projects, strydes, type CreateStrydeInput } from "@/lib/api"
 import { useAuthToken } from "@/stores/auth-store"
+import {
+    readStrydeDraft,
+    useStrydeActions,
+    useStrydeField,
+} from "@/stores/stryde-form-store"
 import { useOrganization } from "@/lib/queries/organizations"
 import { SUPPORTED_CHAINS } from "@/lib/chains"
 import { Button } from "@/components/ui/button"
@@ -26,12 +31,7 @@ import {
     STRYDE_KINDS,
     labelFor,
 } from "@/lib/vocabulary"
-import {
-    VerificationComposer,
-    toRequirements,
-    type DraftCondition,
-    type Policy,
-} from "./verification-composer"
+import { VerificationComposer, toRequirements } from "./verification-composer"
 
 /**
  * Publishing a Stryde into a known project.
@@ -56,25 +56,14 @@ export function ProjectStrydeForm({
     const router = useRouter()
     const token = useAuthToken()
     const queryClient = useQueryClient()
+    const { reset } = useStrydeActions()
 
-    const [title, setTitle] = useState("")
-    const [summary, setSummary] = useState("")
-    const [description, setDescription] = useState("")
-    const [kind, setKind] = useState("task")
-    const [applicationMode, setApplicationMode] = useState("open")
-    const [capacity, setCapacity] = useState(1)
-    const [rewardAsset, setRewardAsset] = useState("none")
-    const [rewardAmount, setRewardAmount] = useState("")
-    const [rewardChainId, setRewardChainId] = useState(
-        String(SUPPORTED_CHAINS[0].chainId)
-    )
-    const [rewardCurrency, setRewardCurrency] = useState("USD")
+    // The one draft value this component reads, because it decides whether the
+    // reward fields exist at all. The rest is read at submit, so a keystroke in a
+    // field re-renders that field and not the form around it.
+    const rewardAsset = useStrydeField("rewardAsset")
+
     const [errors, setErrors] = useState<Record<string, string>>({})
-
-    // Verification is its own step, because it is what a creator is most likely
-    // to get wrong and what a contributor is most affected by.
-    const [conditions, setConditions] = useState<DraftCondition[]>([])
-    const [policy, setPolicy] = useState<Policy>("all")
 
     // Read for the heading, so the creator can see which project they are
     // publishing into without being able to change it by accident.
@@ -99,6 +88,9 @@ export function ProjectStrydeForm({
         onSuccess: async (stryde) => {
             await queryClient.invalidateQueries({ queryKey: ["strydes"] })
             await queryClient.invalidateQueries({ queryKey: ["project"] })
+            // The draft is a Stryde now. Leaving it in the store would open the
+            // next one holding a copy of the last.
+            reset()
             toast.success("Draft created. Publish it when it is ready.")
             router.push(`/strydes/${stryde.path}`)
         },
@@ -141,276 +133,180 @@ export function ProjectStrydeForm({
                 </p>
             </header>
 
-        <form
-            className="space-y-6"
-            onSubmit={(event) => {
-                event.preventDefault()
-                setErrors({})
+            <form
+                className="space-y-6"
+                onSubmit={(event) => {
+                    event.preventDefault()
+                    setErrors({})
 
-                const input: CreateStrydeInput = {
-                    title,
-                    summary: summary.trim() || undefined,
-                    description: description.trim() || undefined,
-                    kind,
-                    application_mode: applicationMode,
-                    capacity,
-                    reward_asset: rewardAsset,
-                }
+                    const draft = readStrydeDraft()
 
-                if (rewardAsset !== "none") {
-                    input.reward_amount = rewardAmount
-                    if (rewardAsset === "fiat") {
-                        input.reward_currency = rewardCurrency
-                    } else {
-                        input.reward_chain_id = Number(rewardChainId)
+                    const input: CreateStrydeInput = {
+                        title: draft.title,
+                        summary: draft.summary.trim() || undefined,
+                        description: draft.description.trim() || undefined,
+                        kind: draft.kind,
+                        application_mode: draft.applicationMode,
+                        capacity: draft.capacity,
+                        reward_asset: draft.rewardAsset,
                     }
-                }
 
-                // Whatever the composer assembled. The API validates it
-                // against the same catalog the form was built from, so a
-                // misconfigured condition is refused while creating the Stryde
-                // rather than at submission, when somebody has already done the
-                // work.
-                input.requirements = toRequirements(conditions)
-                input.requirement_policy = policy
+                    if (draft.rewardAsset !== "none") {
+                        input.reward_amount = draft.rewardAmount
+                        if (draft.rewardAsset === "fiat") {
+                            input.reward_currency = draft.rewardCurrency
+                        } else {
+                            input.reward_chain_id = Number(draft.rewardChainId)
+                        }
+                    }
 
-                create.mutate(input)
-            }}
-        >
-            <Field
-                label="Title"
-                error={errors.title}
-                hint="The title contributors see."
+                    // Whatever the composer assembled. The API validates it
+                    // against the same catalog the form was built from, so a
+                    // misconfigured condition is refused while creating the Stryde
+                    // rather than at submission, when somebody has already done the
+                    // work.
+                    input.requirements = toRequirements(draft.conditions)
+                    input.requirement_policy = draft.policy
+
+                    create.mutate(input)
+                }}
             >
-                <Input
-                    value={title}
-                    onChange={(event) => setTitle(event.target.value)}
+                <DraftText
+                    name="title"
+                    label="Title"
+                    hint="The title contributors see."
+                    error={errors.title}
                     placeholder="Add wallet connect to the app"
                     required
                 />
-            </Field>
 
-            <Field label="Summary" error={errors.summary} hint="One sentence.">
-                <Input
-                    value={summary}
-                    onChange={(event) => setSummary(event.target.value)}
+                <DraftText
+                    name="summary"
+                    label="Summary"
+                    hint="One sentence."
+                    error={errors.summary}
                     placeholder="Wire up the standard wallet connection flow"
                 />
-            </Field>
 
-            <Field
-                label="Description"
-                error={errors.description}
-                hint="Context, expectations, anything a contributor should know."
-            >
-                <Textarea
-                    value={description}
-                    onChange={(event) => setDescription(event.target.value)}
+                <DraftText
+                    name="description"
+                    label="Description"
+                    hint="Context, expectations, anything a contributor should know."
+                    error={errors.description}
                     rows={6}
                 />
-            </Field>
 
-            <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Type" error={errors.kind}>
-                    <Select
-                        value={kind}
-                        onValueChange={(value) => setKind(value ?? "task")}
-                    >
-                        <SelectTrigger className="w-full">
-                            <SelectValue>
-                                {(value) =>
-                                    labelFor(STRYDE_KINDS, value as never)
-                                }
-                            </SelectValue>
-                        </SelectTrigger>
-                        <SelectContent>
-                            {STRYDE_KINDS.map((option) => (
-                                <SelectItem
-                                    key={option.value}
-                                    value={option.value}
-                                >
-                                    {option.label}
-                                </SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
-                </Field>
-
-                <Field
-                    label="How contributors join"
-                    error={errors.application_mode}
-                >
-                    <Select
-                        value={applicationMode}
-                        onValueChange={(value) =>
-                            setApplicationMode(value ?? "open")
+                <div className="grid gap-4 sm:grid-cols-2">
+                    <DraftSelect
+                        name="kind"
+                        label="Type"
+                        error={errors.kind}
+                        options={STRYDE_KINDS}
+                        fallback="task"
+                        triggerClassName="w-full"
+                        valueLabel={(value) =>
+                            labelFor(STRYDE_KINDS, value as never)
                         }
-                    >
-                        <SelectTrigger className="w-full">
-                            <SelectValue>
-                                {(value) =>
-                                    labelFor(APPLICATION_MODES, value as never)
-                                }
-                            </SelectValue>
-                        </SelectTrigger>
-                        <SelectContent>
-                            {APPLICATION_MODES.map((option) => (
-                                <SelectItem
-                                    key={option.value}
-                                    value={option.value}
-                                >
-                                    {option.label}
-                                </SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
-                </Field>
-            </div>
+                    />
 
-            <Field
-                label="Places"
-                error={errors.capacity}
-                hint="How many people can hold this at once."
-            >
-                <Input
-                    type="number"
+                    <DraftSelect
+                        name="applicationMode"
+                        label="How contributors join"
+                        error={errors.application_mode}
+                        options={APPLICATION_MODES}
+                        fallback="open"
+                        triggerClassName="w-full"
+                        valueLabel={(value) =>
+                            labelFor(APPLICATION_MODES, value as never)
+                        }
+                    />
+                </div>
+
+                <DraftNumber
+                    name="capacity"
+                    label="Places"
+                    hint="How many people can hold this at once."
+                    error={errors.capacity}
                     min={1}
                     max={1000}
-                    value={capacity}
-                    onChange={(event) =>
-                        setCapacity(Number(event.target.value))
-                    }
                     className="w-32"
                 />
-            </Field>
 
-            <fieldset className="space-y-4">
-                <legend className="text-sm font-medium">Reward</legend>
+                <fieldset className="space-y-4">
+                    <legend className="text-sm font-medium">Reward</legend>
 
-                <Field label="What it pays" error={errors.reward_asset}>
-                    <Select
-                        value={rewardAsset}
-                        onValueChange={(value) =>
-                            setRewardAsset(value ?? "none")
+                    <DraftSelect
+                        name="rewardAsset"
+                        label="What it pays"
+                        error={errors.reward_asset}
+                        options={REWARD_ASSETS}
+                        fallback="none"
+                        triggerClassName="w-full sm:w-64"
+                        valueLabel={(value) =>
+                            labelFor(REWARD_ASSETS, value as never)
                         }
-                    >
-                        <SelectTrigger className="w-full sm:w-64">
-                            <SelectValue>
-                                {(value) =>
-                                    labelFor(REWARD_ASSETS, value as never)
-                                }
-                            </SelectValue>
-                        </SelectTrigger>
-                        <SelectContent>
-                            {REWARD_ASSETS.map((option) => (
-                                <SelectItem
-                                    key={option.value}
-                                    value={option.value}
-                                >
-                                    {option.label}
-                                </SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
-                </Field>
+                    />
 
-                {rewardAsset !== "none" ? (
-                    <>
-                        <Field
-                            label="Amount"
-                            error={errors.reward_amount}
-                            hint="A whole number, in the smallest unit. No decimal point."
-                        >
-                            <Input
-                                value={rewardAmount}
-                                onChange={(event) =>
-                                    setRewardAmount(event.target.value)
-                                }
-                                inputMode="numeric"
+                    {rewardAsset !== "none" ? (
+                        <>
+                            <DraftText
+                                name="rewardAmount"
+                                label="Amount"
+                                hint="A whole number, in the smallest unit. No decimal point."
+                                error={errors.reward_amount}
                                 placeholder="500"
+                                inputMode="numeric"
                                 required
                                 className="w-40"
                             />
-                        </Field>
 
-                        {rewardAsset === "fiat" ? (
-                            <Field
-                                label="Currency"
-                                error={errors.reward_currency}
-                                hint="A three-letter code."
-                            >
-                                <Input
-                                    value={rewardCurrency}
-                                    onChange={(event) =>
-                                        setRewardCurrency(
-                                            event.target.value.toUpperCase()
-                                        )
-                                    }
+                            {rewardAsset === "fiat" ? (
+                                <DraftText
+                                    name="rewardCurrency"
+                                    label="Currency"
+                                    hint="A three-letter code."
+                                    error={errors.reward_currency}
                                     maxLength={3}
                                     className="w-24"
+                                    transform={(value) => value.toUpperCase()}
                                 />
-                            </Field>
-                        ) : (
-                            <Field
-                                label="Network"
-                                error={errors.reward_chain_id}
-                            >
-                                <Select
-                                    value={rewardChainId}
-                                    onValueChange={(value) =>
-                                        setRewardChainId(value ?? rewardChainId)
-                                    }
-                                >
-                                    <SelectTrigger className="w-full sm:w-64">
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        {SUPPORTED_CHAINS.map((chain) => (
-                                            <SelectItem
-                                                key={chain.chainId}
-                                                value={String(chain.chainId)}
-                                            >
-                                                {chain.name}
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
-                            </Field>
-                        )}
-                    </>
+                            ) : (
+                                <DraftSelect
+                                    name="rewardChainId"
+                                    label="Network"
+                                    error={errors.reward_chain_id}
+                                    options={SUPPORTED_CHAINS.map((chain) => ({
+                                        value: String(chain.chainId),
+                                        label: chain.name,
+                                    }))}
+                                    triggerClassName="w-full sm:w-64"
+                                />
+                            )}
+                        </>
+                    ) : null}
+                </fieldset>
+
+                <VerificationComposer errors={errors} />
+
+                {errors.form ? (
+                    <p className="text-sm text-destructive" role="alert">
+                        {errors.form}
+                    </p>
                 ) : null}
-            </fieldset>
 
-            <VerificationComposer
-                conditions={conditions}
-                policy={policy}
-                onConditionsChange={setConditions}
-                onPolicyChange={setPolicy}
-                errors={errors}
-            />
-
-            {errors.form ? (
-                <p className="text-sm text-destructive" role="alert">
-                    {errors.form}
-                </p>
-            ) : null}
-
-            <div className="flex gap-2">
-                <Button
-                    type="submit"
-                    disabled={create.isPending}
-                >
-                    {create.isPending ? "Creating…" : "Create draft"}
-                </Button>
-                <Button
-                    type="button"
-                    variant="ghost"
-                    onClick={() => router.back()}
-                >
-                    Cancel
-                </Button>
-            </div>
-        </form>
+                <div className="flex gap-2">
+                    <Button type="submit" disabled={create.isPending}>
+                        {create.isPending ? "Creating…" : "Create draft"}
+                    </Button>
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        onClick={() => router.back()}
+                    >
+                        Cancel
+                    </Button>
+                </div>
+            </form>
         </div>
     )
 }
@@ -436,5 +332,156 @@ function Field({
                 <p className="text-xs text-muted-foreground">{hint}</p>
             ) : null}
         </div>
+    )
+}
+
+/**
+ * A text field bound to one key of the draft.
+ *
+ * Each field reads and writes its own key rather than being handed a value, so a
+ * keystroke re-renders the field it was typed in and nothing else. `required` and
+ * `rows` choose between an input and a textarea, because title, summary and
+ * amount want one and the description wants the other.
+ */
+function DraftText({
+    name,
+    label,
+    hint,
+    error,
+    placeholder,
+    rows,
+    required,
+    inputMode,
+    maxLength,
+    className,
+    transform,
+}: {
+    name:
+        "title" | "summary" | "description" | "rewardAmount" | "rewardCurrency"
+    label: string
+    hint?: string
+    error?: string
+    placeholder?: string
+    rows?: number
+    required?: boolean
+    inputMode?: "numeric"
+    maxLength?: number
+    className?: string
+    /** Applied to what was typed, before it reaches the draft. */
+    transform?: (value: string) => string
+}) {
+    const value = useStrydeField(name)
+    const { set } = useStrydeActions()
+
+    function change(raw: string) {
+        set(name, transform ? transform(raw) : raw)
+    }
+
+    return (
+        <Field label={label} hint={hint} error={error}>
+            {rows ? (
+                <Textarea
+                    value={value}
+                    onChange={(event) => change(event.target.value)}
+                    rows={rows}
+                />
+            ) : (
+                <Input
+                    value={value}
+                    onChange={(event) => change(event.target.value)}
+                    placeholder={placeholder}
+                    inputMode={inputMode}
+                    maxLength={maxLength}
+                    required={required}
+                    className={className}
+                />
+            )}
+        </Field>
+    )
+}
+
+/** A number field bound to one key of the draft. */
+function DraftNumber({
+    name,
+    label,
+    hint,
+    error,
+    min,
+    max,
+    className,
+}: {
+    name: "capacity"
+    label: string
+    hint?: string
+    error?: string
+    min?: number
+    max?: number
+    className?: string
+}) {
+    const value = useStrydeField(name)
+    const { set } = useStrydeActions()
+
+    return (
+        <Field label={label} hint={hint} error={error}>
+            <Input
+                type="number"
+                min={min}
+                max={max}
+                value={value}
+                onChange={(event) => set(name, Number(event.target.value))}
+                className={className}
+            />
+        </Field>
+    )
+}
+
+/** A select bound to one key of the draft. */
+function DraftSelect({
+    name,
+    label,
+    error,
+    options,
+    fallback,
+    triggerClassName,
+    valueLabel,
+}: {
+    name: "kind" | "applicationMode" | "rewardAsset" | "rewardChainId"
+    label: string
+    error?: string
+    options: { value: string; label: string }[]
+    /** Used when the select reports no value. The draft's own is kept without one. */
+    fallback?: string
+    triggerClassName?: string
+    valueLabel?: (value: string) => React.ReactNode
+}) {
+    const value = useStrydeField(name)
+    const { set } = useStrydeActions()
+
+    return (
+        <Field label={label} error={error}>
+            <Select
+                value={value}
+                onValueChange={(chosen) =>
+                    set(name, chosen ?? fallback ?? value)
+                }
+            >
+                <SelectTrigger className={triggerClassName}>
+                    {valueLabel ? (
+                        <SelectValue>
+                            {(chosen) => valueLabel(chosen as string)}
+                        </SelectValue>
+                    ) : (
+                        <SelectValue />
+                    )}
+                </SelectTrigger>
+                <SelectContent>
+                    {options.map((option) => (
+                        <SelectItem key={option.value} value={option.value}>
+                            {option.label}
+                        </SelectItem>
+                    ))}
+                </SelectContent>
+            </Select>
+        </Field>
     )
 }

@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { useQuery } from "@tanstack/react-query"
+import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { ArrowLeft, Check, Plus, X } from "lucide-react"
 import {
     verification,
@@ -29,28 +29,11 @@ import {
     SelectValue,
 } from "@/components/ui/select"
 import { cn } from "@/lib/utils"
-
-/** A condition being configured, before it becomes a requirement. */
-export type DraftCondition = {
-    key: string
-    provider: string
-    method: string
-    params: Record<string, unknown>
-    /**
-     * The sentence the API wrote for these values, captured when the condition
-     * was saved.
-     *
-     * Held rather than re-derived. The API normalises what it is given, so
-     * "a post containing #a #b" typed as one string becomes a list, and any
-     * local reimplementation of that rule is a second definition of it. That is
-     * not hypothetical: the row here used to rebuild the sentence itself, and
-     * showed "the words you set" for a condition whose values were set, because
-     * it only understood the normalised shape and not the typed one.
-     */
-    summary?: string
-}
-
-export type Policy = "all" | "any"
+import {
+    useStrydeActions,
+    useStrydeField,
+    type DraftCondition,
+} from "@/stores/stryde-form-store"
 
 const GROUP_ORDER = ["github", "x", "custom"] as const
 
@@ -76,16 +59,8 @@ function blankKey(): string {
  * sentence a contributor is shown later, because it is the same function.
  */
 export function VerificationComposer({
-    conditions,
-    policy,
-    onConditionsChange,
-    onPolicyChange,
     errors,
 }: {
-    conditions: DraftCondition[]
-    policy: Policy
-    onConditionsChange: (conditions: DraftCondition[]) => void
-    onPolicyChange: (policy: Policy) => void
     errors: Record<string, string>
 }) {
     const { data, isPending, error } = useQuery({
@@ -95,6 +70,12 @@ export function VerificationComposer({
     })
 
     const catalog = data?.data ?? []
+
+    // The composer owns the conditions it edits, so a condition added or removed
+    // re-renders this section rather than every field of the form behind it.
+    const conditions = useStrydeField("conditions")
+    const policy = useStrydeField("policy")
+    const { set } = useStrydeActions()
 
     /** The condition the dialog is open for, or null when it is closed. */
     const [editing, setEditing] = useState<DraftCondition | null>(null)
@@ -112,16 +93,18 @@ export function VerificationComposer({
     }
 
     function remove(key: string) {
-        onConditionsChange(
+        set(
+            "conditions",
             conditions.filter((condition) => condition.key !== key)
         )
     }
 
     function commit(condition: DraftCondition) {
         if (editingIndex === null) {
-            onConditionsChange([...conditions, condition])
+            set("conditions", [...conditions, condition])
         } else {
-            onConditionsChange(
+            set(
+                "conditions",
                 conditions.map((existing, index) =>
                     index === editingIndex ? condition : existing
                 )
@@ -156,7 +139,9 @@ export function VerificationComposer({
 
             {!isPending && !error && conditions.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-border px-5 py-6 text-center">
-                    <p className="text-sm font-medium">Nothing is checked yet</p>
+                    <p className="text-sm font-medium">
+                        Nothing is checked yet
+                    </p>
                     <p className="mx-auto mt-1 max-w-[46ch] text-sm text-muted-foreground">
                         A Stryde needs at least one, so it is clear what
                         finishing it means.
@@ -194,13 +179,13 @@ export function VerificationComposer({
                     <div className="grid gap-2 sm:grid-cols-2">
                         <PolicyButton
                             active={policy === "all"}
-                            onClick={() => onPolicyChange("all")}
+                            onClick={() => set("policy", "all")}
                             title="All of them"
                             body="Every condition has to be met."
                         />
                         <PolicyButton
                             active={policy === "any"}
-                            onClick={() => onPolicyChange("any")}
+                            onClick={() => set("policy", "any")}
                             title="Any one of them"
                             body="Meeting one is enough."
                         />
@@ -263,9 +248,7 @@ function ConditionRow({
 
             <div className="min-w-0 flex-1">
                 <p className="text-sm leading-relaxed">
-                    {condition.summary ??
-                        option?.label ??
-                        "This condition"}
+                    {condition.summary ?? option?.label ?? "This condition"}
                 </p>
                 <p className="mt-0.5 text-xs text-muted-foreground">
                     {option?.automatic
@@ -279,7 +262,12 @@ function ConditionRow({
             </div>
 
             <div className="flex shrink-0 items-center gap-1">
-                <Button type="button" variant="ghost" size="sm" onClick={onEdit}>
+                <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={onEdit}
+                >
                     Edit
                 </Button>
                 <Button
@@ -350,7 +338,7 @@ function ConditionDialog({
         example: catalog.find((entry) => entry.group === candidate),
     })).filter((entry) => entry.example !== undefined)
 
-    const previewed = useConditionPreview(working)
+    const { previewed, current } = useConditionPreview(working)
 
     const incomplete = (option?.fields ?? []).filter(
         (field) => field.required && !isFilled(working.params[field.name])
@@ -359,7 +347,8 @@ function ConditionDialog({
     // Saving waits for the API to have understood the values. Otherwise a
     // condition could be listed with no sentence, and the creator would have no
     // way to tell a value the API rejected from one it accepted.
-    const ready = incomplete.length === 0 && previewed?.valid === true
+    const ready =
+        incomplete.length === 0 && current && previewed?.valid === true
 
     function chooseSource(chosen: string) {
         const first = catalog.find((candidate) => candidate.group === chosen)
@@ -535,9 +524,15 @@ function ConditionDialog({
  * The API's own sentence for a condition being written.
  *
  * Debounced, because a round trip per keystroke would be wasteful, and the
- * previous answer is held while the next is in flight so the line does not
- * flicker as somebody types. The result also decides whether saving is allowed,
- * so a condition cannot be added before the API has understood it.
+ * previous answer is held while the next is in flight so the block does not
+ * flicker as somebody types. Holding it is what the placeholder data is for:
+ * without it the query has no result for the new key, so the sentence — the
+ * heading and the border with it — unmounts and remounts on every pause in
+ * typing, and the button below it enables and disables in the same rhythm.
+ *
+ * The result also decides whether saving is allowed, so a condition cannot be
+ * added before the API has understood it, and the sentence saved with a
+ * condition is never one written for the values it had a moment ago.
  */
 function useConditionPreview(condition: DraftCondition) {
     const [settled, setSettled] = useState<DraftCondition>(condition)
@@ -547,7 +542,7 @@ function useConditionPreview(condition: DraftCondition) {
         return () => clearTimeout(timer)
     }, [condition])
 
-    const { data } = useQuery({
+    const { data, isPlaceholderData } = useQuery({
         queryKey: [
             "verification",
             "preview",
@@ -565,9 +560,20 @@ function useConditionPreview(condition: DraftCondition) {
             ]),
         enabled: settled.provider !== "" && settled.method !== "",
         retry: false,
+        placeholderData: keepPreviousData,
     })
 
-    return data?.data[0]
+    return {
+        previewed: data?.data[0],
+        /**
+         * Whether that sentence describes the values in the form right now.
+         *
+         * Held data is shown but never relied on, and asking whether the
+         * debounced values are still the current ones means a keystroke
+         * invalidates the sentence at once rather than a beat later.
+         */
+        current: settled === condition && !isPlaceholderData,
+    }
 }
 
 /** The sentence, as the creator will see it and the contributor later will. */
