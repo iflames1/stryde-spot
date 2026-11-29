@@ -82,7 +82,8 @@ fn print_config(config: &Config) {
          email:        {}\n\
          log:          {} ({})\n\
          google:       {}\n\
-         siwe domain:  {}",
+         siwe domain:  {}\n\
+         escrow:       {} (chain {}, token {})",
         config.environment,
         config.api.socket_addr(),
         config.api.public_url,
@@ -102,6 +103,13 @@ fn print_config(config: &Config) {
             "not configured"
         },
         config.auth.siwe.domain,
+        if config.escrow.enabled() {
+            "configured"
+        } else {
+            "not configured"
+        },
+        config.escrow.chain_id,
+        config.escrow.token_symbol,
     );
 }
 

@@ -60,6 +60,11 @@ pub enum EventType {
     AssignmentStarted,
     SubmissionCreated,
     ReviewCompleted,
+    EscrowFunded,
+    EscrowAssigned,
+    EscrowEvidenceSubmitted,
+    EscrowSettled,
+    EscrowRefunded,
 }
 
 impl EventType {
@@ -98,6 +103,11 @@ impl EventType {
             EventType::AssignmentStarted => "assignment.started",
             EventType::SubmissionCreated => "submission.created",
             EventType::ReviewCompleted => "review.completed",
+            EventType::EscrowFunded => "escrow.funded",
+            EventType::EscrowAssigned => "escrow.assigned",
+            EventType::EscrowEvidenceSubmitted => "escrow.evidence.submitted",
+            EventType::EscrowSettled => "escrow.settled",
+            EventType::EscrowRefunded => "escrow.refunded",
         }
     }
 }

@@ -4,7 +4,7 @@
 //! jobs. The web application is a client of this crate's HTTP surface, exactly
 //! like the external agents that will follow it.
 //!
-//! Module layout follows `docs/architecture/system-architecture.md`: `platform`
+//! Module layout follows `docs/architecture.md`: `platform`
 //! is cross-cutting infrastructure that knows nothing about the domain,
 //! `modules` holds the bounded contexts, and `http` is transport.
 
