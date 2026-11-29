@@ -106,9 +106,7 @@ export function ProjectForm({
                     placeholder="Wallet connection and account linking."
                 />
                 {errors.summary ? (
-                    <p className="text-xs text-destructive">
-                        {errors.summary}
-                    </p>
+                    <p className="text-xs text-destructive">{errors.summary}</p>
                 ) : null}
             </div>
 
