@@ -11,52 +11,29 @@
 
 import { WagmiAdapter } from "@reown/appkit-adapter-wagmi"
 import { createAppKit } from "@reown/appkit/react"
-import { mainnet } from "wagmi/chains"
-import { BOT_MAINNET, BOT_TESTNET } from "@/lib/chains"
+import { AEVUM_TESTNET } from "@/lib/chains"
 import { walletConnectEnabled, walletConnectProjectId } from "@/lib/config"
 
 /**
- * BOT Chain as wagmi sees it.
- *
- * Declared here rather than imported from a registry: the chain is new enough
- * that a registry entry would be a dependency to keep in step, and these values
- * are already published by the API.
+ * The settlement network as wagmi sees it, so the escrow contract can be
+ * written to. It is the only network the app declares: settlement is
+ * infrastructure, not a choice the interface offers.
  */
-const botMainnet = {
-    id: BOT_MAINNET.chainId,
-    name: BOT_MAINNET.name,
-    nativeCurrency: BOT_MAINNET.nativeCurrency,
+const aevumTestnet = {
+    id: AEVUM_TESTNET.chainId,
+    name: AEVUM_TESTNET.name,
+    nativeCurrency: AEVUM_TESTNET.nativeCurrency,
     rpcUrls: {
-        default: { http: [BOT_MAINNET.rpcUrl] },
+        default: { http: [AEVUM_TESTNET.rpcUrl] },
     },
     blockExplorers: {
-        default: { name: "BOTScan", url: BOT_MAINNET.explorerUrl },
+        default: { name: "QDay Explorer", url: AEVUM_TESTNET.explorerUrl },
     },
-    testnet: BOT_MAINNET.testnet,
+    testnet: AEVUM_TESTNET.testnet,
 } as const
 
-const botTestnet = {
-    id: BOT_TESTNET.chainId,
-    name: BOT_TESTNET.name,
-    nativeCurrency: BOT_TESTNET.nativeCurrency,
-    rpcUrls: {
-        default: { http: [BOT_TESTNET.rpcUrl] },
-    },
-    blockExplorers: {
-        default: { name: "BOTScan", url: BOT_TESTNET.explorerUrl },
-    },
-    testnet: BOT_TESTNET.testnet,
-} as const
-
-/**
- * The chains offered to a wallet.
- *
- * Ethereum mainnet is included so that a wallet the user already has connected
- * elsewhere does not have to be disconnected before they can sign in — signing a
- * message costs nothing and proves the same thing on any network. A reward still
- * has to be on a network the platform pays on, which the reward form enforces.
- */
-export const walletChains = [botTestnet, botMainnet, mainnet] as const
+/** The chains offered to a wallet. */
+export const walletChains = [aevumTestnet] as const
 
 const projectId = walletConnectProjectId()
 
@@ -68,7 +45,7 @@ const projectId = walletConnectProjectId()
  * which meant an injected-wallet list with no QR, no mobile wallets, and no way to
  * connect a wallet that is not installed in this browser. AppKit provides one
  * modal containing all of it: installed extensions, the WalletConnect QR, and the
- * mobile ecosystem behind it.
+ * mobile wallets behind it.
  *
  * It is initialized only when a project id is configured. AppKit's modal is
  * served from Reown, so without a project id it would open an empty frame; the
@@ -77,7 +54,7 @@ const projectId = walletConnectProjectId()
  */
 const metadata = {
     name: "StrydeSpot",
-    description: "Where BOT Chain ecosystem work gets done.",
+    description: "Where opportunities get discovered, funded and completed.",
     url:
         typeof window !== "undefined"
             ? window.location.origin

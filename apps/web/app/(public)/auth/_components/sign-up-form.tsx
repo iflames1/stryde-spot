@@ -236,7 +236,6 @@ export function SignUpForm() {
                 <GoogleSignIn />
                 <WalletSignIn purpose="sign_in" />
             </div>
-
         </div>
     )
 }
@@ -299,7 +298,11 @@ function AwaitingConfirmation({ email }: { email: string }) {
                 </p>
             </div>
 
-            <ButtonLink href="/auth/sign-in" variant="outline" className="w-full">
+            <ButtonLink
+                href="/auth/sign-in"
+                variant="outline"
+                className="w-full"
+            >
                 I have confirmed it
             </ButtonLink>
 

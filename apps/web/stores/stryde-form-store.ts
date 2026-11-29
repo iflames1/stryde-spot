@@ -1,7 +1,6 @@
 "use client"
 
 import { create } from "zustand"
-import { SUPPORTED_CHAINS } from "@/lib/chains"
 
 /** A condition being configured, before it becomes a requirement. */
 export type DraftCondition = {
@@ -33,10 +32,8 @@ export type StrydeDraft = {
     kind: string
     applicationMode: string
     capacity: number
-    rewardAsset: string
+    /** Dollars, as typed. Empty means the opportunity is unpaid. */
     rewardAmount: string
-    rewardChainId: string
-    rewardCurrency: string
     conditions: DraftCondition[]
     policy: Policy
 }
@@ -50,10 +47,7 @@ function blankDraft(): StrydeDraft {
         kind: "task",
         applicationMode: "open",
         capacity: 1,
-        rewardAsset: "none",
         rewardAmount: "",
-        rewardChainId: String(SUPPORTED_CHAINS[0].chainId),
-        rewardCurrency: "USD",
         conditions: [],
         policy: "all",
     }

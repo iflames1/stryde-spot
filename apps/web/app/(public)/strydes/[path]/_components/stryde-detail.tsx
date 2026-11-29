@@ -14,6 +14,8 @@ import { StrydeAside } from "./stryde-aside"
 import { StrydeApplications } from "./stryde-applications"
 import { StrydeSubmissions } from "./stryde-submissions"
 import { SubmitWorkDialog } from "./stryde-submit-form"
+import { StrydeEscrow } from "./stryde-escrow"
+import { StrydeDraftRequirements } from "./stryde-draft-requirements"
 
 /**
  * One Stryde.
@@ -45,7 +47,9 @@ export function StrydeDetail({ reference }: { reference: string }) {
 
     const { data: timeline } = useQuery({
         queryKey: ["stryde", reference, "timeline"],
-        queryFn: () => strydes.timeline(reference, { token, limit: 25 }),
+        // The timeline route takes the Stryde's id. Handing it the short path
+        // was a 400 on every page load, and the section below rendered empty.
+        queryFn: () => strydes.timeline(stryde!.id, { token, limit: 25 }),
         enabled: stryde !== undefined,
     })
 
@@ -72,6 +76,13 @@ export function StrydeDetail({ reference }: { reference: string }) {
                             : undefined
                     }
                 />
+
+                <StrydeDraftRequirements
+                    stryde={stryde}
+                    requirementCount={requirements?.data.length}
+                />
+
+                <StrydeEscrow stryde={stryde} />
             </div>
 
             <StrydeAside

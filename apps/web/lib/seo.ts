@@ -4,8 +4,9 @@
  */
 export const SITE_NAME = "StrydeSpot"
 export const SITE_DESCRIPTION =
-    "Where BOT Chain ecosystem work is discovered, funded, built, verified and paid."
-export const SITE_TAGLINE = "The place where ecosystem work gets done."
+    "Publish paid opportunities, find work worth doing, and get paid when it is approved."
+export const SITE_TAGLINE =
+    "Where opportunities get discovered, funded and completed."
 
 /** The canonical origin, used for absolute URLs in metadata. */
 export function siteOrigin(): string {

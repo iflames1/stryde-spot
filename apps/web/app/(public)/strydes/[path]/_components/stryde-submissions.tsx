@@ -18,6 +18,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Separator } from "@/components/ui/separator"
 import { SubmissionStatusBadge } from "@/components/strydes/submission-status-badge"
 import { EmptyState } from "@/components/states/empty"
+import { Markdown } from "@/components/markdown/markdown"
 import { VerificationResults } from "./verification-results"
 import { ErrorState } from "@/components/states/error-state"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -65,10 +66,13 @@ export function StrydeSubmissions({
     const awaiting = latest?.status === "submitted"
 
     // Delivering work is finished once the work is decided one way or the other.
+    // The API only accepts a submission from `in_progress` or
+    // `changes_requested`. Offering the button in `assigned` would produce a
+    // refusal after the contributor had written the work up.
     const canDeliver =
         stryde.viewer.is_assignee &&
-        stryde.status !== "approved" &&
-        stryde.status !== "rejected" &&
+        (stryde.status === "in_progress" ||
+            stryde.status === "changes_requested") &&
         !awaiting
 
     return (
@@ -191,9 +195,9 @@ function Revision({
             <p className="text-sm whitespace-pre-wrap">{submission.summary}</p>
 
             {submission.content ? (
-                <div className="text-sm whitespace-pre-wrap text-muted-foreground">
+                <Markdown className="text-muted-foreground">
                     {submission.content}
-                </div>
+                </Markdown>
             ) : null}
 
             {submission.evidence.length > 0 ? (
@@ -329,7 +333,7 @@ function ReviewForm({
                       : "Changes requested."
             )
             await queryClient.invalidateQueries({
-                queryKey: ["stryde", submission.stryde_id],
+                queryKey: ["stryde"],
             })
             await queryClient.invalidateQueries({
                 queryKey: ["submissions", submission.stryde_id],

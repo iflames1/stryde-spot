@@ -45,7 +45,7 @@ export type AssignmentStatus = "active" | "completed" | "abandoned"
 export type OrgRole = "owner" | "admin" | "member"
 export type PlatformRole = "user" | "admin"
 export type VerificationProvider =
-    "github" | "x" | "botchain" | "url" | "api" | "file" | "human" | "ai"
+    "github" | "x" | "chain" | "url" | "api" | "file" | "human" | "ai"
 export type RequirementMode = "automatic" | "manual" | "hybrid"
 
 /** What a client may ask a Stryde to do. */
@@ -282,6 +282,8 @@ export type ApplicationView = {
 
 export type HeldWork = {
     stryde_id: string
+    /** The short public path. `/strydes/{path}` is the only address it has. */
+    path: string
     title: string
     project_slug: string
     organization_name: string
@@ -493,4 +495,120 @@ export type PreviewedCondition = {
     summary: string
     valid: boolean
     problem: string | null
+}
+
+// ─── Escrow ───────────────────────────────────────────────────────────────────
+
+export type EscrowState =
+    | "awaiting_funding"
+    | "funded"
+    | "assigned"
+    | "evidence_submitted"
+    | "settled"
+    | "refunded"
+
+export type EscrowTransactionKind =
+    "fund" | "assign" | "evidence" | "settle" | "refund"
+
+/** What the escrow rail is, and whether it is available on this deployment. */
+export type EscrowConfig = {
+    enabled: boolean
+    chain_id: number
+    rpc_url: string
+    explorer_url: string
+    contract_address: string | null
+    token_address: string
+    token_symbol: string
+    token_decimals: number
+    refund_delay_seconds: number
+    confirmations: number
+}
+
+export type EscrowActions = {
+    can_fund: boolean
+    can_confirm_funding: boolean
+    can_confirm_assignment: boolean
+    can_confirm_evidence: boolean
+    /** Approve the submitted revision and release its reward in one action. */
+    can_approve_and_pay: boolean
+    can_settle: boolean
+    can_refund: boolean
+    can_reconcile: boolean
+}
+
+export type EscrowAssignee = {
+    user_id: string
+    handle: string
+    display_name: string
+    wallet_address: string | null
+    wallet_short: string | null
+}
+
+export type EscrowPendingSubmission = {
+    id: string
+    revision: number
+    status: SubmissionStatus
+    /** The exact bytes32 the contributor must anchor on-chain. */
+    evidence_hash: string
+    created_at: string
+}
+
+export type EscrowTransaction = {
+    kind: EscrowTransactionKind
+    tx_hash: string
+    block_number: number
+    explorer_url: string
+    created_at: string
+}
+
+export type EscrowExplorer = {
+    contract_url: string | null
+    token_url: string | null
+    funder_url: string | null
+    contributor_url: string | null
+}
+
+export type EscrowView = {
+    stryde_id: string
+    task_key: string
+    chain_id: number
+    contract_address: string
+    token_address: string
+    token_symbol: string
+    token_decimals: number
+    /** Smallest unit, as a decimal string. */
+    amount: string
+    amount_display: string
+    state: EscrowState
+    funder_address: string
+    contributor_address: string | null
+    evidence_hash: string | null
+    submission_id: string | null
+    funded_at: string | null
+    assigned_at: string | null
+    evidence_at: string | null
+    last_synced_at: string | null
+    transactions: EscrowTransaction[]
+    actions: EscrowActions
+    assignee: EscrowAssignee | null
+    pending_submission: EscrowPendingSubmission | null
+    /** The commitment a settlement must name. Null unless paying is possible. */
+    settlement_evidence_hash: string | null
+    /** The revision a settlement would pay for. */
+    settlement_submission_id: string | null
+    explorer: EscrowExplorer
+}
+
+export type EscrowViewer = {
+    is_organization_admin: boolean
+    is_contributor: boolean
+    can_settle_reward: boolean
+}
+
+export type EscrowResponse = {
+    config: EscrowConfig
+    escrow: EscrowView | null
+    eligible: boolean
+    ineligible_reason: string | null
+    viewer: EscrowViewer
 }

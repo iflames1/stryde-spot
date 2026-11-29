@@ -36,10 +36,10 @@ export default function OpengraphImage() {
                         letterSpacing: -1.5,
                     }}
                 >
-                    Where BOT Chain ecosystem work gets done.
+                    Where opportunities get discovered, funded and completed.
                 </div>
                 <div style={{ fontSize: 28, color: "#a1a1aa" }}>
-                    Discovered, funded, built, verified and paid.
+                    Publish work. Deliver it. Get paid when it is approved.
                 </div>
             </div>
         </div>,

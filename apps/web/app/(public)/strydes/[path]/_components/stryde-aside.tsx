@@ -3,7 +3,6 @@ import type { StrydeView } from "@/lib/api"
 import { Reward } from "@/components/strydes/reward"
 import { cn } from "@/lib/utils"
 import { formatDate, hasReward } from "@/lib/format"
-import { chainById } from "@/lib/chains"
 import { Separator } from "@/components/ui/separator"
 import { APPLICATION_MODES, labelFor } from "@/lib/vocabulary"
 
@@ -20,10 +19,6 @@ export function StrydeAside({
     stryde: StrydeView
     className?: string
 }) {
-    const chain = stryde.reward.chain_id
-        ? chainById(stryde.reward.chain_id)
-        : undefined
-
     return (
         <aside className={cn("space-y-4", className)}>
             <div className="space-y-4 rounded-lg border border-border p-4">
@@ -34,11 +29,9 @@ export function StrydeAside({
                                 Reward
                             </p>
                             <Reward reward={stryde.reward} emphasis />
-                            {chain ? (
-                                <p className="text-xs text-muted-foreground">
-                                    Paid on {chain.name}
-                                </p>
-                            ) : null}
+                            <p className="text-xs text-muted-foreground">
+                                Released when the work is approved
+                            </p>
                         </div>
 
                         <Separator />
