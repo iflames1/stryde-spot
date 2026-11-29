@@ -1,6 +1,8 @@
 "use client"
 
+import { useEffect } from "react"
 import Link from "next/link"
+import { useRouter } from "next/navigation"
 import { useQuery } from "@tanstack/react-query"
 import { ArrowUpRight } from "lucide-react"
 import { applications, myWork, type ApplicationStatus } from "@/lib/api"
@@ -12,6 +14,8 @@ import { StatusBadge } from "@/components/strydes/status-badge"
 import { ButtonLink } from "@/components/ui/button-link"
 import { PageHeader } from "@/components/layout/page-header"
 import { OrgMark } from "@/components/organizations/org-mark"
+import { GettingStarted } from "@/components/onboarding/getting-started"
+import { useAccountActivity, useWelcomeSeen } from "@/lib/onboarding"
 import { relativeTime } from "@/lib/format"
 import { APPLICATION_STATUSES, labelFor } from "@/lib/vocabulary"
 
@@ -21,10 +25,27 @@ import { APPLICATION_STATUSES, labelFor } from "@/lib/vocabulary"
  * Two questions, kept apart: what am I responsible for, and what am I waiting to
  * hear about. Mixing them into one list would make the first question harder to
  * answer, which is the one that matters.
+ *
+ * A brand-new account is sent to the welcome screen first, because two people
+ * arrive here for opposite reasons and this page cannot be right for both. The
+ * redirect is client-side and only runs once the session and the activity are
+ * known, so it never bounces somebody who is simply reloading.
  */
 export function DashboardView() {
     const user = useAuthUser()
     const token = useAuthToken()
+    const router = useRouter()
+    const activity = useAccountActivity()
+
+    // `true` until the client says otherwise, so a server render never decides to
+    // redirect somebody who has already answered.
+    const welcomeSeen = useWelcomeSeen()
+
+    useEffect(() => {
+        if (activity.isFresh && !welcomeSeen) {
+            router.replace("/welcome")
+        }
+    }, [activity.isFresh, welcomeSeen, router])
 
     return (
         <div className="mx-auto max-w-6xl space-y-8 px-4 py-10">
@@ -37,6 +58,8 @@ export function DashboardView() {
                     </ButtonLink>
                 }
             />
+
+            <GettingStarted />
 
             <Tabs defaultValue="work">
                 <TabsList>

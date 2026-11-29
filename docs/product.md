@@ -94,6 +94,31 @@ Review sits **after delivery and before payment**, which is the ordering the who
 product depends on: an approval is what authorises money to move, and it names
 the revision it approved. See [escrow.md](./escrow.md).
 
+## Onboarding
+
+Two people arrive for opposite reasons, and a single dashboard is the one page
+that cannot be right for both. So the first stop is `/welcome`, which asks one
+question with two honest answers:
+
+- **Find work** → the opportunity listing. A contributor is never asked to create
+  an organization.
+- **Publish work** → the organization form, because publishing requires one.
+
+The answer is stored, because it is not derivable from data until somebody acts.
+Progress is *not* stored: every checklist step is a question asked of real data —
+has this account made an organization, applied to anything, posted work — so a
+step done in another tab is done here, and nothing can be marked complete that is
+not.
+
+An account is "new" when it has no organization, no application and no held work.
+That is a fact about activity, not age: an account created a month ago that has
+done none of those still needs the same help.
+
+The checklist appears on `/me` while the account is new, and disappears once it
+is not. Inside an organization, a second strip names the next step — create a
+project, post a Stryde, fund it — and is shown only while the organization has no
+work of its own, because a project alone produces nothing a contributor can see.
+
 ## Scope
 
 In scope now: accounts (email, Google, wallet), organizations and projects,

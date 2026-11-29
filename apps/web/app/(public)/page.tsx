@@ -203,7 +203,10 @@ const PIPELINE = [
 
 function Lifecycle() {
     return (
-        <section className="border-t border-border py-14">
+        <section
+            id="how-it-works"
+            className="scroll-mt-28 border-t border-border py-14"
+        >
             <h2 className="text-2xl font-semibold">What happens to a Stryde</h2>
             <p className="mt-2 max-w-[60ch] text-sm text-muted-foreground">
                 Every step is visible to both sides, so nobody has to ask what

@@ -17,6 +17,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ErrorState } from "@/components/states/error-state"
 import { EmptyState } from "@/components/states/empty"
+import { OrganizationSetup } from "@/components/onboarding/organization-setup"
 
 /**
  * An organization.
@@ -111,6 +112,12 @@ export function OrganizationView({ slug }: { slug: string }) {
                     </div>
                 </div>
             </header>
+
+            <OrganizationSetup
+                organizationId={data.id}
+                organizationSlug={data.slug}
+                canAdminister={canAdminister}
+            />
 
             <Tabs defaultValue="projects">
                 <TabsList>

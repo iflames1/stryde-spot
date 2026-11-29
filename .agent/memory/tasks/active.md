@@ -90,6 +90,18 @@ Updated 2026-11-29. Status: first vertical slice complete and verified.
 - **Git**: work now lives on `refactor/product-experience`, committed in
   coherent Conventional Commits rather than one working tree.
 
+## Onboarding (this pass)
+
+- `/welcome` asks one question — find work or publish work — and stores the
+  answer (`strydespot:intent`). A contributor is never routed to an organization.
+- `/me` redirects a fresh account to `/welcome`, and shows `GettingStarted`
+  while the account has no organizations, applications or held work.
+- An organization shows a setup strip (create a project → post a Stryde → fund
+  it) while it has no work of its own.
+- Progress is derived from queries, never stored. Only the intent and a
+  "welcome seen" flag are in localStorage, read through `useSyncExternalStore`
+  so the server and first client render agree.
+
 ## Still open
 
 - Full onboarding pass (first-run guidance, contributor-specific landing after
