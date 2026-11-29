@@ -61,6 +61,19 @@ Applications and their review stay in the application database. The contract
 knows one contributor, one commitment and one payout; it is not an application
 system.
 
+The organization sees the contributor it accepted as soon as the assignment
+exists in StrydeSpot, before the on-chain `assignContributor` is sent. The
+escrow's `assignee` is the stored assignment when the settlement row does not
+name one yet; without that, funding ends in a dead end where the page tells the
+administrator to choose somebody who has already been chosen.
+
+## The wallet that acts
+
+Every escrow write names the wallet it expects, and the API refuses one that is
+not linked to the account performing it. The Stryde panel therefore offers to
+link the connected wallet in place, next to Fund and Assign, rather than sending
+the reader to Settings and leaving them with a `403` afterwards.
+
 ## Why the evidence hash matters
 
 The hash is derived from the submission revision and its evidence. Settlement

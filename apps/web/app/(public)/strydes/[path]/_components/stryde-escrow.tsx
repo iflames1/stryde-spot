@@ -21,12 +21,14 @@ import {
     useChainId,
     useConnect,
     usePublicClient,
+    useSignMessage,
     useSwitchChain,
     useWriteContract,
 } from "wagmi"
 import { erc20Abi, type Address, type Hex } from "viem"
 import {
     ApiError,
+    auth,
     escrow as escrowApi,
     type EscrowResponse,
     type EscrowState,
@@ -36,6 +38,11 @@ import { useAuthToken } from "@/stores/auth-store"
 import { AEVUM_TESTNET } from "@/lib/chains"
 import { strydeEscrowAbi } from "@/lib/escrow/abi"
 import { openWalletModal } from "@/lib/wallet/config"
+import {
+    completeSignature,
+    normaliseAddress,
+    requestChallenge,
+} from "@/lib/wallet/siwe"
 import { formatDate, relativeTime } from "@/lib/format"
 import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
@@ -51,6 +58,7 @@ export function StrydeEscrow({ stryde }: { stryde: StrydeView }) {
     const { connectors, connect } = useConnect()
     const { switchChainAsync } = useSwitchChain()
     const { writeContractAsync } = useWriteContract()
+    const { signMessageAsync } = useSignMessage()
     const publicClient = usePublicClient({ chainId: AEVUM_TESTNET.chainId })
 
     const [busy, setBusy] = useState<string | null>(null)
@@ -66,8 +74,28 @@ export function StrydeEscrow({ stryde }: { stryde: StrydeView }) {
         queryFn: () => escrowApi.get(stryde.id, { token }),
     })
 
+    // Every escrow write names the wallet it expects, and the API refuses a
+    // wallet that is not linked to the account. Asking here is what turns
+    // "connect a wallet" into a control that can actually fund, instead of a
+    // connected wallet and a `403`.
+    const wallets = useQuery({
+        queryKey: ["wallets"],
+        queryFn: () => auth.wallets(token ?? ""),
+        enabled: token !== null,
+    })
+
     const view = data?.escrow ?? null
     const config = data?.config
+
+    const linkRequired =
+        isConnected &&
+        token !== null &&
+        wallets.data !== undefined &&
+        !wallets.data.some(
+            (wallet) =>
+                address !== undefined &&
+                wallet.address.toLowerCase() === address.toLowerCase()
+        )
 
     function invalidate() {
         void queryClient.invalidateQueries({
@@ -160,6 +188,34 @@ export function StrydeEscrow({ stryde }: { stryde: StrydeView }) {
         } finally {
             setBusy(null)
         }
+    }
+
+    /**
+     * Prove ownership of the connected wallet.
+     *
+     * The API accepts an escrow write only from a wallet linked to the account
+     * that is acting, so connecting without linking leaves every button in this
+     * panel refusing with a `403`. Linking here keeps that step where the need
+     * for it appears.
+     */
+    async function linkWallet() {
+        await run("link", async () => {
+            if (!token) throw new Error("Sign in to link a wallet.")
+            const wallet = await ensureWallet()
+
+            const challenge = await requestChallenge(
+                normaliseAddress(wallet),
+                AEVUM_TESTNET.chainId,
+                "link_wallet",
+                token
+            )
+            const signature = await signMessageAsync({
+                message: challenge.message,
+            })
+            await completeSignature(challenge, signature, "link_wallet", token)
+            await wallets.refetch()
+            toast.success("Wallet linked to your account.")
+        })
     }
 
     /** Prepare (if needed), fund, and have the API verify the receipt. */
@@ -536,7 +592,10 @@ export function StrydeEscrow({ stryde }: { stryde: StrydeView }) {
     }
 
     const actionHint = (() => {
-        if (!view) return "Fund this Stryde to open its escrow."
+        if (linkRequired) {
+            return "Link the connected wallet to your account, then fund this Stryde."
+        }
+        if (!view) return "Fund this Stryde to open it to contributors."
         switch (view.state) {
             case "awaiting_funding":
                 return "The task is prepared. Sign the funding transaction to lock the reward."
@@ -711,6 +770,18 @@ export function StrydeEscrow({ stryde }: { stryde: StrydeView }) {
                             </Button>
                         ) : null}
 
+                        {linkRequired ? (
+                            <Button
+                                size="sm"
+                                onClick={() => void linkWallet()}
+                                disabled={busy !== null}
+                            >
+                                {busy === "link"
+                                    ? "Linking wallet…"
+                                    : "Link this wallet"}
+                            </Button>
+                        ) : null}
+
                         {view.actions.can_fund ? (
                             <Button
                                 size="sm"
@@ -718,7 +789,8 @@ export function StrydeEscrow({ stryde }: { stryde: StrydeView }) {
                                 disabled={
                                     busy !== null ||
                                     !isConnected ||
-                                    walletMismatch
+                                    walletMismatch ||
+                                    linkRequired
                                 }
                             >
                                 {busy === "approve"
@@ -736,7 +808,8 @@ export function StrydeEscrow({ stryde }: { stryde: StrydeView }) {
                                 disabled={
                                     busy !== null ||
                                     !isConnected ||
-                                    walletMismatch
+                                    walletMismatch ||
+                                    linkRequired
                                 }
                             >
                                 {busy === "assign"
@@ -752,7 +825,8 @@ export function StrydeEscrow({ stryde }: { stryde: StrydeView }) {
                                 disabled={
                                     busy !== null ||
                                     !isConnected ||
-                                    walletMismatch
+                                    walletMismatch ||
+                                    linkRequired
                                 }
                             >
                                 {busy === "evidence"
@@ -768,7 +842,8 @@ export function StrydeEscrow({ stryde }: { stryde: StrydeView }) {
                                 disabled={
                                     busy !== null ||
                                     !isConnected ||
-                                    walletMismatch
+                                    walletMismatch ||
+                                    linkRequired
                                 }
                             >
                                 {busy === "approve"
@@ -786,7 +861,8 @@ export function StrydeEscrow({ stryde }: { stryde: StrydeView }) {
                                 disabled={
                                     busy !== null ||
                                     !isConnected ||
-                                    walletMismatch
+                                    walletMismatch ||
+                                    linkRequired
                                 }
                             >
                                 {busy === "settle"
@@ -803,7 +879,8 @@ export function StrydeEscrow({ stryde }: { stryde: StrydeView }) {
                                 disabled={
                                     busy !== null ||
                                     !isConnected ||
-                                    walletMismatch
+                                    walletMismatch ||
+                                    linkRequired
                                 }
                             >
                                 {busy === "refund" ? "Refunding…" : "Refund"}
@@ -879,15 +956,52 @@ export function StrydeEscrow({ stryde }: { stryde: StrydeView }) {
                     </p>
                 </>
             ) : (
-                <Button
-                    size="sm"
-                    onClick={() => void fund()}
-                    disabled={busy !== null || !isConnected}
-                >
-                    {busy === "fund"
-                        ? "Opening escrow…"
-                        : `Fund ${stryde.reward.display ?? "this Stryde"}`}
-                </Button>
+                // Nothing is prepared yet. The wallet is what the funding will be
+                // bound to, so it is offered here rather than leaving a disabled
+                // Fund button with no way to become enabled.
+                <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                        {!isConnected ? (
+                            <Button size="sm" onClick={connectWallet}>
+                                Connect wallet
+                            </Button>
+                        ) : null}
+
+                        {linkRequired ? (
+                            <Button
+                                size="sm"
+                                onClick={() => void linkWallet()}
+                                disabled={busy !== null}
+                            >
+                                {busy === "link"
+                                    ? "Linking wallet…"
+                                    : "Link this wallet"}
+                            </Button>
+                        ) : null}
+
+                        <Button
+                            size="sm"
+                            onClick={() => void fund()}
+                            disabled={
+                                busy !== null || !isConnected || linkRequired
+                            }
+                        >
+                            {busy === "approve"
+                                ? "Approving payment…"
+                                : busy === "fund"
+                                  ? "Opening escrow…"
+                                  : `Fund ${stryde.reward.display ?? "this Stryde"}`}
+                        </Button>
+                    </div>
+
+                    <p className="text-xs text-muted-foreground">
+                        The wallet you fund from has to be linked to your
+                        account.{" "}
+                        <Link href="/me/settings" className="underline">
+                            Manage wallets
+                        </Link>
+                    </p>
+                </div>
             )}
         </section>
     )
