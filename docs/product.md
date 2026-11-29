@@ -20,8 +20,11 @@ part of what a user has to understand to use it.
 | **Organization member** | Belongs to an organization. Can browse and claim open work. |
 | **Organization admin / owner** | Creates projects and Strydes, reviews applications, assigns contributors, approves work and releases payment. |
 
-A person can be both. Contributor activity lives at `/me` and is reachable from
-anywhere, so managing an organization never hides the work you were assigned.
+A person can be both. `/dashboard` is the signed-in home: applications,
+assignments, submissions awaiting a decision, earnings and organization activity
+on one screen. `/me` holds the full lists of work and applications, and both are
+reachable from anywhere, so managing an organization never hides the work you
+were assigned.
 
 ## The Stryde
 
@@ -54,24 +57,34 @@ It has:
 
 ## Lifecycle
 
+A rewarded Stryde is published before it is open. Publishing fixes the terms
+and puts the Stryde in `pending_funding`; the escrow module moves it to `open`
+once a funding transaction has been verified against the contract. Until then
+it is visible to the organization and to nobody else, because offering work
+whose money is not yet held is a promise the product cannot keep. Unpaid work,
+and a reward this deployment cannot escrow, opens on publish.
+
 ```
-draft ──publish──▶ open ──assign/claim──▶ assigned ──start──▶ in_progress
-  │                  │                        │                  │
-  │                  ├──pause──▶ paused       │                  ├─submit─▶ submitted
-  │                  └──cancel─▶ cancelled    │                  │            │
-  │                                           │                  │      ┌─────┴─────┐
-  └──cancel──▶ cancelled                      │                  │      ▼           ▼
-                                              │                  │  validating   changes_requested
-                                              │                  │      │           │
-                                              │                  │      ▼           └─▶ in_progress
-                                              │                  │  approved ──pay──▶ payment_pending ──▶ completed
-                                              └──────────────────┴──▶ cancelled
+draft ──publish──▶ pending_funding ──funded──▶ open ──assign/claim──▶ assigned ──start──▶ in_progress
+  │                    │                          │                        │                    │
+  │                    ├──cancel──▶ cancelled     ├──pause──▶ paused       │                    ├─submit─▶ submitted
+  └──cancel──▶ cancelled                          └──cancel─▶ cancelled    │                    │            │
+                                                                           │                    │      ┌─────┴─────┐
+                                                                           │                    │      ▼           ▼
+                                                                           │                    │  validating   changes_requested
+                                                                           │                    │      │           │
+                                                                           │                    │      ▼           └─▶ in_progress
+                                                                           │                    │  approved ──pay──▶ payment_pending ──▶ completed
+                                                                           └────────────────────┴──▶ cancelled
 ```
 
 | From | Trigger | To | Who |
 | :--- | :--- | :--- | :--- |
-| `draft` | `publish` | `open` | Org admin |
+| `draft` | `publish` | `pending_funding` | Org admin |
+| `draft` | `publish` | `open` (unpaid, or escrow unavailable) | Org admin |
 | `draft` | `cancel` | `cancelled` | Org admin |
+| `pending_funding` | `confirm_funding` | `open` | System, after verified funding |
+| `pending_funding` | `cancel` | `cancelled` | Org admin |
 | `open` | `claim` | `assigned` | Any eligible contributor (mode `open`) |
 | `open` | `assign` | `assigned` | Org admin (after accepting an application) |
 | `open` | `pause` | `paused` | Org admin |
@@ -96,17 +109,17 @@ the revision it approved. See [escrow.md](./escrow.md).
 
 ## Onboarding
 
-Two people arrive for opposite reasons, and a single dashboard is the one page
-that cannot be right for both. So the first stop is `/welcome`, which asks one
-question with two honest answers:
+Two people arrive for opposite reasons, and a single home cannot be right for
+both. So the first stop is `/welcome`, which asks one question with two honest
+answers:
 
 - **Find a Stryde** → the listing. A contributor is never asked to create an
   organization.
 - **Post Strydes** → the organization form, because publishing requires one.
 
 The product's noun is **Stryde**, not "work" or "opportunity": navigation says
-"Find Strydes" and "Your Strydes", CTAs say "Post a Stryde", and a list is
-counted in Strydes. "Opportunity" survives only in the positioning line, where it
+"Strydes" and "Your Strydes", CTAs say "Post a Stryde", and a list is counted in
+Strydes. "Opportunity" survives only in the positioning line, where it
 describes the market rather than an object in the product.
 
 The answer is stored, because it is not derivable from data until somebody acts.
@@ -119,8 +132,8 @@ An account is "new" when it has no organization, no application and no held work
 That is a fact about activity, not age: an account created a month ago that has
 done none of those still needs the same help.
 
-The checklist appears on `/me` while the account is new, and disappears once it
-is not. Inside an organization, a second strip names the next step — create a
+The checklist appears on `/dashboard` while the account is new, and disappears
+once it is not. Inside an organization, a second strip names the next step — create a
 project, post a Stryde, fund it — and is shown only while the organization has no
 work of its own, because a project alone produces nothing a contributor can see.
 

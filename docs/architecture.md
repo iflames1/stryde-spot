@@ -243,5 +243,12 @@ it cannot be created.
 - UI primitives are shadcn-style components on Base UI, styled with Tailwind v4
   tokens from `app/globals.css`. Status wording lives in `lib/vocabulary.ts` and
   `lib/format.ts`, never inline in a component.
-- Navigation is described once in `lib/navigation.ts` and shared by the public
-  header, the workspace header and the mobile bar.
+- Navigation is described once in `lib/navigation.ts` and shared by the header,
+  the mobile bar and the account menu. The primary list is deliberately short:
+  **Strydes** for everybody, plus **Dashboard** once signed in. Projects, Your
+  Strydes and Organizations live in the account menu (the toggle), so the header
+  stays readable instead of turning into a directory.
+- The signed-in home is `/dashboard`, backed by one read model
+  (`modules/dashboard`) that projects applications, assignments, submissions
+  awaiting a decision, escrow earnings and organization activity in a single
+  consistent pass. `/me` keeps the full lists of held work and applications.
