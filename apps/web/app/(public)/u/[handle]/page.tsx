@@ -1,4 +1,5 @@
 import type { Metadata } from "next"
+import { PageContainer } from "@/components/layout/page-container"
 import { ProfileView } from "./_components/profile-view"
 
 type Params = { params: Promise<{ handle: string }> }
@@ -24,8 +25,8 @@ export default async function ProfilePage({ params }: Params) {
     const { handle } = await params
 
     return (
-        <div className="mx-auto max-w-3xl px-4 py-10">
+        <PageContainer width="form" className="py-10">
             <ProfileView handle={handle} />
-        </div>
+        </PageContainer>
     )
 }

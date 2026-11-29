@@ -1,5 +1,6 @@
 import type { Metadata } from "next"
 import { notFound } from "next/navigation"
+import { PageContainer } from "@/components/layout/page-container"
 import { RequireAuth } from "@/lib/auth-guard"
 import { OrganizationSettings } from "./_components/organization-settings"
 
@@ -16,9 +17,9 @@ export default async function OrganizationSettingsPage({ params }: Params) {
 
     return (
         <RequireAuth>
-            <div className="mx-auto max-w-2xl px-4 py-10">
+            <PageContainer width="form" className="py-10">
                 <OrganizationSettings organizationSlug={org} />
-            </div>
+            </PageContainer>
         </RequireAuth>
     )
 }

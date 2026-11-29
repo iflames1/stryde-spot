@@ -6,6 +6,7 @@ import { toast } from "sonner"
 import { ApiError, auth } from "@/lib/api"
 import { useAuthToken, useAuthUser, useAuthActions } from "@/stores/auth-store"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { PageContainer } from "@/components/layout/page-container"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -19,7 +20,7 @@ import { ConnectedAccounts } from "./connected-accounts"
 /** Account settings: who you are, how you sign in, and the wallets you own. */
 export function SettingsView() {
     return (
-        <div className="mx-auto max-w-3xl px-4 py-10">
+        <PageContainer width="form" className="py-10">
             <header className="mb-8 space-y-1.5">
                 <h1 className="text-2xl font-semibold tracking-tight">
                     Settings
@@ -55,7 +56,7 @@ export function SettingsView() {
                     <SessionSettings />
                 </TabsContent>
             </Tabs>
-        </div>
+        </PageContainer>
     )
 }
 

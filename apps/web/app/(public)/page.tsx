@@ -1,5 +1,6 @@
 import type { Metadata } from "next"
 import { SITE_DESCRIPTION, SITE_NAME } from "@/lib/seo"
+import { PageContainer } from "@/components/layout/page-container"
 import { ButtonLink } from "@/components/ui/button-link"
 import { HeroBoard } from "./_components/hero-board"
 import { RecentWork } from "./_components/recent-work"
@@ -24,7 +25,7 @@ export const metadata: Metadata = {
  */
 export default function HomePage() {
     return (
-        <div className="mx-auto max-w-6xl px-4">
+        <PageContainer>
             <section className="grid gap-12 pt-14 pb-16 sm:pt-16 lg:grid-cols-[1.3fr_1fr] lg:items-center lg:gap-14">
                 <div data-enter>
                     <h1 className="text-[2.5rem] leading-[1.05] font-semibold text-balance sm:text-5xl lg:text-[2.75rem] xl:text-[3.25rem]">
@@ -87,7 +88,7 @@ export default function HomePage() {
             <VerificationPreview />
 
             <Closing />
-        </div>
+        </PageContainer>
     )
 }
 

@@ -1,4 +1,5 @@
 import type { Metadata } from "next"
+import { PageContainer } from "@/components/layout/page-container"
 import { PageHeader } from "@/components/layout/page-header"
 import { ButtonLink } from "@/components/ui/button-link"
 import { DiscoveryView } from "./_components/discovery-view"
@@ -11,7 +12,7 @@ export const metadata: Metadata = {
 
 export default function StrydesPage() {
     return (
-        <div className="mx-auto max-w-6xl space-y-6 px-4 py-10">
+        <PageContainer className="space-y-6 py-10">
             <PageHeader
                 title="Find Strydes"
                 description="Strydes published by organizations on StrydeSpot. Read the terms, apply, deliver, and get paid when it is approved."
@@ -23,6 +24,6 @@ export default function StrydesPage() {
             />
 
             <DiscoveryView />
-        </div>
+        </PageContainer>
     )
 }
