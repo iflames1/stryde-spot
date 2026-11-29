@@ -70,11 +70,12 @@ Updated 2026-11-29. Status: first vertical slice complete and verified.
 
 ## This pass (UI/UX, docs, git)
 
-- **Navigation** rebuilt: `lib/navigation.ts` is the single description of
-  destinations for the public header, the workspace header and a new mobile
-  bottom bar. Contextual nav no longer mixes "where I am" with "browse
-  everything"; "Find work" is a standing action. `mobile-nav.tsx` and
-  `ui/sheet.tsx` removed.
+- **Navigation** rebuilt as two levels: primary destinations that signing in
+  only ever adds to (Find work, Projects, then Your work and Organizations), and
+  a context bar inside `/o/...` that names the organization, the project, and
+  the tabs of whichever level you are in. One header replaces the public and
+  workspace pair; the mobile bar carries the same primary list. The workspace
+  header, the mobile sheet and the sheet primitive are gone.
 - **Cards and listings** rebuilt: org mark, reward as the second-largest element,
   one meta row, no hover lift or accent hairline. New `PageHeader`, `OrgMark`.
   Discovery opens on open work, type is a chip row, results show a count.

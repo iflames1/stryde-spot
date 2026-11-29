@@ -132,7 +132,7 @@ export function ProjectView({
                 </h2>
 
                 {strydes.isPending ? (
-                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                         {Array.from({ length: 3 }).map((_, index) => (
                             <Skeleton key={index} className="h-40 w-full" />
                         ))}
@@ -150,13 +150,13 @@ export function ProjectView({
                                 <ButtonLink
                                     href={`/o/${data.organization_slug}/${data.slug}/new`}
                                 >
-                                    Post a Stryde
+                                    Post work
                                 </ButtonLink>
                             ) : undefined
                         }
                     />
                 ) : (
-                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                         {open.map((stryde) => (
                             <StrydeCard key={stryde.id} stryde={stryde} />
                         ))}

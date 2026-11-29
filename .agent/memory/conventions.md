@@ -21,6 +21,9 @@
   Zustand.
 - Wording: one vocabulary source (`lib/vocabulary.ts`, `lib/format.ts`,
   `lib/status.ts`). Do not hard-code a status label in a component.
+- Navigation goes through `lib/navigation.ts`. Do not build a nav list inside a
+  component; two lists is how the header and the mobile menu start disagreeing.
+- CTAs say "Post work"; the entity is a "Stryde". Do not add a third name.
 - Accessibility: real `<button>`/`<a>` elements, labelled inputs, visible focus,
   `aria-current` for active nav, no colour-only meaning.
 

@@ -123,7 +123,7 @@ export function ProjectStrydeForm({
                 </p>
 
                 <h1 className="text-2xl font-semibold tracking-[-0.02em]">
-                    Post a Stryde
+                    Post work
                 </h1>
                 <p className="max-w-[65ch] text-sm text-muted-foreground">
                     It starts as a draft. Publish it when the requirements read
