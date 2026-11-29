@@ -77,13 +77,18 @@ export function SiteHeader() {
                     <div className="ml-auto flex items-center gap-1.5">
                         <ThemeToggle />
 
-                        <ButtonLink
-                            href="/strydes/new"
-                            size="sm"
-                            className="hidden sm:inline-flex"
-                        >
-                            Post work
-                        </ButtonLink>
+                        {/* Posting is the second act, after having an account;
+                            offering it beside "Create account" would be the
+                            same journey twice. */}
+                        {signedIn ? (
+                            <ButtonLink
+                                href="/strydes/new"
+                                size="sm"
+                                className="hidden sm:inline-flex"
+                            >
+                                Post work
+                            </ButtonLink>
+                        ) : null}
 
                         {/* A skeleton rather than a sign-in button, so a
                             signed-in visitor does not see the wrong control
