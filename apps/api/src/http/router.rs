@@ -89,6 +89,48 @@ fn api_v1() -> Router<AppState> {
         .merge(user_routes())
         .merge(organization_routes())
         .merge(stryde_routes())
+        .merge(escrow_routes())
+}
+
+/// The escrow rail.
+///
+/// Reads are public for a published Stryde, because the chain is public. Every
+/// write verifies a confirmed transaction rather than trusting the caller.
+fn escrow_routes() -> Router<AppState> {
+    use crate::modules::escrow::http as escrow;
+    use axum::routing::{get, post};
+
+    Router::new()
+        .route("/escrow/config", get(escrow::config))
+        .route(
+            "/strydes/{stryde_id}/escrow",
+            get(escrow::view).post(escrow::prepare),
+        )
+        .route(
+            "/strydes/{stryde_id}/escrow/funding",
+            post(escrow::confirm_funding),
+        )
+        .route(
+            "/strydes/{stryde_id}/escrow/assignment",
+            post(escrow::confirm_assignment),
+        )
+        .route(
+            "/strydes/{stryde_id}/escrow/evidence",
+            post(escrow::confirm_evidence),
+        )
+        .route("/strydes/{stryde_id}/escrow/approve", post(escrow::approve))
+        .route(
+            "/strydes/{stryde_id}/escrow/settlement",
+            post(escrow::confirm_settlement),
+        )
+        .route(
+            "/strydes/{stryde_id}/escrow/refund",
+            post(escrow::confirm_refund),
+        )
+        .route(
+            "/strydes/{stryde_id}/escrow/reconcile",
+            post(escrow::reconcile),
+        )
 }
 
 /// Work: discovery is public, everything else needs an account.
@@ -363,7 +405,7 @@ async fn list_chains() -> impl IntoResponse {
 #[openapi(
     info(
         title = "StrydeSpot API",
-        description = "Where ecosystem work is discovered, funded, built, verified, completed and paid.\n\n\
+        description = "Where opportunities get discovered, funded, and completed.\n\n\
                        The web application consumes this API; external agents and partner projects will \
                        consume it too. Errors follow RFC 9457 and carry a stable machine-readable `code`.",
         version = "1.0.0"
@@ -389,6 +431,16 @@ async fn list_chains() -> impl IntoResponse {
         crate::modules::auth::http::resend_verification,
         crate::modules::auth::http::login,
         crate::modules::auth::http::wallet_challenge,
+        crate::modules::escrow::http::config,
+        crate::modules::escrow::http::view,
+        crate::modules::escrow::http::prepare,
+        crate::modules::escrow::http::confirm_funding,
+        crate::modules::escrow::http::confirm_assignment,
+        crate::modules::escrow::http::confirm_evidence,
+        crate::modules::escrow::http::approve,
+        crate::modules::escrow::http::confirm_settlement,
+        crate::modules::escrow::http::confirm_refund,
+        crate::modules::escrow::http::reconcile,
     ),
     components(schemas(
         Chain,
@@ -453,6 +505,19 @@ async fn list_chains() -> impl IntoResponse {
         crate::modules::auth::domain::RegisterResponse,
         crate::modules::auth::domain::WalletChallengeResponse,
         crate::platform::pagination::Page,
+        crate::domain::EscrowState,
+        crate::domain::EscrowTransactionKind,
+        crate::modules::escrow::service::EscrowConfigView,
+        crate::modules::escrow::service::EscrowResponse,
+        crate::modules::escrow::service::EscrowView,
+        crate::modules::escrow::service::EscrowViewer,
+        crate::modules::escrow::service::EscrowActions,
+        crate::modules::escrow::service::AssigneeView,
+        crate::modules::escrow::service::PendingSubmissionView,
+        crate::modules::escrow::service::EscrowTransactionView,
+        crate::modules::escrow::service::EscrowExplorerView,
+        crate::modules::escrow::http::PrepareRequest,
+        crate::modules::escrow::http::TransactionRequest,
     ))
 )]
 pub struct ApiDoc;

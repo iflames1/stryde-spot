@@ -37,7 +37,7 @@ export function ApplyDialog({ strydeId }: { strydeId: string }) {
             setOpen(false)
             setMessage("")
             await queryClient.invalidateQueries({
-                queryKey: ["stryde", strydeId],
+                queryKey: ["stryde"],
             })
             await queryClient.invalidateQueries({
                 queryKey: ["applications", "mine"],

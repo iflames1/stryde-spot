@@ -22,7 +22,11 @@ import { create } from "zustand"
 
 export type DialogRequest =
     | { kind: "create-organization" }
-    | { kind: "create-project"; organizationSlug: string; organizationName: string }
+    | {
+          kind: "create-project"
+          organizationSlug: string
+          organizationName: string
+      }
 
 type DialogState = {
     request: DialogRequest | null

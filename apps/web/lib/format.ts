@@ -16,13 +16,53 @@ import type {
 
 /** A reward, phrased for a person. */
 export function rewardLabel(reward: RewardView): string {
-    if (reward.asset === "none" || !reward.amount) return "No reward"
+    if (reward.asset === "none" || !reward.amount) return "Unpaid"
     return reward.display ?? reward.amount
 }
 
 /** Whether a reward is worth showing prominently. */
 export function hasReward(reward: RewardView): boolean {
     return reward.asset !== "none" && reward.amount !== null
+}
+
+/**
+ * Dollars, typed by a person, as whole minor units.
+ *
+ * A token amount is an integer in the smallest unit, and going through `Number`
+ * would round a large value. This parses the decimal string directly. `null`
+ * means the input is not an amount this product can represent, so the form can
+ * refuse it instead of sending a guessed value.
+ *
+ * A comma is accepted only as a thousands separator in a grouping position. In
+ * much of the world `500,00` means five hundred, and stripping the comma would
+ * turn it into fifty thousand — a wrong price sent without complaint. Refusing
+ * it costs one corrected keystroke; guessing costs money.
+ */
+export function dollarsToMinorUnits(
+    input: string,
+    decimals: number,
+    maxFractionDigits = 2
+): string | null {
+    const raw = input.trim().replace(/^\$/, "")
+
+    const cleaned = raw.includes(",")
+        ? /^\d{1,3}(,\d{3})+(\.\d+)?$/.test(raw)
+            ? raw.replace(/,/g, "")
+            : null
+        : raw
+
+    if (cleaned === null || !/^\d+(\.\d+)?$/.test(cleaned)) return null
+
+    const [whole, fraction = ""] = cleaned.split(".")
+
+    // Trailing zeroes carry no value, so "1.500" is one dollar fifty and
+    // "1.0000001" is not a price this product can charge.
+    const significant = fraction.replace(/0+$/, "")
+    if (significant.length > maxFractionDigits) return null
+    if (significant.length > decimals) return null
+
+    const scaled = `${whole}${significant.padEnd(decimals, "0")}`
+    return scaled.replace(/^0+(?=\d)/, "")
 }
 
 /** The wording a status should carry for a contributor. */

@@ -122,7 +122,7 @@ pub const CONDITIONS: &[Condition] = &[
                 "Repository",
                 FieldKind::Reference,
                 true,
-                "In the form owner/name, for example botchain/core.",
+                "In the form owner/name, for example acme/core.",
             ),
             field(
                 "base_branch",
@@ -285,7 +285,7 @@ pub const CONDITIONS: &[Condition] = &[
                 "Account",
                 FieldKind::Text,
                 true,
-                "Without the @, for example botchain.",
+                "Without the @, for example acme.",
             ),
             field(
                 "within_hours",
@@ -485,7 +485,7 @@ pub fn validate(provider: VerificationProvider, method: &str, params: &Value) ->
             if parts.len() != 2 || parts.iter().any(|part| part.is_empty()) {
                 return Err(AppError::field(
                     "params",
-                    "A repository has to be written as owner/name, for example botchain/core.",
+                    "A repository has to be written as owner/name, for example acme/core.",
                 ));
             }
         }
@@ -643,7 +643,7 @@ mod tests {
     fn a_repository_has_to_be_owner_slash_name() {
         // A malformed reference would produce a 404 from the provider, which a
         // contributor reads as "my work is missing".
-        for bad in ["botchain", "botchain/", "/core", "a/b/c"] {
+        for bad in ["acme", "acme/", "/core", "a/b/c"] {
             let error = validate(
                 VerificationProvider::Github,
                 "pr_merged",
@@ -658,7 +658,7 @@ mod tests {
             validate(
                 VerificationProvider::Github,
                 "pr_merged",
-                &json!({ "repository": "botchain/core" })
+                &json!({ "repository": "acme/core" })
             )
             .is_ok()
         );
@@ -685,11 +685,11 @@ mod tests {
         let cleaned = validate(
             VerificationProvider::Github,
             "pr_merged",
-            &json!({ "repository": "botchain/core", "nonsense": true }),
+            &json!({ "repository": "acme/core", "nonsense": true }),
         )
         .expect("valid");
 
-        assert_eq!(cleaned["repository"], "botchain/core");
+        assert_eq!(cleaned["repository"], "acme/core");
         assert!(cleaned.get("nonsense").is_none());
     }
 
@@ -723,19 +723,19 @@ mod tests {
         let from_text = validate(
             VerificationProvider::X,
             "post_created",
-            &json!({ "must_contain": "@botchain, #buildinpublic" }),
+            &json!({ "must_contain": "@acme, #buildinpublic" }),
         )
         .expect("valid");
 
         assert_eq!(
             from_text["must_contain"],
-            json!(["@botchain", "#buildinpublic"])
+            json!(["@acme", "#buildinpublic"])
         );
 
         let from_array = validate(
             VerificationProvider::X,
             "post_created",
-            &json!({ "must_contain": ["@botchain", "#buildinpublic"] }),
+            &json!({ "must_contain": ["@acme", "#buildinpublic"] }),
         )
         .expect("valid");
 
@@ -773,10 +773,10 @@ mod tests {
         let summary = summarise(
             VerificationProvider::Github,
             "pr_merged",
-            &json!({ "repository": "botchain/core", "base_branch": "dev" }),
+            &json!({ "repository": "acme/core", "base_branch": "dev" }),
         );
 
-        assert!(summary.contains("botchain/core"));
+        assert!(summary.contains("acme/core"));
         assert!(summary.contains("dev"));
         assert!(summary.contains("merged"));
         // The contributor should never read a parameter name.
@@ -790,18 +790,18 @@ mod tests {
             summarise(
                 VerificationProvider::X,
                 "post_created",
-                &json!({ "must_contain": ["#botchain"], "within_hours": 48 })
+                &json!({ "must_contain": ["#acme"], "within_hours": 48 })
             ),
-            "Publish a post containing `#botchain` within 48 hours of submitting."
+            "Publish a post containing `#acme` within 48 hours of submitting."
         );
 
         assert_eq!(
             summarise(
                 VerificationProvider::X,
                 "post_created",
-                &json!({ "must_contain": ["#botchain"] })
+                &json!({ "must_contain": ["#acme"] })
             ),
-            "Publish a post containing `#botchain`."
+            "Publish a post containing `#acme`."
         );
     }
 

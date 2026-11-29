@@ -84,9 +84,7 @@ export function OrganizationSettings({
     return (
         <div className="space-y-8">
             <header className="space-y-2">
-                <p className="text-sm text-muted-foreground">
-                    {data.name}
-                </p>
+                <p className="text-sm text-muted-foreground">{data.name}</p>
                 <h1 className="text-2xl font-semibold tracking-[-0.02em]">
                     Settings
                 </h1>
@@ -119,15 +117,11 @@ export function OrganizationSettings({
                 }}
             >
                 <div className="space-y-1.5">
-                    <Label htmlFor="settings-description">
-                        What it does
-                    </Label>
+                    <Label htmlFor="settings-description">What it does</Label>
                     <Textarea
                         id="settings-description"
                         value={value}
-                        onChange={(event) =>
-                            setDescription(event.target.value)
-                        }
+                        onChange={(event) => setDescription(event.target.value)}
                         rows={4}
                         maxLength={1000}
                         placeholder="One or two lines. This is what contributors read first."

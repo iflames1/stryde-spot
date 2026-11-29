@@ -1,5 +1,6 @@
 export * from "./client"
 export * from "./types"
+export { escrow } from "./escrow"
 export {
     strydes,
     applications,

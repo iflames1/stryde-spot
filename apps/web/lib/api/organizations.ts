@@ -140,7 +140,10 @@ export const projects = {
             { token }
         ),
 
-    archive: (reference: { organization: string; project: string }, token: string) =>
+    archive: (
+        reference: { organization: string; project: string },
+        token: string
+    ) =>
         api.delete<void>(
             `/api/v1/organizations/${encodeURIComponent(reference.organization)}/projects/${encodeURIComponent(reference.project)}`,
             { token }

@@ -21,7 +21,7 @@ export function Reward({
     if (!hasReward(reward)) {
         return (
             <span className={cn("text-sm text-muted-foreground", className)}>
-                No reward
+                Unpaid
             </span>
         )
     }
@@ -31,7 +31,7 @@ export function Reward({
             className={cn(
                 "tabular-nums",
                 emphasis
-                    ? "text-base font-semibold text-foreground"
+                    ? "text-xl font-semibold text-foreground"
                     : "text-sm font-medium text-foreground",
                 className
             )}

@@ -63,7 +63,7 @@ export function DiscoveryView() {
     const results = data?.pages.flatMap((page) => page.data) ?? []
 
     return (
-        <div className="space-y-6">
+        <div className="space-y-5">
             <FilterBar />
 
             {isPending ? (
@@ -83,13 +83,34 @@ export function DiscoveryView() {
                     />
                 ) : (
                     <EmptyState
-                        title="No Strydes are open yet"
-                        description="When a project publishes a Stryde it will appear here."
+                        title="No work has been published yet"
+                        description="When an organization publishes a Stryde, it appears here."
                     />
                 )
             ) : (
                 <>
-                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+                    <div className="flex items-baseline justify-between gap-4">
+                        <p className="text-sm text-muted-foreground">
+                            <span
+                                data-numeric
+                                className="font-medium text-foreground"
+                            >
+                                {results.length}
+                                {hasNextPage ? "+" : ""}
+                            </span>{" "}
+                            {results.length === 1 && !hasNextPage
+                                ? "Stryde"
+                                : "Strydes"}
+                        </p>
+
+                        <p className="text-xs text-muted-foreground">
+                            {filters.sort === "deadline"
+                                ? "Soonest due first"
+                                : "Newest first"}
+                        </p>
+                    </div>
+
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
                         {results.map((stryde) => (
                             <StrydeCard key={stryde.id} stryde={stryde} />
                         ))}
@@ -105,13 +126,7 @@ export function DiscoveryView() {
                                 {isFetchingNextPage ? "Loading…" : "Load more"}
                             </Button>
                         </div>
-                    ) : (
-                        <p className="pt-2 text-center text-xs text-muted-foreground">
-                            {results.length === 1
-                                ? "That is the only Stryde matching those filters."
-                                : `That is all ${results.length} Strydes matching those filters.`}
-                        </p>
-                    )}
+                    ) : null}
                 </>
             )}
         </div>

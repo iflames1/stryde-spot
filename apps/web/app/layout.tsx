@@ -42,7 +42,7 @@ const mono = Geist_Mono({
 export const metadata: Metadata = {
     metadataBase: new URL(siteOrigin()),
     title: {
-        default: `${SITE_NAME} - where ecosystem work gets done`,
+        default: `${SITE_NAME} — where opportunities get discovered, funded and completed`,
         template: `%s | ${SITE_NAME}`,
     },
     description: SITE_DESCRIPTION,

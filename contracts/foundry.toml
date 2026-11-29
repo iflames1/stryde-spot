@@ -1,0 +1,23 @@
+[profile.default]
+src = "src"
+out = "out"
+libs = ["lib"]
+test = "test"
+script = "script"
+# QDay Aevum Testnet is a Shanghai-era chain: it supports PUSH0 but not the
+# Cancun memory-copy opcode (MCOPY), so a default 0.8.28 build reverts with
+# "invalid opcode: MCOPY" the moment a function copies memory — including
+# fundTask, which encodes a call to the token.
+#
+# Pinned deliberately. Do not raise without confirming the target chain supports
+# Cancun; testRuntimeUsesNoOpcodeNewerThanShanghai() fails in that case.
+solc_version = "0.8.28"
+evm_version = "shanghai"
+optimizer = true
+optimizer_runs = 200
+via_ir = false
+fs_permissions = [{ access = "read", path = "./" }]
+
+[fmt]
+line_length = 100
+tab_width = 4

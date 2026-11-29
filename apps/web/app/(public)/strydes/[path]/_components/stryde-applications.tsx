@@ -67,7 +67,6 @@ export function StrydeApplications({ strydeId }: { strydeId: string }) {
                         <ApplicationRow
                             key={application.id}
                             application={application}
-                            strydeId={strydeId}
                         />
                     ))}
                 </ul>
@@ -76,13 +75,7 @@ export function StrydeApplications({ strydeId }: { strydeId: string }) {
     )
 }
 
-function ApplicationRow({
-    application,
-    strydeId,
-}: {
-    application: ApplicationView
-    strydeId: string
-}) {
+function ApplicationRow({ application }: { application: ApplicationView }) {
     const token = useAuthToken()
     const queryClient = useQueryClient()
 
@@ -93,7 +86,7 @@ function ApplicationRow({
                 : applications.reject(application.id, token ?? ""),
         onSuccess: async (_, action) => {
             await queryClient.invalidateQueries({
-                queryKey: ["stryde", strydeId],
+                queryKey: ["stryde"],
             })
             toast.success(
                 action === "accept"

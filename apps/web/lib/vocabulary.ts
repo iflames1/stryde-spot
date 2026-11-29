@@ -10,7 +10,6 @@ import type {
     ApplicationMode,
     ApplicationStatus,
     OrgRole,
-    RewardAsset,
     StrydeKind,
     StrydeStatus,
 } from "@/lib/api"
@@ -57,13 +56,6 @@ export const APPLICATION_STATUSES: Labelled<ApplicationStatus>[] = [
     { value: "accepted", label: "Accepted" },
     { value: "rejected", label: "Not chosen" },
     { value: "withdrawn", label: "Withdrawn" },
-]
-
-export const REWARD_ASSETS: Labelled<RewardAsset>[] = [
-    { value: "none", label: "No reward" },
-    { value: "native", label: "BOT" },
-    { value: "erc20", label: "Token" },
-    { value: "fiat", label: "Currency" },
 ]
 
 export const ORG_ROLES: Labelled<OrgRole>[] = [

@@ -287,7 +287,7 @@ fn authorize_user(
         //
         // A dedicated reviewer grant does not exist yet. Until it does, deciding
         // a review is an organization administrator's job. This is a documented
-        // default, not a hidden rule: see `docs/architecture/authorization.md`.
+        // default, not a hidden rule: see `docs/architecture.md`.
         Action::ReviewDecide => {
             // Nobody decides their own work, however senior they are. Checked
             // before the role, because the reason a contributor is refused is

@@ -53,6 +53,11 @@ pub mod codes {
     pub const INVALID_TRANSITION: &str = "invalid_transition";
     pub const REQUIREMENT_UNSUPPORTED: &str = "requirement_unsupported";
 
+    pub const ESCROW_UNAVAILABLE: &str = "escrow_unavailable";
+    pub const ESCROW_TRANSACTION_INVALID: &str = "escrow_transaction_invalid";
+    pub const ESCROW_STATE_CONFLICT: &str = "escrow_state_conflict";
+    pub const WALLET_NOT_LINKED: &str = "wallet_not_linked";
+
     pub const RATE_LIMITED: &str = "rate_limited";
     pub const UNAVAILABLE: &str = "unavailable";
     pub const INTERNAL: &str = "internal_error";

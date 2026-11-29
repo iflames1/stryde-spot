@@ -169,7 +169,7 @@ impl Fixture {
                     capacity: 1,
                     reward_asset: stryde_api::domain::RewardAsset::Native,
                     reward_amount: Some("500".to_string()),
-                    reward_chain_id: Some(968),
+                    reward_chain_id: Some(44005),
                     reward_token_address: None,
                     reward_currency: None,
                     deadline_at: None,

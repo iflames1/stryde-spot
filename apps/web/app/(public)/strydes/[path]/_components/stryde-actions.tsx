@@ -95,9 +95,8 @@ export function StrydeActions({
                 {/* Absent while a revision is under review: one may wait at a
                     time, so the button would only produce a refusal. */}
                 {onSubmitWork &&
-                stryde.status !== "approved" &&
-                stryde.status !== "rejected" &&
-                stryde.status !== "submitted" ? (
+                (stryde.status === "in_progress" ||
+                    stryde.status === "changes_requested") ? (
                     <Button size="sm" onClick={onSubmitWork}>
                         {stryde.status === "changes_requested"
                             ? "Send a revision"
@@ -210,7 +209,7 @@ export function TransitionButton({
             setOpen(false)
             setNote("")
             await queryClient.invalidateQueries({
-                queryKey: ["stryde", stryde.id],
+                queryKey: ["stryde"],
             })
             // The lists show the state too, so they are refreshed as well.
             await queryClient.invalidateQueries({ queryKey: ["strydes"] })
@@ -224,7 +223,7 @@ export function TransitionButton({
                 error.code === "version_conflict"
             ) {
                 void queryClient.invalidateQueries({
-                    queryKey: ["stryde", stryde.id],
+                    queryKey: ["stryde"],
                 })
             }
             toast.error(

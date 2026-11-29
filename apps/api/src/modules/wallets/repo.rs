@@ -19,7 +19,7 @@ macro_rules! wallet_columns {
 ///
 /// Chain-aware, and never a private key. Uniqueness is per chain *family*, not
 /// per chain id, because an EVM address is derived from the same key on every EVM
-/// chain — see `docs/adr/0004-identity-separate-from-wallet.md`.
+/// chain — see `docs/decisions.md`.
 #[derive(Debug, Clone)]
 pub struct Wallet {
     pub id: Uuid,

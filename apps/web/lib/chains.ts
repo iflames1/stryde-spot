@@ -17,32 +17,32 @@ export type Chain = {
     testnet: boolean
 }
 
-export const BOT_MAINNET: Chain = {
-    chainId: 677,
-    name: "BOT Chain",
-    shortName: "bot",
-    rpcUrl: "https://rpc.botchain.ai",
-    explorerUrl: "https://scan.botchain.ai",
-    nativeCurrency: { name: "BOT", symbol: "BOT", decimals: 18 },
-    faucetUrl: null,
-    testnet: false,
-}
-
-export const BOT_TESTNET: Chain = {
-    chainId: 968,
-    name: "BOT Chain Testnet",
-    shortName: "bot-testnet",
-    rpcUrl: "https://rpc.bohr.life",
-    explorerUrl: "https://scan.bohr.life",
-    nativeCurrency: { name: "tBOT", symbol: "tBOT", decimals: 18 },
-    faucetUrl: "https://faucet.botchain.ai/basic",
+/**
+ * QDay Aevum testnet, where rewards settle.
+ *
+ * Settlement infrastructure, not a product choice: the interface never asks a
+ * user to pick a network, and the escrow contract address is deployment-specific
+ * and comes from the API rather than being hard-coded here.
+ */
+export const AEVUM_TESTNET: Chain = {
+    chainId: 44005,
+    name: "QDay Aevum Testnet",
+    shortName: "aevum",
+    rpcUrl: "https://rpc-test.qday.info",
+    explorerUrl: "https://explorer-test.qday.info",
+    nativeCurrency: { name: "tQDAY", symbol: "tQDAY", decimals: 18 },
+    faucetUrl: "https://faucet.qday.info/en",
     testnet: true,
 }
 
-export const SUPPORTED_CHAINS: Chain[] = [BOT_MAINNET, BOT_TESTNET]
+/** The settlement stablecoin, six decimals. Internal configuration only. */
+export const TUSD8_ADDRESS = "0x456569838f1d43009a91eba4263147afd7233483"
+export const TUSD8_DECIMALS = 6
 
-/** The network a local development wallet should be pointed at. */
-export const DEFAULT_CHAIN = BOT_TESTNET
+export const SUPPORTED_CHAINS: Chain[] = [AEVUM_TESTNET]
+
+/** The chain a wallet must be on to sign in or pay. */
+export const DEFAULT_CHAIN = AEVUM_TESTNET
 
 export function chainById(chainId: number): Chain | undefined {
     return SUPPORTED_CHAINS.find((chain) => chain.chainId === chainId)

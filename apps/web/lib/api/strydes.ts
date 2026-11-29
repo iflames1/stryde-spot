@@ -182,15 +182,23 @@ export const applications = {
         ),
 
     mine: (token: string) =>
-        api.get<{
-            data: {
-                id: string
-                stryde_id: string
-                status: string
-                message: string | null
-                created_at: string
-            }[]
-        }>("/api/v1/me/applications", { token }),
+        api.get<{ data: MyApplication[] }>("/api/v1/me/applications", {
+            token,
+        }),
+}
+
+/** One of the caller's own applications, with the work it refers to. */
+export type MyApplication = {
+    id: string
+    stryde_id: string
+    /** Null when the Stryde was removed. */
+    stryde_path: string | null
+    title: string | null
+    organization_name: string | null
+    reward_display: string | null
+    status: string
+    message: string | null
+    created_at: string
 }
 
 export const myWork = (token: string) =>
@@ -335,9 +343,12 @@ export const verification = {
             params: Record<string, unknown>
         }[]
     ) =>
-        api.post<{ data: PreviewedCondition[] }>("/api/v1/verification/preview", {
-            conditions,
-        }),
+        api.post<{ data: PreviewedCondition[] }>(
+            "/api/v1/verification/preview",
+            {
+                conditions,
+            }
+        ),
 
     /**
      * Run a submission's checks again.

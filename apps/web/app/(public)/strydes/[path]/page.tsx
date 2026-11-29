@@ -39,7 +39,11 @@ export default async function StrydePage({ params }: Params) {
 
     return (
         <div className="mx-auto max-w-6xl px-4 py-10">
-            <StrydeDetail reference={path} />
+            {/* Keyed by the path so moving to another Stryde starts a fresh
+                page: the detail component holds the "submit work" dialog's open
+                state, and a cached render of one Stryde must never be reused for
+                another. */}
+            <StrydeDetail key={path} reference={path} />
         </div>
     )
 }

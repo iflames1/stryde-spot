@@ -26,10 +26,7 @@ export default async function ProjectSettingsPage({ params }: Params) {
     return (
         <RequireAuth>
             <div className="mx-auto max-w-2xl px-4 py-10">
-                <ProjectSettings
-                    organizationSlug={org}
-                    projectSlug={project}
-                />
+                <ProjectSettings organizationSlug={org} projectSlug={project} />
             </div>
         </RequireAuth>
     )

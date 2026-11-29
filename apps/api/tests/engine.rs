@@ -188,10 +188,12 @@ impl Fixture {
                     visibility: stryde_api::domain::Visibility::Public,
                     application_mode: stryde_api::domain::ApplicationMode::Open,
                     capacity: 1,
-                    reward_asset: stryde_api::domain::RewardAsset::Native,
-                    reward_amount: Some("500".to_string()),
-                    reward_chain_id: Some(968),
-                    reward_token_address: None,
+                    reward_asset: stryde_api::domain::RewardAsset::Erc20,
+                    reward_amount: Some("500000000".to_string()),
+                    reward_chain_id: Some(44005),
+                    reward_token_address: Some(
+                        "0x456569838f1d43009a91eba4263147afd7233483".to_string(),
+                    ),
                     reward_currency: None,
                     deadline_at: None,
                     requirement_policy: RequirementPolicy::All,
@@ -280,7 +282,11 @@ async fn a_stryde_can_be_created_published_and_discovered() {
 
     assert_eq!(view.status, StrydeStatus::Open);
     assert_eq!(view.slots_remaining, 1);
-    assert_eq!(view.reward.display.as_deref(), Some("500 tBOT"));
+    assert_eq!(
+        view.reward.display.as_deref(),
+        Some("$500"),
+        "a reward is presented as money, not as a token amount"
+    );
 
     // Discoverable by a stranger.
     let page = strydes
@@ -937,7 +943,7 @@ async fn a_wallet_can_be_recorded_as_a_way_in() {
         &mut conn,
         ids::new_id(),
         user,
-        968,
+        44005,
         &address,
         None,
         true,
@@ -977,7 +983,7 @@ async fn a_wallet_address_cannot_be_claimed_twice() {
         &mut conn,
         ids::new_id(),
         first,
-        968,
+        44005,
         &address,
         None,
         true,
@@ -991,7 +997,7 @@ async fn a_wallet_address_cannot_be_claimed_twice() {
         &mut conn,
         ids::new_id(),
         second,
-        677,
+        1,
         &address,
         None,
         true,
@@ -1015,7 +1021,7 @@ async fn finding_a_wallet_ignores_the_chain_it_is_asked_about() {
         &mut conn,
         ids::new_id(),
         user,
-        968,
+        44005,
         &address,
         None,
         true,
@@ -1023,7 +1029,7 @@ async fn finding_a_wallet_ignores_the_chain_it_is_asked_about() {
     .await
     .expect("a wallet");
 
-    let found = stryde_api::modules::wallets::repo::find_by_address(&mut conn, 677, &address)
+    let found = stryde_api::modules::wallets::repo::find_by_address(&mut conn, 1, &address)
         .await
         .expect("a query");
 
@@ -1492,4 +1498,110 @@ async fn two_strydes_never_share_a_path() {
             view.path
         );
     }
+}
+
+/// The dead end a requirementless draft used to be.
+///
+/// A Stryde cannot be published without a requirement, and an unpublished Stryde
+/// cannot be funded. Before this, the web app had no way to add one to a draft,
+/// so such a draft could only be abandoned. The API already allowed it; this is
+/// the test that keeps it true.
+#[tokio::test]
+async fn a_requirementless_draft_can_be_given_one_and_then_published() {
+    let fixture = Fixture::new().await;
+    let strydes = fixture.strydes();
+
+    let draft = strydes
+        .create(
+            &fixture.owner(),
+            &project_ref(&fixture.organization_slug, &fixture.project_slug),
+            CreateStrydeRequest {
+                title: "A draft created before its conditions".to_string(),
+                summary: None,
+                description: None,
+                kind: stryde_api::domain::StrydeKind::Task,
+                visibility: stryde_api::domain::Visibility::Public,
+                application_mode: stryde_api::domain::ApplicationMode::Open,
+                capacity: 1,
+                reward_asset: stryde_api::domain::RewardAsset::None,
+                reward_amount: None,
+                reward_chain_id: None,
+                reward_token_address: None,
+                reward_currency: None,
+                deadline_at: None,
+                requirement_policy: RequirementPolicy::All,
+                requirements: vec![],
+            },
+        )
+        .await
+        .expect("a draft with no requirements");
+
+    let refused = strydes
+        .transition(
+            &fixture.owner(),
+            draft.id,
+            TransitionRequest {
+                trigger: Trigger::Publish,
+                version: draft.version,
+                note: None,
+            },
+        )
+        .await;
+
+    assert!(
+        refused.is_err(),
+        "a requirementless draft is not publishable"
+    );
+
+    let updated = strydes
+        .update(
+            &fixture.owner(),
+            draft.id,
+            UpdateStrydeRequest {
+                title: None,
+                summary: None,
+                description: None,
+                kind: None,
+                visibility: None,
+                application_mode: None,
+                capacity: None,
+                reward_asset: None,
+                reward_amount: None,
+                reward_chain_id: None,
+                reward_token_address: None,
+                reward_currency: None,
+                deadline_at: None,
+                clear_deadline: false,
+                requirements: Some(vec![RequirementInput {
+                    provider: stryde_api::domain::VerificationProvider::Human,
+                    method: "manual_approval".to_string(),
+                    params: serde_json::json!({}),
+                    is_required: true,
+                    mode: stryde_api::domain::RequirementMode::Manual,
+                }]),
+            },
+        )
+        .await
+        .expect("requirements are accepted on a draft");
+
+    assert_eq!(
+        updated.status,
+        StrydeStatus::Draft,
+        "adding a requirement does not publish by itself"
+    );
+
+    let published = strydes
+        .transition(
+            &fixture.owner(),
+            draft.id,
+            TransitionRequest {
+                trigger: Trigger::Publish,
+                version: updated.version,
+                note: None,
+            },
+        )
+        .await
+        .expect("the draft is publishable now");
+
+    assert_eq!(published.status, StrydeStatus::Open);
 }

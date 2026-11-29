@@ -20,10 +20,17 @@ export type DiscoveryFilters = {
     sort: "newest" | "deadline"
 }
 
+/**
+ * Discovery opens on work that can be taken on now.
+ *
+ * A visitor arriving at "find work" is deciding what to do next, and a list
+ * dominated by finished Strydes answers a question nobody asked. The other states
+ * are one choice away rather than the default.
+ */
 export const EMPTY_FILTERS: DiscoveryFilters = {
     q: "",
     kind: "",
-    status: "",
+    status: "open",
     applicationMode: "",
     hasReward: false,
     sort: "newest",
@@ -57,9 +64,9 @@ export function hasActiveFilters(filters: DiscoveryFilters): boolean {
     return (
         filters.q !== "" ||
         filters.kind !== "" ||
-        filters.status !== "" ||
+        filters.status !== EMPTY_FILTERS.status ||
         filters.applicationMode !== "" ||
         filters.hasReward ||
-        filters.sort !== "newest"
+        filters.sort !== EMPTY_FILTERS.sort
     )
 }

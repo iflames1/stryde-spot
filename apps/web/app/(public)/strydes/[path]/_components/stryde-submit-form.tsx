@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { Plus, X } from "lucide-react"
@@ -31,6 +31,7 @@ import {
     SelectTrigger,
     SelectValue,
 } from "@/components/ui/select"
+import { MarkdownEditor } from "@/components/markdown/markdown-editor"
 import { evidenceKindLabel } from "@/lib/format"
 
 /** The kinds a person can offer from a form. */
@@ -58,12 +59,64 @@ function blankEvidence(): Draft {
     }
 }
 
+/** Where the written part of a submission waits between visits. */
+function draftKey(strydeId: string): string {
+    return `stryde-submission-draft:${strydeId}`
+}
+
+function readDraft(key: string): { summary: string; content: string } | null {
+    if (typeof window === "undefined") return null
+
+    try {
+        const raw = window.sessionStorage.getItem(key)
+        if (!raw) return null
+
+        const value = JSON.parse(raw) as unknown
+        if (typeof value !== "object" || value === null) return null
+
+        const { summary, content } = value as Record<string, unknown>
+        if (typeof summary !== "string" || typeof content !== "string") {
+            return null
+        }
+
+        return { summary, content }
+    } catch {
+        return null
+    }
+}
+
+function writeDraft(key: string, draft: { summary: string; content: string }) {
+    if (typeof window === "undefined") return
+
+    try {
+        window.sessionStorage.setItem(key, JSON.stringify(draft))
+    } catch {
+        // A full or disabled store is not a reason to lose the submission the
+        // person is still writing.
+    }
+}
+
+function removeDraft(key: string) {
+    if (typeof window === "undefined") return
+
+    try {
+        window.sessionStorage.removeItem(key)
+    } catch {
+        // Nothing to do; the draft simply outlives this dialog.
+    }
+}
+
 /**
  * Deliver work.
  *
  * One form for a first submission and a resubmission: which one it is follows
  * from the Stryde's status, and a contributor who has been asked for changes
  * should not have to find a different button.
+ *
+ * The written part is preserved as it is typed, so closing the dialog or
+ * navigating away does not throw away a long description of the work. That is
+ * why closing is not destructive — the draft comes back on the next open, and
+ * discarding it takes an explicit action.
  *
  * The API decides whether what comes out of here is enough. This form checks
  * only what it can check without guessing — that something has been written and
@@ -84,12 +137,61 @@ export function SubmitWorkDialog({
     /** Whether this is a revision after a change request. */
     resubmitting: boolean
 }) {
+    return (
+        <Dialog open={open} onOpenChange={onOpenChange}>
+            <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+                {/* Mounted only while open, so the draft is read once, when the
+                    person is in the form, rather than kept in step by an
+                    effect. */}
+                {open ? (
+                    <SubmitWorkForm
+                        // The form reads its saved draft once, at mount, so a
+                        // different Stryde has to be a different mount.
+                        key={strydeId}
+                        strydeId={strydeId}
+                        requirements={requirements}
+                        resubmitting={resubmitting}
+                        onClose={() => onOpenChange(false)}
+                    />
+                ) : null}
+            </DialogContent>
+        </Dialog>
+    )
+}
+
+function SubmitWorkForm({
+    strydeId,
+    requirements,
+    resubmitting,
+    onClose,
+}: {
+    strydeId: string
+    requirements: RequirementView[]
+    resubmitting: boolean
+    onClose: () => void
+}) {
     const token = useAuthToken()
     const queryClient = useQueryClient()
 
-    const [summary, setSummary] = useState("")
-    const [content, setContent] = useState("")
+    const key = draftKey(strydeId)
+    const [initial] = useState(() => readDraft(key))
+
+    const [summary, setSummary] = useState(initial?.summary ?? "")
+    const [content, setContent] = useState(initial?.content ?? "")
     const [evidence, setEvidence] = useState<Draft[]>([])
+    const [restored, setRestored] = useState(initial !== null)
+
+    // Autosave. Empty fields remove the key, so a cleared form is not a draft.
+    // Writing to storage is the external system this effect exists for; it never
+    // sets React state.
+    useEffect(() => {
+        if (summary === "" && content === "") {
+            removeDraft(key)
+            return
+        }
+
+        writeDraft(key, { summary, content })
+    }, [key, summary, content])
 
     const mutation = useMutation({
         mutationFn: () =>
@@ -98,8 +200,8 @@ export function SubmitWorkDialog({
                 {
                     summary,
                     content: content.trim() || null,
-                    evidence: evidence.map(({ key, ...piece }) => {
-                        void key
+                    evidence: evidence.map(({ key: rowKey, ...piece }) => {
+                        void rowKey
                         return {
                             ...piece,
                             uri: piece.uri?.trim() || null,
@@ -110,15 +212,24 @@ export function SubmitWorkDialog({
                 token ?? ""
             ),
         onSuccess: async () => {
+            // The contract needs a commitment for this exact revision, and only
+            // the contributor can sign it. Saying so here is what turns
+            // "submitted" into "approval will pay".
             toast.success(
                 resubmitting ? "Revision sent for review." : "Work submitted."
             )
-            reset()
-            onOpenChange(false)
-            await queryClient.invalidateQueries({
-                queryKey: ["stryde", strydeId],
-            })
+            toast.info(
+                "Next: anchor this revision's evidence hash in the escrow panel so approval can pay out."
+            )
+            discard()
+            onClose()
+            await queryClient.invalidateQueries({ queryKey: ["stryde"] })
             await queryClient.invalidateQueries({ queryKey: ["strydes"] })
+            // The revision history is its own query. Without this the list
+            // still says nothing has been delivered right after sending it.
+            await queryClient.invalidateQueries({
+                queryKey: ["submissions", strydeId],
+            })
         },
         onError: (error) =>
             toast.error(
@@ -126,114 +237,148 @@ export function SubmitWorkDialog({
             ),
     })
 
-    function reset() {
+    /** Throw the draft away, on purpose. */
+    function discard() {
         setSummary("")
         setContent("")
         setEvidence([])
+        setRestored(false)
+        removeDraft(key)
     }
 
     const incomplete = summary.trim().length === 0
 
     return (
-        <Dialog
-            open={open}
-            onOpenChange={(next) => {
-                onOpenChange(next)
-                if (!next) reset()
-            }}
-        >
-            <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
-                <DialogHeader>
-                    <DialogTitle>
-                        {resubmitting ? "Send a revision" : "Submit your work"}
-                    </DialogTitle>
-                    <DialogDescription>
-                        Describe what you did and attach what a reviewer needs
-                        to check it. You can revise again if changes are
-                        requested.
-                    </DialogDescription>
-                </DialogHeader>
+        <>
+            <DialogHeader>
+                <DialogTitle>
+                    {resubmitting ? "Send a revision" : "Submit your work"}
+                </DialogTitle>
+                <DialogDescription>
+                    Describe what you did and attach what a reviewer needs to
+                    check it. You can revise again if changes are requested.
+                </DialogDescription>
+            </DialogHeader>
 
-                <div className="space-y-5">
-                    <div className="space-y-2">
-                        <Label htmlFor="summary">What you did</Label>
-                        <Textarea
-                            id="summary"
-                            value={summary}
-                            onChange={(event) => setSummary(event.target.value)}
-                            placeholder="The short version a reviewer reads first"
-                            rows={3}
-                        />
+            <div className="space-y-5">
+                {restored ? (
+                    <div className="flex items-center gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                        <span className="mr-auto">
+                            Your last draft was restored.
+                        </span>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setSummary("")
+                                setContent("")
+                                setRestored(false)
+                                removeDraft(key)
+                            }}
+                            className="font-medium text-foreground underline underline-offset-2"
+                        >
+                            Start over
+                        </button>
                     </div>
+                ) : null}
 
-                    <div className="space-y-2">
+                <div className="space-y-2">
+                    <Label htmlFor="summary">What you did</Label>
+                    <Textarea
+                        id="summary"
+                        value={summary}
+                        onChange={(event) => setSummary(event.target.value)}
+                        placeholder="The short version a reviewer reads first"
+                        rows={2}
+                    />
+                    <p className="text-xs text-muted-foreground">
+                        One or two sentences. This is what appears on the
+                        submission before the details.
+                    </p>
+                </div>
+
+                <div className="space-y-2">
+                    <div className="flex items-end justify-between gap-3">
                         <Label htmlFor="content">
-                            Notes{" "}
+                            Details{" "}
                             <span className="font-normal text-muted-foreground">
                                 (optional)
                             </span>
                         </Label>
-                        <Textarea
-                            id="content"
-                            value={content}
-                            onChange={(event) => setContent(event.target.value)}
-                            placeholder="Decisions you made, anything worth knowing before reviewing"
-                            rows={5}
-                        />
                     </div>
-
-                    <div className="space-y-3">
-                        <div className="flex items-center justify-between">
-                            <Label>Evidence</Label>
-                            <Button
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                onClick={() =>
-                                    setEvidence((rows) => [
-                                        ...rows,
-                                        blankEvidence(),
-                                    ])
-                                }
-                            >
-                                <Plus aria-hidden className="size-4" />
-                                Add
-                            </Button>
-                        </div>
-
-                        {evidence.map((row, index) => (
-                            <EvidenceRow
-                                key={row.key}
-                                row={row}
-                                requirements={requirements}
-                                onChange={(patch) =>
-                                    setEvidence((rows) =>
-                                        rows.map((candidate, at) =>
-                                            at === index
-                                                ? { ...candidate, ...patch }
-                                                : candidate
-                                        )
-                                    )
-                                }
-                                onRemove={() =>
-                                    setEvidence((rows) =>
-                                        rows.filter((_, at) => at !== index)
-                                    )
-                                }
-                            />
-                        ))}
-                    </div>
+                    <MarkdownEditor
+                        id="content"
+                        value={content}
+                        onChange={setContent}
+                        placeholder="Explain what you built, the decisions you made, and anything worth knowing before reviewing. Headings, lists, links and code blocks are supported."
+                    />
                 </div>
 
-                <DialogFooter>
+                <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                        <div>
+                            <Label>Evidence</Label>
+                            <p className="text-xs text-muted-foreground">
+                                Links or identifiers a reviewer can check
+                                directly.
+                            </p>
+                        </div>
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() =>
+                                setEvidence((rows) => [
+                                    ...rows,
+                                    blankEvidence(),
+                                ])
+                            }
+                        >
+                            <Plus aria-hidden className="size-4" />
+                            Add
+                        </Button>
+                    </div>
+
+                    {evidence.map((row, index) => (
+                        <EvidenceRow
+                            key={row.key}
+                            row={row}
+                            requirements={requirements}
+                            onChange={(patch) =>
+                                setEvidence((rows) =>
+                                    rows.map((candidate, at) =>
+                                        at === index
+                                            ? { ...candidate, ...patch }
+                                            : candidate
+                                    )
+                                )
+                            }
+                            onRemove={() =>
+                                setEvidence((rows) =>
+                                    rows.filter((_, at) => at !== index)
+                                )
+                            }
+                        />
+                    ))}
+                </div>
+            </div>
+
+            <DialogFooter className="gap-2 sm:justify-between">
+                <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={discard}
+                    disabled={mutation.isPending}
+                >
+                    Discard draft
+                </Button>
+
+                <div className="flex gap-2">
                     <Button
                         variant="ghost"
-                        onClick={() => {
-                            reset()
-                            onOpenChange(false)
-                        }}
+                        onClick={onClose}
+                        disabled={mutation.isPending}
                     >
-                        Cancel
+                        Close
                     </Button>
                     <Button
                         onClick={() => mutation.mutate()}
@@ -241,9 +386,9 @@ export function SubmitWorkDialog({
                     >
                         {mutation.isPending ? "Sending…" : "Submit for review"}
                     </Button>
-                </DialogFooter>
-            </DialogContent>
-        </Dialog>
+                </div>
+            </DialogFooter>
+        </>
     )
 }
 

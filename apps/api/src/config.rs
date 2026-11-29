@@ -69,6 +69,7 @@ pub struct Config {
     pub jobs: JobsConfig,
     pub rate_limit: RateLimitConfig,
     pub telemetry: TelemetryConfig,
+    pub escrow: EscrowConfig,
 }
 
 #[derive(Debug, Clone)]
@@ -290,6 +291,54 @@ pub struct TelemetryConfig {
     pub json: bool,
 }
 
+/// The on-chain escrow rail.
+///
+/// A single deployment serves every Stryde. The API never holds a key: it reads
+/// the chain to verify transactions a user signed in their own wallet. That is
+/// why `contract_address` being absent is a supported configuration — the rest
+/// of StrydeSpot keeps working, and only the escrow endpoints report that the
+/// rail is unavailable.
+#[derive(Debug, Clone)]
+pub struct EscrowConfig {
+    pub rpc_url: String,
+    pub chain_id: u64,
+    /// The deployed `StrydeEscrow`. `None` means the rail is not configured.
+    pub contract_address: Option<String>,
+    pub token_address: String,
+    pub token_symbol: String,
+    pub token_decimals: u8,
+    /// Blocks that must be mined after the transaction's block before it is
+    /// treated as confirmed.
+    pub confirmations: u64,
+    /// The contract's refund delay, surfaced to the interface so it can say when
+    /// a refund becomes available rather than only refusing it.
+    pub refund_delay_seconds: u64,
+    pub explorer_url: String,
+    /// A stored view older than this is refreshed from the chain on read.
+    pub sync_stale_seconds: u64,
+    pub request_timeout: Duration,
+}
+
+impl EscrowConfig {
+    pub fn enabled(&self) -> bool {
+        self.contract_address.is_some()
+    }
+
+    /// The explorer link for a transaction.
+    pub fn transaction_url(&self, tx_hash: &str) -> String {
+        format!("{}/tx/{}", self.explorer_url.trim_end_matches('/'), tx_hash)
+    }
+
+    /// The explorer link for an address.
+    pub fn address_url(&self, address: &str) -> String {
+        format!(
+            "{}/address/{}",
+            self.explorer_url.trim_end_matches('/'),
+            address
+        )
+    }
+}
+
 impl Config {
     /// Read and validate configuration from the process environment.
     pub fn from_env() -> Result<Self, ConfigError> {
@@ -423,6 +472,24 @@ impl Config {
                 || src.bool_or("LOG_JSON", environment.is_production()),
         };
 
+        let escrow = EscrowConfig {
+            rpc_url: src.or("ESCROW_RPC_URL", "https://rpc-test.qday.info"),
+            chain_id: src.parse_or("ESCROW_CHAIN_ID", 44005u64),
+            contract_address: optional_address(&mut src, "ESCROW_CONTRACT_ADDRESS"),
+            token_address: optional_address(&mut src, "ESCROW_TOKEN_ADDRESS")
+                .unwrap_or_else(|| "0x456569838f1d43009a91eba4263147afd7233483".to_string()),
+            token_symbol: src.or("ESCROW_TOKEN_SYMBOL", "tUSD8"),
+            token_decimals: src.parse_or("ESCROW_TOKEN_DECIMALS", 6u8),
+            confirmations: src.parse_or("ESCROW_CONFIRMATIONS", 1u64),
+            refund_delay_seconds: src.parse_or("ESCROW_REFUND_DELAY_SECONDS", 1_209_600u64),
+            explorer_url: src
+                .or("ESCROW_EXPLORER_URL", "https://explorer-test.qday.info")
+                .trim_end_matches('/')
+                .to_string(),
+            sync_stale_seconds: src.parse_or("ESCROW_SYNC_STALE_SECONDS", 60u64),
+            request_timeout: Duration::from_secs(src.parse_or("ESCROW_RPC_TIMEOUT_SECONDS", 15u64)),
+        };
+
         let config = Config {
             environment,
             api,
@@ -434,6 +501,7 @@ impl Config {
             jobs,
             rate_limit,
             telemetry,
+            escrow,
         };
 
         let mut errors = src.take_errors();
@@ -510,7 +578,47 @@ impl Config {
             errors.push("DATABASE_MAX_CONNECTIONS must be greater than zero".to_string());
         }
 
+        if self.escrow.chain_id == 0 {
+            errors.push("ESCROW_CHAIN_ID must be greater than zero".to_string());
+        }
+
+        if self.escrow.token_decimals > 36 {
+            errors.push("ESCROW_TOKEN_DECIMALS must be between 0 and 36".to_string());
+        }
+
+        if self.escrow.confirmations == 0 {
+            errors.push("ESCROW_CONFIRMATIONS must be at least 1".to_string());
+        }
+
+        if self.escrow.enabled() && self.environment.is_production() {
+            if !self.escrow.rpc_url.starts_with("https://") {
+                errors.push("ESCROW_RPC_URL must use https in production".to_string());
+            }
+            if !self.escrow.explorer_url.starts_with("https://") {
+                errors.push("ESCROW_EXPLORER_URL must use https in production".to_string());
+            }
+        }
+
         errors
+    }
+}
+
+/// Read an address, normalised to lowercase, or report why it is not one.
+///
+/// An optional address that is present but malformed is an error rather than
+/// silently `None`: a deployment that mistyped the contract address must fail at
+/// boot, not quietly disable the payment rail.
+fn optional_address(src: &mut EnvSource, key: &str) -> Option<String> {
+    let raw = src.optional(key)?;
+
+    match raw.trim().parse::<alloy_primitives::Address>() {
+        Ok(address) => Some(format!("{address:#x}")),
+        Err(_) => {
+            src.push_error(format!(
+                "{key} must be a 0x-prefixed 20-byte Ethereum address"
+            ));
+            None
+        }
     }
 }
 

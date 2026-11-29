@@ -794,9 +794,9 @@ mod tests {
 
     #[test]
     fn a_pull_request_url_is_read() {
-        let reference = read_reference("https://github.com/botchain/core/pull/42").expect("read");
+        let reference = read_reference("https://github.com/acme/core/pull/42").expect("read");
 
-        assert_eq!(reference.owner, "botchain");
+        assert_eq!(reference.owner, "acme");
         assert_eq!(reference.repository, "core");
         assert_eq!(reference.number, 42);
         assert_eq!(reference.kind, ReferenceKind::PullRequest);
@@ -804,7 +804,7 @@ mod tests {
 
     #[test]
     fn an_issue_url_is_read_as_an_issue() {
-        let reference = read_reference("https://github.com/botchain/core/issues/7").expect("read");
+        let reference = read_reference("https://github.com/acme/core/issues/7").expect("read");
 
         assert_eq!(reference.kind, ReferenceKind::Issue);
         assert_eq!(reference.number, 7);
@@ -812,9 +812,9 @@ mod tests {
 
     #[test]
     fn a_shorthand_reference_is_read() {
-        let reference = read_reference("botchain/core#12").expect("read");
+        let reference = read_reference("acme/core#12").expect("read");
 
-        assert_eq!(reference.owner, "botchain");
+        assert_eq!(reference.owner, "acme");
         assert_eq!(reference.number, 12);
     }
 
@@ -822,10 +822,10 @@ mod tests {
     fn a_url_that_is_not_a_reference_is_not_read_as_one() {
         for candidate in [
             "https://example.com/docs",
-            "https://github.com/botchain/core",
-            "https://github.com/botchain/core/tree/dev",
+            "https://github.com/acme/core",
+            "https://github.com/acme/core/tree/dev",
             "not a url at all",
-            "https://github.com/botchain/core/pull/not-a-number",
+            "https://github.com/acme/core/pull/not-a-number",
         ] {
             assert!(
                 read_reference(candidate).is_none(),
@@ -836,10 +836,10 @@ mod tests {
 
     #[test]
     fn evidence_is_matched_to_the_condition_that_asked_for_it() {
-        let pr = requirement("pr_merged", json!({ "repository": "botchain/core" }));
-        let issue = requirement("issue_opened", json!({ "repository": "botchain/core" }));
+        let pr = requirement("pr_merged", json!({ "repository": "acme/core" }));
+        let issue = requirement("issue_opened", json!({ "repository": "acme/core" }));
 
-        let items = vec![evidence("https://github.com/botchain/core/issues/7")];
+        let items = vec![evidence("https://github.com/acme/core/issues/7")];
 
         assert!(
             find_reference(&pr, &items).is_none(),
@@ -851,7 +851,7 @@ mod tests {
     #[test]
     fn a_merged_pull_request_passes() {
         let outcome = interpret_pr_merged(
-            &json!({ "repository": "botchain/core" }),
+            &json!({ "repository": "acme/core" }),
             &json!({ "number": 42, "state": "closed", "merged": true, "title": "Add a thing", "base": { "ref": "dev" } }),
         );
 
@@ -861,7 +861,7 @@ mod tests {
     #[test]
     fn an_unmerged_pull_request_fails_and_says_so() {
         let outcome = interpret_pr_merged(
-            &json!({ "repository": "botchain/core" }),
+            &json!({ "repository": "acme/core" }),
             &json!({ "number": 42, "state": "open", "merged": false, "title": "Add a thing" }),
         );
 
@@ -873,7 +873,7 @@ mod tests {
     #[test]
     fn the_wrong_base_branch_fails_and_names_both_branches() {
         let outcome = interpret_pr_merged(
-            &json!({ "repository": "botchain/core", "base_branch": "dev" }),
+            &json!({ "repository": "acme/core", "base_branch": "dev" }),
             &json!({ "merged": true, "state": "closed", "base": { "ref": "main" } }),
         );
 
@@ -886,7 +886,7 @@ mod tests {
     #[test]
     fn a_missing_label_fails() {
         let outcome = interpret_pr_merged(
-            &json!({ "repository": "botchain/core", "label": "bounty" }),
+            &json!({ "repository": "acme/core", "label": "bounty" }),
             &json!({ "merged": true, "state": "closed", "labels": [{ "name": "docs" }] }),
         );
 
@@ -896,7 +896,7 @@ mod tests {
     #[test]
     fn a_label_matches_regardless_of_case() {
         let outcome = interpret_pr_merged(
-            &json!({ "repository": "botchain/core", "label": "Bounty" }),
+            &json!({ "repository": "acme/core", "label": "Bounty" }),
             &json!({ "merged": true, "state": "closed", "labels": [{ "name": "bounty" }] }),
         );
 
@@ -906,7 +906,7 @@ mod tests {
     #[test]
     fn a_title_match_is_case_insensitive() {
         let outcome = interpret_pr_merged(
-            &json!({ "repository": "botchain/core", "title_contains": "SETTLEMENT" }),
+            &json!({ "repository": "acme/core", "title_contains": "SETTLEMENT" }),
             &json!({ "merged": true, "state": "closed", "title": "Document the Settlement flow" }),
         );
 
@@ -917,7 +917,7 @@ mod tests {
     fn nothing_found_in_activity_is_a_failure_with_a_way_forward() {
         let outcome = interpret_search(
             "pr_merged",
-            &json!({ "repository": "botchain/core" }),
+            &json!({ "repository": "acme/core" }),
             &[],
             None,
         );
@@ -996,7 +996,7 @@ mod tests {
         // an issue would let an "open an issue" condition be satisfied by
         // something else entirely.
         let outcome = interpret_issue(
-            &json!({ "repository": "botchain/core" }),
+            &json!({ "repository": "acme/core" }),
             &json!({ "number": 3, "title": "Fix it", "pull_request": { "url": "..." } }),
         );
 
@@ -1006,7 +1006,7 @@ mod tests {
     #[test]
     fn an_issue_with_the_expected_label_and_title_passes() {
         let outcome = interpret_issue(
-            &json!({ "repository": "botchain/core", "title_contains": "bug", "label": "triage" }),
+            &json!({ "repository": "acme/core", "title_contains": "bug", "label": "triage" }),
             &json!({ "number": 3, "title": "A bug report", "labels": [{ "name": "triage" }] }),
         );
 
@@ -1015,11 +1015,11 @@ mod tests {
 
     #[test]
     fn the_reference_is_chosen_from_the_evidence_that_matches() {
-        let pr = requirement("pr_merged", json!({ "repository": "botchain/core" }));
+        let pr = requirement("pr_merged", json!({ "repository": "acme/core" }));
 
         let items = vec![
             evidence("https://example.com/notes"),
-            evidence("https://github.com/botchain/core/pull/9"),
+            evidence("https://github.com/acme/core/pull/9"),
         ];
 
         assert_eq!(find_reference(&pr, &items).unwrap().number, 9);

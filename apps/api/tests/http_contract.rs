@@ -137,7 +137,7 @@ async fn readiness_reports_both_dependencies() {
 }
 
 #[tokio::test]
-async fn the_chain_metadata_covers_bot_chain() {
+async fn the_chain_metadata_describes_the_settlement_network() {
     let state = state().await;
     let response = get(&state, "/api/v1/chains").await;
 
@@ -145,20 +145,36 @@ async fn the_chain_metadata_covers_bot_chain() {
 
     let body = body_json(response).await;
     let chains = body["data"].as_array().expect("a list of chains");
+    assert_eq!(chains.len(), 1, "only the settlement network is served");
 
-    let mainnet = chains
+    let aevum = chains
         .iter()
-        .find(|c| c["chain_id"] == 677)
-        .expect("mainnet 677");
-    assert_eq!(mainnet["rpc_url"], "https://rpc.botchain.ai");
-    assert_eq!(mainnet["native_currency"]["symbol"], "BOT");
+        .find(|c| c["chain_id"] == 44005)
+        .expect("QDay Aevum 44005");
+    assert_eq!(aevum["rpc_url"], "https://rpc-test.qday.info");
+    assert_eq!(aevum["explorer_url"], "https://explorer-test.qday.info");
+    assert_eq!(aevum["native_currency"]["symbol"], "tQDAY");
+    assert_eq!(aevum["testnet"], true);
+}
 
-    let testnet = chains
-        .iter()
-        .find(|c| c["chain_id"] == 968)
-        .expect("testnet 968");
-    assert_eq!(testnet["rpc_url"], "https://rpc.bohr.life");
-    assert_eq!(testnet["native_currency"]["symbol"], "tBOT");
+#[tokio::test]
+async fn the_escrow_config_is_public_and_can_be_disabled() {
+    let state = state().await;
+    let response = get(&state, "/api/v1/escrow/config").await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let body = body_json(response).await;
+    assert_eq!(body["chain_id"], 44005);
+    assert_eq!(
+        body["token_address"],
+        "0x456569838f1d43009a91eba4263147afd7233483"
+    );
+    assert_eq!(body["token_decimals"], 6);
+    // The integration configuration sets no contract address, so the rail is
+    // reported as unavailable rather than pretending to work.
+    assert_eq!(body["enabled"], false);
+    assert_eq!(body["contract_address"], serde_json::Value::Null);
 }
 
 #[tokio::test]
@@ -171,6 +187,10 @@ async fn the_openapi_document_describes_the_surface() {
     let body = body_json(response).await;
     assert_eq!(body["info"]["title"], "StrydeSpot API");
     assert!(body["paths"]["/api/v1/chains"].is_object());
+    assert!(body["paths"]["/api/v1/escrow/config"].is_object());
+    assert!(body["paths"]["/api/v1/strydes/{stryde_id}/escrow"].is_object());
+    assert!(body["paths"]["/api/v1/strydes/{stryde_id}/escrow/settlement"].is_object());
+    assert!(body["paths"]["/api/v1/strydes/{stryde_id}/escrow/approve"].is_object());
 
     // The shared vocabulary is part of the published contract, so a client can
     // generate types for Stryde states and reward assets.
@@ -183,6 +203,9 @@ async fn the_openapi_document_describes_the_surface() {
         "ProblemDetails",
         "Chain",
         "OrgRole",
+        "EscrowState",
+        "EscrowResponse",
+        "EscrowTransactionKind",
     ] {
         assert!(
             schemas.contains_key(expected),
@@ -361,7 +384,7 @@ async fn the_preview_writes_the_requirement_in_the_contributors_words() {
                 {
                     "provider": "github",
                     "method": "pr_merged",
-                    "params": { "repository": "botchain/core", "base_branch": "dev" }
+                    "params": { "repository": "acme/core", "base_branch": "dev" }
                 }
             ]
         }),
@@ -392,7 +415,7 @@ async fn the_preview_writes_the_requirement_in_the_contributors_words() {
         body["data"][1]["summary"]
             .as_str()
             .expect("a sentence")
-            .contains("botchain/core"),
+            .contains("acme/core"),
         "a GitHub condition reads the same way"
     );
 }

@@ -248,7 +248,7 @@ const POST_HOSTS: &[&str] = &[
 
 /// Read the numeric post id out of an X URL.
 ///
-/// `https://x.com/botchain/status/1234` and
+/// `https://x.com/acme/status/1234` and
 /// `https://twitter.com/i/web/status/1234` both resolve to `1234`.
 pub fn read_post_id(url: &str) -> Option<String> {
     let trimmed = url.trim();
@@ -654,7 +654,7 @@ mod tests {
     #[test]
     fn a_post_url_yields_its_id() {
         assert_eq!(
-            read_post_id("https://x.com/botchain/status/1234567890").as_deref(),
+            read_post_id("https://x.com/acme/status/1234567890").as_deref(),
             Some("1234567890")
         );
         assert_eq!(
@@ -666,9 +666,9 @@ mod tests {
     #[test]
     fn something_that_is_not_a_post_link_is_not_read_as_one() {
         for candidate in [
-            "https://x.com/botchain",
+            "https://x.com/acme",
             "https://example.com/status/1",
-            "https://x.com/botchain/status/",
+            "https://x.com/acme/status/",
             "",
         ] {
             assert!(read_post_id(candidate).is_none(), "`{candidate}`");
@@ -697,12 +697,12 @@ mod tests {
     fn a_post_with_every_required_word_passes() {
         let posts = vec![post(
             "1",
-            "Building on @botchain #buildinpublic",
+            "Building on @acme #buildinpublic",
             "2026-10-01T10:00:00Z",
         )];
 
         let outcome = interpret_posts(
-            &json!({ "must_contain": ["@botchain", "#buildinpublic"] }),
+            &json!({ "must_contain": ["@acme", "#buildinpublic"] }),
             &posts,
             None,
         );
@@ -714,10 +714,10 @@ mod tests {
     fn a_post_missing_one_required_word_fails() {
         // All the words are required. Treating them as alternatives would pass
         // work that does not do what was asked.
-        let posts = vec![post("1", "Building on @botchain", "2026-10-01T10:00:00Z")];
+        let posts = vec![post("1", "Building on @acme", "2026-10-01T10:00:00Z")];
 
         let outcome = interpret_posts(
-            &json!({ "must_contain": ["@botchain", "#buildinpublic"] }),
+            &json!({ "must_contain": ["@acme", "#buildinpublic"] }),
             &posts,
             None,
         );
@@ -728,9 +728,9 @@ mod tests {
 
     #[test]
     fn matching_ignores_case() {
-        let posts = vec![post("1", "Using BOTCHAIN today", "2026-10-01T10:00:00Z")];
+        let posts = vec![post("1", "Using ACME today", "2026-10-01T10:00:00Z")];
 
-        let outcome = interpret_posts(&json!({ "must_contain": ["botchain"] }), &posts, None);
+        let outcome = interpret_posts(&json!({ "must_contain": ["acme"] }), &posts, None);
         assert_eq!(outcome.status, crate::domain::VerificationStatus::Passed);
     }
 
@@ -738,12 +738,12 @@ mod tests {
     fn a_post_older_than_the_window_fails() {
         let posts = vec![post(
             "1",
-            "#botchain",
+            "#acme",
             &(chrono::Utc::now() - chrono::Duration::hours(200)).to_rfc3339(),
         )];
 
         let outcome = interpret_posts(
-            &json!({ "must_contain": ["#botchain"], "within_hours": 24 }),
+            &json!({ "must_contain": ["#acme"], "within_hours": 24 }),
             &posts,
             None,
         );
@@ -758,30 +758,26 @@ mod tests {
             .unwrap()
             .with_timezone(&chrono::Utc);
 
-        let posts = vec![post("1", "#botchain", "2026-01-01T00:00:00Z")];
+        let posts = vec![post("1", "#acme", "2026-01-01T00:00:00Z")];
 
-        let outcome = interpret_posts(
-            &json!({ "must_contain": ["#botchain"] }),
-            &posts,
-            Some(since),
-        );
+        let outcome = interpret_posts(&json!({ "must_contain": ["#acme"] }), &posts, Some(since));
         assert_eq!(outcome.status, crate::domain::VerificationStatus::Failed);
     }
 
     #[test]
     fn a_post_with_no_timestamp_is_judged_on_its_words() {
         // Rather than failing on a field the contributor does not control.
-        let posts = vec![json!({ "id": "1", "text": "#botchain" })];
+        let posts = vec![json!({ "id": "1", "text": "#acme" })];
 
-        let outcome = interpret_posts(&json!({ "must_contain": ["#botchain"] }), &posts, None);
+        let outcome = interpret_posts(&json!({ "must_contain": ["#acme"] }), &posts, None);
         assert_eq!(outcome.status, crate::domain::VerificationStatus::Passed);
     }
 
     #[test]
     fn a_mention_is_found_and_reads_without_the_at_sign_in_the_setting() {
-        let posts = vec![post("1", "Thanks @botchain!", "2026-10-01T10:00:00Z")];
+        let posts = vec![post("1", "Thanks @acme!", "2026-10-01T10:00:00Z")];
 
-        let outcome = interpret_mentions(&json!({ "handle": "botchain" }), &posts, None);
+        let outcome = interpret_mentions(&json!({ "handle": "acme" }), &posts, None);
         assert_eq!(outcome.status, crate::domain::VerificationStatus::Passed);
     }
 
@@ -794,15 +790,15 @@ mod tests {
             "entities": { "mentions": [{ "username": "someoneelse" }] }
         })];
 
-        let outcome = interpret_mentions(&json!({ "handle": "botchain" }), &posts, None);
+        let outcome = interpret_mentions(&json!({ "handle": "acme" }), &posts, None);
         assert_eq!(outcome.status, crate::domain::VerificationStatus::Failed);
     }
 
     #[test]
     fn a_mention_requirement_is_not_satisfied_by_the_word_alone() {
-        let posts = vec![post("1", "I like botchain a lot", "2026-10-01T10:00:00Z")];
+        let posts = vec![post("1", "I like acme a lot", "2026-10-01T10:00:00Z")];
 
-        let outcome = interpret_mentions(&json!({ "handle": "botchain" }), &posts, None);
+        let outcome = interpret_mentions(&json!({ "handle": "acme" }), &posts, None);
         assert_eq!(outcome.status, crate::domain::VerificationStatus::Failed);
     }
 
@@ -918,7 +914,7 @@ mod tests {
 
     #[test]
     fn an_escaped_ampersand_still_matches() {
-        let posts = vec![post("1", "R&amp;D at #botchain", "2026-10-01T10:00:00Z")];
+        let posts = vec![post("1", "R&amp;D at #acme", "2026-10-01T10:00:00Z")];
 
         let outcome = interpret_posts(&json!({ "must_contain": ["r&d"] }), &posts, None);
         assert_eq!(outcome.status, crate::domain::VerificationStatus::Passed);

@@ -1,9 +1,8 @@
 "use client"
 
-import Link from "next/link"
 import { useQuery } from "@tanstack/react-query"
 import { useOrganization } from "@/lib/queries/organizations"
-import { Building2, Plus, Settings } from "lucide-react"
+import { Plus } from "lucide-react"
 import { projects } from "@/lib/api"
 import { StrydeCard } from "@/components/strydes/stryde-card"
 import { ButtonLink } from "@/components/ui/button-link"
@@ -83,16 +82,6 @@ export function ProjectView({
             <header className="space-y-5 border-b border-border pb-8">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                     <div className="min-w-0 space-y-3">
-                        <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
-                            <Building2 aria-hidden className="size-3.5" />
-                            <Link
-                                href={`/o/${data.organization_slug}`}
-                                className="text-foreground underline-offset-4 hover:underline"
-                            >
-                                {data.organization_name}
-                            </Link>
-                        </p>
-
                         <div className="flex flex-wrap items-center gap-2.5">
                             <h1 className="text-2xl font-semibold tracking-[-0.02em]">
                                 {data.name}
@@ -110,24 +99,13 @@ export function ProjectView({
                     </div>
 
                     {canAdminister ? (
-                        <div className="flex shrink-0 items-center gap-2">
-                            <ButtonLink
-                                href={`/o/${data.organization_slug}/${data.slug}/settings`}
-                                variant="outline"
-                                size="sm"
-                            >
-                                <Settings aria-hidden className="size-4" />
-                                Settings
-                            </ButtonLink>
-
-                            <ButtonLink
-                                href={`/o/${data.organization_slug}/${data.slug}/new`}
-                                size="sm"
-                            >
-                                <Plus aria-hidden className="size-4" />
-                                New Stryde
-                            </ButtonLink>
-                        </div>
+                        <ButtonLink
+                            href={`/o/${data.organization_slug}/${data.slug}/new`}
+                            size="sm"
+                        >
+                            <Plus aria-hidden className="size-4" />
+                            New Stryde
+                        </ButtonLink>
                     ) : null}
                 </div>
             </header>
@@ -144,17 +122,22 @@ export function ProjectView({
             ) : null}
 
             <section className="space-y-4">
-                <h2 className="text-base font-semibold tracking-[-0.01em]">
-                    Open Strydes
+                <div className="flex items-baseline gap-2">
+                    <h2 className="text-base font-semibold tracking-[-0.01em]">
+                        Open Strydes
+                    </h2>
                     {open.length > 0 ? (
-                        <span className="ml-2 font-normal text-muted-foreground">
+                        <span
+                            data-numeric
+                            className="text-sm text-muted-foreground"
+                        >
                             {open.length}
                         </span>
                     ) : null}
-                </h2>
+                </div>
 
                 {strydes.isPending ? (
-                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                         {Array.from({ length: 3 }).map((_, index) => (
                             <Skeleton key={index} className="h-40 w-full" />
                         ))}
@@ -178,7 +161,7 @@ export function ProjectView({
                         }
                     />
                 ) : (
-                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                         {open.map((stryde) => (
                             <StrydeCard key={stryde.id} stryde={stryde} />
                         ))}

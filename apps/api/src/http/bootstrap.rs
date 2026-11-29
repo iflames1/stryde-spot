@@ -133,6 +133,18 @@ pub fn assemble(deps: Dependencies) -> AppState {
     // two registries and two connection services doing the same work.
     let verification = verification_engine(&config, db.clone(), cache.clone(), clock.clone());
 
+    // The escrow gateway reads the chain; it never signs for it. A deployment
+    // without a contract address still assembles, with the rail reported as
+    // unavailable.
+    let escrow_gateway = crate::modules::escrow::gateway::build(&config.escrow);
+
+    let escrow = Arc::new(crate::modules::escrow::EscrowService::new(
+        db.clone(),
+        clock.clone(),
+        config.escrow.clone(),
+        escrow_gateway,
+    ));
+
     AppState::new(
         config,
         db,
@@ -153,6 +165,7 @@ pub fn assemble(deps: Dependencies) -> AppState {
             submissions,
             connections,
             verification,
+            escrow,
         },
     )
 }

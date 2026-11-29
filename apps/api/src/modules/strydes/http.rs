@@ -354,19 +354,32 @@ pub async fn my_applications(
     authorized: Authorized,
 ) -> AppResult<Json<serde_json::Value>> {
     let applications = state.applications.mine(&authorized.actor, 100).await?;
+    let mut conn = state.db.acquire().await?;
 
-    Ok(Json(serde_json::json!({
-        "data": applications
-            .iter()
-            .map(|application| serde_json::json!({
-                "id": application.id,
-                "stryde_id": application.stryde_id,
-                "status": application.status,
-                "message": application.message,
-                "created_at": application.created_at,
-            }))
-            .collect::<Vec<_>>(),
-    })))
+    let mut data = Vec::with_capacity(applications.len());
+
+    for application in &applications {
+        // The directory of applications carries the work it refers to: a
+        // dashboard that lists an application without the title, the
+        // organization or a link to the Stryde is a list of ids.
+        let row = crate::modules::strydes::repo::find_row(&mut conn, application.stryde_id).await?;
+
+        data.push(serde_json::json!({
+            "id": application.id,
+            "stryde_id": application.stryde_id,
+            "stryde_path": row.as_ref().map(|row| row.stryde.path.clone()),
+            "title": row.as_ref().map(|row| row.stryde.title.clone()),
+            "organization_name": row.as_ref().map(|row| row.organization_name.clone()),
+            "reward_display": row
+                .as_ref()
+                .and_then(|row| crate::modules::strydes::service::display_reward(&row.stryde)),
+            "status": application.status,
+            "message": application.message,
+            "created_at": application.created_at,
+        }));
+    }
+
+    Ok(Json(serde_json::json!({ "data": data })))
 }
 
 /// Work the caller holds.
