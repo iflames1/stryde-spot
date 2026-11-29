@@ -103,14 +103,91 @@ Updated 2026-11-29. Status: first vertical slice complete and verified.
   "welcome seen" flag are in localStorage, read through `useSyncExternalStore`
   so the server and first client render agree.
 
+## Escrow gating and page widths (this pass)
+
+- **A rewarded Stryde is not open until it is funded.** New status
+  `pending_funding` (migration `0009`), automatic trigger `confirm_funding`,
+  applied only after `confirm_funding` verifies the receipt, event and
+  `getTask` (and by `reconcile`/`sync_state_only` when a confirmation was lost).
+  Publish says so honestly ("Fund the reward and it opens to contributors").
+  Unpaid work and a deployment without escrow still open on publish.
+  `StrydeService::with_escrow(bool)` carries that; bootstrap passes
+  `config.escrow.enabled()`.
+- **Project pages show a member their drafts and unfunded Strydes.** Otherwise
+  publishing a rewarded Stryde lost it: nothing else links to
+  `pending_funding`. Visitors still see only browsable work.
+- **The Fund button is reachable.** With no escrow row, the panel now offers
+  Connect wallet beside Fund and points at `/me/settings` for linking.
+- **Context bar no longer mistakes `/o/{org}/settings` for a project.**
+- **One page width.** `PageContainer` (`wide` = `max-w-6xl`, `form` =
+  `max-w-3xl`) replaces every hand-rolled `mx-auto max-w-*` wrapper. Welcome,
+  new-Stryde, settings, members and the organizations page widened from
+  `2xl`/`3xl`; the 6xl pages were already consistent.
+
+### Verification for this pass
+
+- `cargo fmt --check`, `cargo clippy --all-targets -D warnings`,
+  `cargo test --all-targets`: 402 lib, 34 engine, 13 escrow, 15 contract,
+  13 http_contract, 13 submissions, 13 verification — all pass.
+- Web `typecheck`, `lint`, `format:check`, `build` — pass.
+- Browser (1440px): all page wrappers measure 1152 (`wide`) or 768 (`form`).
+  Publishing the seeded draft landed it in `Awaiting funding` with
+  `Connect wallet` + disabled `Fund`; API confirms `pending_funding` in the DB
+  and its absence from `?status=open`. Project listing: 2 rows anonymous,
+  3 rows as the owner.
+
+- Escrow settlement is now exercised end to end against a **real** chain, see
+  the pass below.
+
+## Funding end to end, this pass
+
+Verified 2026-11-29 against `anvil --chain-id 44005` with `DeployLocal`
+(MockERC20 `0x5FbD…0aa3`, StrydeEscrow `0xe7f1…0512`) and a second API instance
+on port 8081 pointed at it:
+
+1. `prepare` → `awaiting_funding`, deterministic task key.
+2. `approve` + `fundTask` on-chain, then `POST /escrow/funding` → escrow
+   `funded`, Stryde **`open`**, timeline carries `escrow_funded` + `resumed`.
+3. Contributor claims, starts, submits Markdown + evidence.
+4. Contributor `submitEvidence(evidenceHash)` → escrow `evidence_submitted`.
+5. `POST /escrow/approve` → `can_settle`, settlement names the revision hash.
+6. `settle` on-chain → escrow `settled`, Stryde `completed`, contributor token
+   balance `+50000000`.
+
+Two defects found and fixed on the way: the escrow `assignee` was invisible
+until the on-chain assignment was confirmed (now falls back to the stored
+assignment), and a connected-but-unlinked wallet failed funding with `403` (the
+panel now links inline). A third: `sync_state_only` no longer asks the chain
+about an `awaiting_funding` task that cannot exist.
+
+Transfer tests: `an_accepted_contributor_is_the_assignee_before_the_chain_is_told`,
+`the_dashboard_counts_a_settlement_as_earnings`.
+
+## Navigation and the dashboard, this pass
+
+- **Primary navigation is Dashboard + Strydes.** Projects, Your Strydes and
+  Organizations moved to the account menu (`secondaryNavigation()`); Projects
+  keeps its page and a footer link. Mobile bar mirrors the header and derives
+  its columns from the item count.
+- **`/dashboard`** is the signed-in home: applications, assignments, submissions
+  awaiting a decision, earnings and organization activity, from one API
+  projection (`modules/dashboard`, owns no tables). `/me` keeps the full lists.
+- Sign-in (password, wallet, Google) and `/welcome` now land on `/dashboard`.
+
+Verified in headless Chrome (1440px + 390px): nav renders "Dashboard | Strydes"
+signed in and "Strydes" signed out; account menu lists Your Strydes,
+Organizations, Projects; dashboard counts and sections match the API; no
+horizontal overflow at either width.
+
 ## Still open
 
 - Full onboarding pass (first-run guidance, contributor-specific landing after
   sign-up) is not done; current flows work but are not guided.
-- Escrow settlement was not exercised end-to-end in the browser (the QA Stryde
-  was never funded); API escrow tests pass.
-- `forge` is not installed in this environment, so contract formatting/tests
-  were not run.
+- The browser-side escrow signing step was not automated (no wallet extension in
+  headless Chrome); the same sequence was driven through the API + `cast`
+  against a real chain.
+- `forge` is available at `~/.foundry/bin` but integration `forge test` was not
+  re-run this pass; contract behaviour was exercised through a live deployment.
 - Pre-existing dev database contains thousands of integration-test rows.
 
 ## Notes / risks

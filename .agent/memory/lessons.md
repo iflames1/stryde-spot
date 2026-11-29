@@ -33,3 +33,27 @@
 - Money parsing treats a comma as a thousands separator only. A comma followed
   by one or two digits is a decimal comma elsewhere in the world, so it is
   refused rather than guessed.
+
+- `components/layout/context-bar.tsx` reads the second path segment as a project
+  slug. Organization pages that live at `/o/{org}/{page}` (`members`, `settings`)
+  must be excluded there, or the organization screen wears a project's
+  breadcrumb and tabs pointing at a project that does not exist
+  (`ORGANIZATION_SEGMENTS` in `lib/navigation.ts`).
+- The Fund button on a Stryde with no escrow row was disabled with no way to
+  enable it: `isConnected` gates it, and the only Connect button lived in the
+  branch that renders when an escrow row already exists. Any control gated on
+  connection needs a connection control in the same branch.
+- Connecting a wallet is not linking it. Every escrow write requires a wallet
+  linked to the account, so the panel offers "Link this wallet" inline and
+  disables the money controls until the link exists (`linkRequired`).
+- The escrow `assignee` must fall back to the stored assignment
+  (`assignments_repo::active_assignee`) when the settlement row has no
+  `contributor_user_id`, or a funded Stryde that has been accepted tells the
+  administrator to choose a contributor and hides the Assign control.
+- A prepared but unfunded escrow has no on-chain task. Do not let the read-path
+  refresh (`sync_state_only`) run for `awaiting_funding`; `get_task` 404s and
+  logs a warning on every page view.
+- The desktop header is 1440-wide with the primary nav, theme control, Post a
+  Stryde and the account menu. The account menu is the toggle sheet for
+  everything that is not primary — it is rendered at every width, so the mobile
+  bottom bar does not need to duplicate it.

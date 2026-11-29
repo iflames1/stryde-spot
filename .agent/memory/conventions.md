@@ -23,12 +23,18 @@
   `lib/status.ts`). Do not hard-code a status label in a component.
 - Navigation goes through `lib/navigation.ts`. Do not build a nav list inside a
   component; two lists is how the header and the mobile menu start disagreeing.
+  The primary list is short on purpose: Strydes for everybody, plus Dashboard
+  once signed in. Projects, Your Strydes and Organizations come from
+  `secondaryNavigation()` and render in the account menu.
 - The noun is **Stryde**, never "work" or "opportunity", in product copy:
-  "Find Strydes", "Your Strydes", "Post a Stryde", "Open Strydes". "Opportunity"
+  "Strydes" (nav), "Your Strydes", "Post a Stryde", "Open Strydes". "Opportunity"
   is allowed only in the positioning line. Keeping the brand noun in navigation
   and CTAs is what makes the product feel like itself.
 - Accessibility: real `<button>`/`<a>` elements, labelled inputs, visible focus,
   `aria-current` for active nav, no colour-only meaning.
+- Page width is one decision, in `components/layout/page-container.tsx`: `wide`
+  (`max-w-6xl`) for surfaces you scan, `form` (`max-w-3xl`) for a single column of
+  fields or prose. Do not hand-roll `mx-auto max-w-*` in a page.
 
 ## API (Rust)
 

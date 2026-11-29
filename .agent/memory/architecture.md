@@ -18,15 +18,19 @@ contracts/StrydeEscrow.sol (Foundry) on QDay Aevum Testnet (44005)
   transitions) → `repo.rs` (SQL). Cross-cutting code in `authz/`, `platform/`.
 - Modules: `auth`, `users`, `organizations`, `strydes`, `applications`,
   `assignments`, `submissions`, `verification`, `escrow`, `connections`,
-  `activity`, `wallets`.
+  `activity`, `wallets`, and `dashboard` (a read-only projection that owns no
+  tables and serves `GET /api/v1/me/dashboard`).
 - Errors are problem documents (`application/problem+json`) produced by
   `ApiError`.
 - Migrations: `apps/api/migrations/NNNN_name.sql`, applied by sqlx on boot.
   Latest ids: `0006_escrow.sql`, `0007_escrow_evidence_history.sql`.
-- State machine for `StrydeStatus` (`draft` → `open` → `assigned` →
-  `in_progress` → `submitted` → `validating` → `approved` → `payment_pending` →
-  `completed`, plus `changes_requested`, `paused`, `cancelled`, `expired`,
-  `disputed`). Transitions are declared, not implied.
+- State machine for `StrydeStatus` (`draft` → `pending_funding` → `open` →
+  `assigned` → `in_progress` → `submitted` → `validating` → `approved` →
+  `payment_pending` → `completed`, plus `changes_requested`, `paused`,
+  `cancelled`, `expired`, `disputed`). Transitions are declared, not implied.
+  A rewarded Stryde is published into `pending_funding`; only a verified funding
+  opens it (`confirm_funding`, an automatic trigger the escrow module applies).
+  Unpaid work, and a deployment without escrow, opens on publish.
 - Verification: `VerificationProvider` trait + registry; requirements carry a
   provider, mode (`automatic`/`manual`/`hybrid`), and policy.
 - Escrow: API verifies receipt + event + `getTask` before writing settlement
@@ -35,7 +39,8 @@ contracts/StrydeEscrow.sol (Foundry) on QDay Aevum Testnet (44005)
 ## Web
 
 - Route groups: `(public)` for discovery/auth, `(workspace)` for signed-in
-  organization and personal pages.
+  organization and personal pages. The signed-in home is `/dashboard`; `/me`
+  holds the full held-work and application lists.
 - Data fetching: TanStack Query; server state only, no global store for it.
 - Global client stores (Zustand): `auth-store` (session/token), `dialog-store`,
   `filters-store`, `stryde-form-store` (create draft).
