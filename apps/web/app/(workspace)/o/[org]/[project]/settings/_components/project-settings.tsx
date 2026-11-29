@@ -124,9 +124,9 @@ export function ProjectSettings({
                     id="project-name-note"
                     className="text-xs text-muted-foreground"
                 >
-                    Part of the address, /o/{data.organization_slug}/
-                    {data.slug}. Renaming would break every link to it, so it
-                    cannot be changed yet.
+                    Part of the address, /o/{data.organization_slug}/{data.slug}
+                    . Renaming would break every link to it, so it cannot be
+                    changed yet.
                 </p>
             </div>
 
@@ -142,9 +142,7 @@ export function ProjectSettings({
                 }}
             >
                 <div className="space-y-1.5">
-                    <Label htmlFor="project-summary">
-                        One line about it
-                    </Label>
+                    <Label htmlFor="project-summary">One line about it</Label>
                     <Textarea
                         id="project-summary"
                         value={summaryValue}
@@ -160,15 +158,11 @@ export function ProjectSettings({
                 </div>
 
                 <div className="space-y-1.5">
-                    <Label htmlFor="project-description">
-                        Description
-                    </Label>
+                    <Label htmlFor="project-description">Description</Label>
                     <Textarea
                         id="project-description"
                         value={descriptionValue}
-                        onChange={(event) =>
-                            setDescription(event.target.value)
-                        }
+                        onChange={(event) => setDescription(event.target.value)}
                         rows={6}
                         maxLength={20000}
                     />

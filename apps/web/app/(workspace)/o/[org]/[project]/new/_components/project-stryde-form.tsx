@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { ApiError, projects, strydes, type CreateStrydeInput } from "@/lib/api"
+import { dollarsToMinorUnits } from "@/lib/format"
 import { useAuthToken } from "@/stores/auth-store"
 import {
     readStrydeDraft,
@@ -13,7 +14,7 @@ import {
     useStrydeField,
 } from "@/stores/stryde-form-store"
 import { useOrganization } from "@/lib/queries/organizations"
-import { SUPPORTED_CHAINS } from "@/lib/chains"
+import { AEVUM_TESTNET, TUSD8_ADDRESS, TUSD8_DECIMALS } from "@/lib/chains"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -25,12 +26,7 @@ import {
     SelectTrigger,
     SelectValue,
 } from "@/components/ui/select"
-import {
-    APPLICATION_MODES,
-    REWARD_ASSETS,
-    STRYDE_KINDS,
-    labelFor,
-} from "@/lib/vocabulary"
+import { APPLICATION_MODES, STRYDE_KINDS, labelFor } from "@/lib/vocabulary"
 import { VerificationComposer, toRequirements } from "./verification-composer"
 
 /**
@@ -41,10 +37,13 @@ import { VerificationComposer, toRequirements } from "./verification-composer"
  * project across every organization to page through, and no project identifier in
  * the form at all.
  *
- * The reward fields appear only for the asset chosen, because the four assets have
- * different requirements and showing all of them at once invites a combination the
- * API will refuse. A Stryde is created as a draft, so nothing here is a
- * commitment until it is published.
+ * The reward is a single dollar amount, and an empty amount means the
+ * opportunity is unpaid. Settlement happens in a stablecoin, but that is an
+ * implementation detail: asking a creator to choose a network and paste a token
+ * address would describe our plumbing, not their opportunity.
+ *
+ * A Stryde is created as a draft, so nothing here is a commitment until it is
+ * published.
  */
 export function ProjectStrydeForm({
     organizationSlug,
@@ -58,10 +57,9 @@ export function ProjectStrydeForm({
     const queryClient = useQueryClient()
     const { reset } = useStrydeActions()
 
-    // The one draft value this component reads, because it decides whether the
-    // reward fields exist at all. The rest is read at submit, so a keystroke in a
-    // field re-renders that field and not the form around it.
-    const rewardAsset = useStrydeField("rewardAsset")
+    // Every field reads its own draft key, so a keystroke re-renders the field
+    // it was typed in and not the form around it. The form reads the whole draft
+    // once, at submit.
 
     const [errors, setErrors] = useState<Record<string, string>>({})
 
@@ -141,6 +139,31 @@ export function ProjectStrydeForm({
 
                     const draft = readStrydeDraft()
 
+                    // Empty means unpaid. Anything else has to be an amount we
+                    // can represent exactly, so a malformed value is refused
+                    // here rather than turned into a guessed one.
+                    const reward = draft.rewardAmount.trim()
+                    const rewardAmount =
+                        reward === ""
+                            ? null
+                            : dollarsToMinorUnits(reward, TUSD8_DECIMALS)
+
+                    if (reward !== "" && rewardAmount === null) {
+                        setErrors({
+                            reward_amount:
+                                "Enter an amount like 500 or 500.00, with up to two decimal places.",
+                        })
+                        return
+                    }
+
+                    if (rewardAmount === "0") {
+                        setErrors({
+                            reward_amount:
+                                "Enter an amount greater than zero, or leave it blank for unpaid work.",
+                        })
+                        return
+                    }
+
                     const input: CreateStrydeInput = {
                         title: draft.title,
                         summary: draft.summary.trim() || undefined,
@@ -148,16 +171,13 @@ export function ProjectStrydeForm({
                         kind: draft.kind,
                         application_mode: draft.applicationMode,
                         capacity: draft.capacity,
-                        reward_asset: draft.rewardAsset,
+                        reward_asset: rewardAmount === null ? "none" : "erc20",
                     }
 
-                    if (draft.rewardAsset !== "none") {
-                        input.reward_amount = draft.rewardAmount
-                        if (draft.rewardAsset === "fiat") {
-                            input.reward_currency = draft.rewardCurrency
-                        } else {
-                            input.reward_chain_id = Number(draft.rewardChainId)
-                        }
+                    if (rewardAmount !== null) {
+                        input.reward_amount = rewardAmount
+                        input.reward_chain_id = AEVUM_TESTNET.chainId
+                        input.reward_token_address = TUSD8_ADDRESS
                     }
 
                     // Whatever the composer assembled. The API validates it
@@ -165,6 +185,17 @@ export function ProjectStrydeForm({
                     // misconfigured condition is refused while creating the Stryde
                     // rather than at submission, when somebody has already done the
                     // work.
+                    // A draft with no requirements cannot be published, and
+                    // there is no editor on the draft page. Refusing here is the
+                    // difference between a message and a dead end.
+                    if (draft.conditions.length === 0) {
+                        setErrors({
+                            requirements:
+                                "Add at least one requirement. A Stryde cannot be published without one, and an unpublished Stryde cannot be funded.",
+                        })
+                        return
+                    }
+
                     input.requirements = toRequirements(draft.conditions)
                     input.requirement_policy = draft.policy
 
@@ -232,58 +263,19 @@ export function ProjectStrydeForm({
                     className="w-32"
                 />
 
-                <fieldset className="space-y-4">
+                <fieldset className="space-y-2">
                     <legend className="text-sm font-medium">Reward</legend>
 
-                    <DraftSelect
-                        name="rewardAsset"
-                        label="What it pays"
-                        error={errors.reward_asset}
-                        options={REWARD_ASSETS}
-                        fallback="none"
-                        triggerClassName="w-full sm:w-64"
-                        valueLabel={(value) =>
-                            labelFor(REWARD_ASSETS, value as never)
-                        }
+                    <DraftText
+                        name="rewardAmount"
+                        label="Amount"
+                        hint="Leave blank if this opportunity is unpaid. Rewards are released when you approve the work."
+                        error={errors.reward_amount}
+                        placeholder="500"
+                        inputMode="decimal"
+                        prefix="$"
+                        className="w-40"
                     />
-
-                    {rewardAsset !== "none" ? (
-                        <>
-                            <DraftText
-                                name="rewardAmount"
-                                label="Amount"
-                                hint="A whole number, in the smallest unit. No decimal point."
-                                error={errors.reward_amount}
-                                placeholder="500"
-                                inputMode="numeric"
-                                required
-                                className="w-40"
-                            />
-
-                            {rewardAsset === "fiat" ? (
-                                <DraftText
-                                    name="rewardCurrency"
-                                    label="Currency"
-                                    hint="A three-letter code."
-                                    error={errors.reward_currency}
-                                    maxLength={3}
-                                    className="w-24"
-                                    transform={(value) => value.toUpperCase()}
-                                />
-                            ) : (
-                                <DraftSelect
-                                    name="rewardChainId"
-                                    label="Network"
-                                    error={errors.reward_chain_id}
-                                    options={SUPPORTED_CHAINS.map((chain) => ({
-                                        value: String(chain.chainId),
-                                        label: chain.name,
-                                    }))}
-                                    triggerClassName="w-full sm:w-64"
-                                />
-                            )}
-                        </>
-                    ) : null}
                 </fieldset>
 
                 <VerificationComposer errors={errors} />
@@ -353,19 +345,21 @@ function DraftText({
     required,
     inputMode,
     maxLength,
+    prefix,
     className,
     transform,
 }: {
-    name:
-        "title" | "summary" | "description" | "rewardAmount" | "rewardCurrency"
+    name: "title" | "summary" | "description" | "rewardAmount"
     label: string
     hint?: string
     error?: string
     placeholder?: string
     rows?: number
     required?: boolean
-    inputMode?: "numeric"
+    inputMode?: "numeric" | "decimal"
     maxLength?: number
+    /** A symbol shown before the input, for money. */
+    prefix?: string
     className?: string
     /** Applied to what was typed, before it reaches the draft. */
     transform?: (value: string) => string
@@ -385,6 +379,21 @@ function DraftText({
                     onChange={(event) => change(event.target.value)}
                     rows={rows}
                 />
+            ) : prefix ? (
+                <div className="flex items-center gap-2">
+                    <span aria-hidden className="text-sm text-muted-foreground">
+                        {prefix}
+                    </span>
+                    <Input
+                        value={value}
+                        onChange={(event) => change(event.target.value)}
+                        placeholder={placeholder}
+                        inputMode={inputMode}
+                        maxLength={maxLength}
+                        required={required}
+                        className={className}
+                    />
+                </div>
             ) : (
                 <Input
                     value={value}
@@ -445,7 +454,7 @@ function DraftSelect({
     triggerClassName,
     valueLabel,
 }: {
-    name: "kind" | "applicationMode" | "rewardAsset" | "rewardChainId"
+    name: "kind" | "applicationMode"
     label: string
     error?: string
     options: { value: string; label: string }[]

@@ -1,21 +1,22 @@
 import Link from "next/link"
 import type { StrydeSummary } from "@/lib/api"
 import { StatusBadge } from "./status-badge"
-import { KindLabel } from "./kind-label"
 import { Reward } from "./reward"
-import { deadlineLabel, relativeTime } from "@/lib/format"
+import { OrgMark } from "@/components/organizations/org-mark"
+import { deadlineLabel, hasReward, humanise, relativeTime } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
 /**
  * A Stryde in a list.
  *
- * Ordered by what somebody scanning is deciding on: what the work is, whether
- * they can take it, what it pays, and how long they have. The organization is
- * present but secondary, because it matters once the work looks interesting.
+ * The shape answers the questions a person scanning has, in order: who is
+ * offering it, what it is, what it pays, and whether they can take it on now.
+ * The reward is the second-largest thing on the card because for most readers it
+ * is the second thing they look for.
  *
- * The whole card lifts a pixel on hover rather than only changing a border. It is
- * a small thing and it is the difference between a list of rows and a list of
- * things you can pick up.
+ * One border, one surface, one hover. The previous version lifted the card on
+ * hover and drew an accent hairline down open ones; both were decoration that
+ * competed with the content.
  */
 export function StrydeCard({
     stryde,
@@ -26,30 +27,39 @@ export function StrydeCard({
 }) {
     const deadline = deadlineLabel(stryde.deadline_at)
     const open = stryde.status === "open"
+    const when = deadline ?? relativeTime(stryde.published_at ?? "")
 
     return (
         <Link
             href={`/strydes/${stryde.path}`}
             className={cn(
-                "group relative flex flex-col gap-4 rounded-xl border border-border bg-card p-5",
-                "transition-[transform,border-color,box-shadow] duration-200",
-                "hover:-translate-y-0.5 hover:border-foreground/20 hover:shadow-sm",
-                "active:translate-y-0",
-                // An open Stryde gets a hairline of the accent down its edge, so
-                // the ones you can act on separate from the ones you cannot
-                // without a reader having to parse fifteen badges.
-                open &&
-                    "before:absolute before:inset-y-5 before:left-0 before:w-px before:rounded-full before:bg-primary/60",
+                "group flex flex-col gap-3 rounded-xl border border-border bg-card p-4",
+                "transition-colors duration-150 outline-none",
+                "hover:border-foreground/25 focus-visible:border-ring",
                 className
             )}
         >
-            <div className="flex items-center justify-between gap-2">
-                <StatusBadge status={stryde.status} />
-                <KindLabel kind={stryde.kind} />
+            <div className="flex items-start justify-between gap-3">
+                <div className="flex min-w-0 items-center gap-2">
+                    <OrgMark name={stryde.organization_name} size="sm" />
+                    <span className="truncate text-xs font-medium text-muted-foreground">
+                        {stryde.organization_name}
+                    </span>
+                </div>
+
+                <div className="shrink-0 text-right">
+                    <p className="text-[0.6875rem] leading-none text-muted-foreground">
+                        {hasReward(stryde.reward) ? "Reward" : "Pay"}
+                    </p>
+                    <Reward
+                        reward={stryde.reward}
+                        className="mt-1 block text-[0.9375rem] leading-tight font-semibold"
+                    />
+                </div>
             </div>
 
-            <div className="space-y-2">
-                <h3 className="font-medium text-balance text-foreground">
+            <div className="space-y-1">
+                <h3 className="line-clamp-2 text-[0.9375rem] leading-snug font-medium text-balance text-foreground group-hover:underline group-hover:decoration-border group-hover:underline-offset-4">
                     {stryde.title}
                 </h3>
                 {stryde.summary ? (
@@ -59,21 +69,40 @@ export function StrydeCard({
                 ) : null}
             </div>
 
-            <div className="mt-auto flex items-end justify-between gap-3 pt-2">
-                <div className="min-w-0 space-y-1">
-                    <p className="truncate text-xs font-medium text-muted-foreground">
-                        {stryde.organization_name}
-                    </p>
-                    <p className="truncate text-xs text-muted-foreground">
-                        {deadline ??
-                            relativeTime(
-                                stryde.published_at ?? stryde.deadline_at ?? ""
-                            )}
-                    </p>
-                </div>
+            <div className="mt-auto flex flex-wrap items-center gap-x-2.5 gap-y-1.5 border-t border-border/70 pt-3 text-xs text-muted-foreground">
+                {open ? (
+                    <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                        <span
+                            aria-hidden
+                            data-live
+                            className="size-1.5 rounded-full bg-tone-live"
+                        />
+                        Open
+                    </span>
+                ) : (
+                    <StatusBadge status={stryde.status} />
+                )}
 
-                <Reward reward={stryde.reward} />
+                <Dot />
+                <span className="truncate capitalize">
+                    {humanise(stryde.kind)}
+                </span>
+
+                {when ? (
+                    <>
+                        <Dot />
+                        <span className="truncate">{when}</span>
+                    </>
+                ) : null}
             </div>
         </Link>
+    )
+}
+
+function Dot() {
+    return (
+        <span aria-hidden className="text-border">
+            ·
+        </span>
     )
 }

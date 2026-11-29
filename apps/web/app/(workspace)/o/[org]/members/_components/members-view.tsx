@@ -33,7 +33,11 @@ const ROLES: OrgRole[] = ["owner", "admin", "member"]
  * make one first. That is a real limitation rather than a hidden one, and it is
  * stated on the form.
  */
-export function MembersView({ organizationSlug }: { organizationSlug: string }) {
+export function MembersView({
+    organizationSlug,
+}: {
+    organizationSlug: string
+}) {
     const token = useAuthToken()
     const viewer = useAuthUser()
     const queryClient = useQueryClient()
@@ -98,11 +102,7 @@ export function MembersView({ organizationSlug }: { organizationSlug: string }) 
 
     const remove = useMutation({
         mutationFn: (userId: string) =>
-            organizations.removeMember(
-                organizationSlug,
-                userId,
-                token ?? ""
-            ),
+            organizations.removeMember(organizationSlug, userId, token ?? ""),
         onSuccess: async () => {
             await queryClient.invalidateQueries({
                 queryKey: ["organization", organizationSlug, "members"],
@@ -149,8 +149,8 @@ export function MembersView({ organizationSlug }: { organizationSlug: string }) 
                     Members
                 </h1>
                 <p className="max-w-[65ch] text-sm text-muted-foreground">
-                    Anyone here can review submissions and manage the Strydes
-                    of this organization, within what their role allows.
+                    Anyone here can review submissions and manage the Strydes of
+                    this organization, within what their role allows.
                 </p>
             </header>
 

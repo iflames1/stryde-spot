@@ -34,8 +34,7 @@ export function ChooseProject() {
         })),
     })
 
-    const loading =
-        loadingOrganizations || lists.some((list) => list.isPending)
+    const loading = loadingOrganizations || lists.some((list) => list.isPending)
 
     if (loading) {
         return (

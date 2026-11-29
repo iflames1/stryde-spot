@@ -2,16 +2,18 @@
 
 import Link from "next/link"
 import { useQuery } from "@tanstack/react-query"
-import { applications, myWork } from "@/lib/api"
+import { ArrowUpRight } from "lucide-react"
+import { applications, myWork, type ApplicationStatus } from "@/lib/api"
 import { useAuthToken, useAuthUser } from "@/stores/auth-store"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Skeleton } from "@/components/ui/skeleton"
 import { EmptyState } from "@/components/states/empty"
 import { StatusBadge } from "@/components/strydes/status-badge"
-import { relativeTime } from "@/lib/format"
-import { labelFor, APPLICATION_STATUSES } from "@/lib/vocabulary"
-import type { ApplicationStatus } from "@/lib/api"
 import { ButtonLink } from "@/components/ui/button-link"
+import { PageHeader } from "@/components/layout/page-header"
+import { OrgMark } from "@/components/organizations/org-mark"
+import { relativeTime } from "@/lib/format"
+import { APPLICATION_STATUSES, labelFor } from "@/lib/vocabulary"
 
 /**
  * A contributor's home.
@@ -25,15 +27,16 @@ export function DashboardView() {
     const token = useAuthToken()
 
     return (
-        <div className="mx-auto max-w-6xl px-4 py-10">
-            <header className="mb-8 space-y-1.5">
-                <h1 className="text-2xl font-semibold tracking-tight">
-                    {user ? `Hello, ${user.display_name}` : "Your Strydes"}
-                </h1>
-                <p className="text-sm text-muted-foreground">
-                    The Strydes you hold, and the applications you are waiting on.
-                </p>
-            </header>
+        <div className="mx-auto max-w-6xl space-y-8 px-4 py-10">
+            <PageHeader
+                title={user ? `Hello, ${user.display_name}` : "Your work"}
+                description="The Strydes you hold, and the applications waiting on a decision."
+                actions={
+                    <ButtonLink href="/strydes" variant="outline" size="sm">
+                        Find work
+                    </ButtonLink>
+                }
+            />
 
             <Tabs defaultValue="work">
                 <TabsList>
@@ -62,9 +65,9 @@ function HeldWork({ token }: { token: string | null }) {
 
     if (isPending) {
         return (
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {Array.from({ length: 3 }).map((_, index) => (
-                    <Skeleton key={index} className="h-32 w-full" />
+                    <Skeleton key={index} className="h-[8.5rem] w-full" />
                 ))}
             </div>
         )
@@ -81,40 +84,47 @@ function HeldWork({ token }: { token: string | null }) {
             <EmptyState
                 title="You are not holding any Strydes"
                 description="Find something to take on, and it will appear here."
-                action={<ButtonLink href="/strydes">Find Strydes</ButtonLink>}
+                action={<ButtonLink href="/strydes">Find work</ButtonLink>}
             />
         )
     }
 
     return (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {items.map((item) => (
                 <Link
                     key={item.stryde_id}
-                    href={`/strydes/${item.stryde_id}`}
-                    className="flex flex-col gap-3 rounded-lg border border-border p-4 transition-colors hover:border-foreground/25"
+                    href={`/strydes/${item.path}`}
+                    className="group flex flex-col gap-3 rounded-xl border border-border bg-card p-4 transition-colors hover:border-foreground/25 focus-visible:border-ring focus-visible:outline-none"
                 >
                     <div className="flex items-center justify-between gap-2">
                         <StatusBadge status={item.status} />
-                        <span className="text-xs text-muted-foreground">
-                            {item.assignment_status === "active"
-                                ? "Yours"
-                                : item.assignment_status}
-                        </span>
+                        <ArrowUpRight
+                            aria-hidden
+                            className="size-4 text-muted-foreground transition-colors group-hover:text-foreground"
+                        />
                     </div>
 
                     <div className="space-y-1">
-                        <h3 className="text-sm font-medium text-balance">
+                        <h3 className="line-clamp-2 text-[0.9375rem] font-medium text-balance">
                             {item.title}
                         </h3>
-                        <p className="text-xs text-muted-foreground">
-                            {item.organization_name}
-                        </p>
+                        <div className="flex items-center gap-1.5">
+                            <OrgMark name={item.organization_name} size="sm" />
+                            <p className="truncate text-xs text-muted-foreground">
+                                {item.organization_name}
+                            </p>
+                        </div>
                     </div>
 
-                    <p className="mt-auto text-xs text-muted-foreground">
-                        taken on {relativeTime(item.created_at)}
-                    </p>
+                    <div className="mt-auto flex items-center justify-between gap-2 border-t border-border/70 pt-3 text-xs text-muted-foreground">
+                        <span>taken on {relativeTime(item.created_at)}</span>
+                        {item.reward_display ? (
+                            <span className="font-medium text-foreground tabular-nums">
+                                {item.reward_display}
+                            </span>
+                        ) : null}
+                    </div>
                 </Link>
             ))}
         </div>
@@ -152,30 +162,46 @@ function YourApplications({ token }: { token: string | null }) {
     }
 
     return (
-        <ul className="divide-y divide-border rounded-lg border border-border">
+        <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border">
             {items.map((application) => (
                 <li
                     key={application.id}
                     className="flex items-center justify-between gap-4 px-4 py-3"
                 >
-                    <div className="min-w-0">
-                        <Link
-                            href={`/strydes/${application.stryde_id}`}
-                            className="text-sm font-medium hover:underline"
-                        >
-                            {labelFor(
-                                APPLICATION_STATUSES,
-                                application.status as ApplicationStatus
-                            )}
-                        </Link>
-                        <p className="text-xs text-muted-foreground">
+                    <div className="min-w-0 space-y-1">
+                        {application.stryde_path ? (
+                            <Link
+                                href={`/strydes/${application.stryde_path}`}
+                                className="line-clamp-1 text-sm font-medium hover:underline"
+                            >
+                                {application.title ?? "Stryde"}
+                            </Link>
+                        ) : (
+                            <p className="text-sm font-medium">
+                                {application.title ?? "Stryde removed"}
+                            </p>
+                        )}
+
+                        <p className="truncate text-xs text-muted-foreground">
+                            {application.organization_name}
+                            {application.organization_name ? " · " : null}
                             applied {relativeTime(application.created_at)}
                         </p>
                     </div>
 
-                    <span className="shrink-0 text-xs text-muted-foreground">
-                        {application.status}
-                    </span>
+                    <div className="flex shrink-0 items-center gap-3">
+                        {application.reward_display ? (
+                            <span className="text-sm font-medium tabular-nums">
+                                {application.reward_display}
+                            </span>
+                        ) : null}
+                        <span className="text-xs text-muted-foreground">
+                            {labelFor(
+                                APPLICATION_STATUSES,
+                                application.status as ApplicationStatus
+                            )}
+                        </span>
+                    </div>
                 </li>
             ))}
         </ul>

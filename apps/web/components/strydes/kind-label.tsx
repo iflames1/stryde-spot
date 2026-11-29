@@ -8,7 +8,7 @@ import { humanise } from "@/lib/format"
  */
 export function KindLabel({ kind }: { kind: string }) {
     return (
-        <span className="text-xs tracking-wide text-muted-foreground uppercase">
+        <span className="text-xs text-muted-foreground capitalize">
             {humanise(kind)}
         </span>
     )

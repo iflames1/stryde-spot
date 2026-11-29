@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query"
 import { strydes, type StrydeSummary } from "@/lib/api"
 import { Skeleton } from "@/components/ui/skeleton"
 import { StatusBadge } from "@/components/strydes/status-badge"
-import { rewardLabel } from "@/lib/format"
+import { hasReward, rewardLabel } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
 /**
@@ -84,7 +84,7 @@ export function HeroBoard() {
                         href="/strydes"
                         className="text-sm font-medium text-primary transition-opacity hover:opacity-80"
                     >
-                        Browse all Strydes
+                        Browse all work
                     </Link>
                 </footer>
             </div>
@@ -115,7 +115,7 @@ function BoardRow({ stryde }: { stryde: StrydeSummary }) {
 
             <div className="mt-1.5 flex items-center gap-2 text-xs text-muted-foreground">
                 <span className="truncate">{stryde.organization_name}</span>
-                {reward !== "No reward" ? (
+                {hasReward(stryde.reward) ? (
                     <>
                         <span aria-hidden className="text-border">
                             /

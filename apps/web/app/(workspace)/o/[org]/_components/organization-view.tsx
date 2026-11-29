@@ -4,7 +4,10 @@ import Link from "next/link"
 import { useQuery } from "@tanstack/react-query"
 import { Plus } from "lucide-react"
 import { strydes } from "@/lib/api"
-import { useOrganization, useOrganizationProjects } from "@/lib/queries/organizations"
+import {
+    useOrganization,
+    useOrganizationProjects,
+} from "@/lib/queries/organizations"
 import { openDialog } from "@/stores/dialog-store"
 import { StrydeCard } from "@/components/strydes/stryde-card"
 import { Button } from "@/components/ui/button"
@@ -62,7 +65,10 @@ export function OrganizationView({ slug }: { slug: string }) {
                                 {data.name}
                             </h1>
                             {data.viewer_role ? (
-                                <Badge variant="secondary" className="capitalize">
+                                <Badge
+                                    variant="secondary"
+                                    className="capitalize"
+                                >
                                     {data.viewer_role}
                                 </Badge>
                             ) : null}
@@ -87,14 +93,6 @@ export function OrganizationView({ slug }: { slug: string }) {
                     </div>
 
                     <div className="flex shrink-0 items-center gap-2">
-                        <ButtonLink
-                            href={`/o/${data.slug}`}
-                            variant="outline"
-                            size="sm"
-                        >
-                            Public page
-                        </ButtonLink>
-
                         {canAdminister ? (
                             <Button
                                 size="sm"
@@ -117,7 +115,7 @@ export function OrganizationView({ slug }: { slug: string }) {
             <Tabs defaultValue="projects">
                 <TabsList>
                     <TabsTrigger value="projects">Projects</TabsTrigger>
-                    <TabsTrigger value="strydes">Open Strydes</TabsTrigger>
+                    <TabsTrigger value="strydes">Open work</TabsTrigger>
                 </TabsList>
 
                 <TabsContent value="projects" className="pt-6">
@@ -169,9 +167,7 @@ function Projects({
     }
 
     if (error) {
-        return (
-            <ErrorState error={error} onRetry={() => void refetch()} />
-        )
+        return <ErrorState error={error} onRetry={() => void refetch()} />
     }
 
     const items = data ?? []
@@ -215,14 +211,14 @@ function Projects({
             {items.map((project) => (
                 <div
                     key={project.id}
-                    className="flex flex-col gap-3 rounded-xl border border-border p-5"
+                    className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4"
                 >
                     {/* The card is not one big link any more, because it holds
                         its own actions. Nesting a button inside an anchor is
                         invalid, and it also made the whole card look clickable
                         when only part of it was. */}
                     <div className="min-w-0 space-y-1.5">
-                        <h3 className="text-sm font-medium">
+                        <h3 className="text-[0.9375rem] font-medium">
                             <Link
                                 href={`/o/${organizationSlug}/${project.slug}`}
                                 className="underline-offset-4 hover:underline"

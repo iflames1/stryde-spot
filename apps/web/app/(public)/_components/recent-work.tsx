@@ -18,7 +18,10 @@ import { ButtonLink } from "@/components/ui/button-link"
 export function RecentWork() {
     const { data, isPending, error, refetch } = useQuery({
         queryKey: ["strydes", "recent"],
-        queryFn: () => strydes.search({ limit: 6, sort: "newest" }),
+        // Open work only: the section is called "recently published" and sits on
+        // a page arguing that the listed work is available now.
+        queryFn: () =>
+            strydes.search({ limit: 6, sort: "newest", status: "open" }),
     })
 
     if (isPending) return <StrydeListSkeleton count={3} />

@@ -1,4 +1,5 @@
 import type { Metadata } from "next"
+import { PageHeader } from "@/components/layout/page-header"
 import { ProjectsView } from "./_components/projects-view"
 
 export const metadata: Metadata = {
@@ -9,15 +10,11 @@ export const metadata: Metadata = {
 
 export default function ProjectsPage() {
     return (
-        <div className="mx-auto max-w-6xl px-4 py-12">
-            <header className="mb-8 max-w-2xl">
-                <h1 className="text-3xl font-semibold tracking-[-0.02em]">
-                    Projects
-                </h1>
-                <p className="mt-1.5 text-sm text-muted-foreground">
-                    Every organization publishing work on the network.
-                </p>
-            </header>
+        <div className="mx-auto max-w-6xl space-y-6 px-4 py-10">
+            <PageHeader
+                title="Projects"
+                description="Work is published against a project. These are the teams and initiatives currently offering it."
+            />
 
             <ProjectsView />
         </div>

@@ -8,6 +8,8 @@ import { openDialog } from "@/stores/dialog-store"
 import { OrganizationForm } from "@/components/organizations/organization-form"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { PageHeader } from "@/components/layout/page-header"
+import { OrgMark } from "@/components/organizations/org-mark"
 
 /**
  * Where an organization is created.
@@ -67,42 +69,44 @@ export function OrganizationsView() {
 
     return (
         <div className="mx-auto max-w-3xl px-4 py-10">
-            <header className="flex flex-wrap items-center justify-between gap-4">
-                <div>
-                    <h1 className="text-2xl font-semibold tracking-[-0.02em]">
-                        Organizations
-                    </h1>
-                    <p className="mt-1 text-sm text-muted-foreground">
-                        Everything you publish belongs to one of these.
-                    </p>
-                </div>
-
-                <Button onClick={() => openDialog({ kind: "create-organization" })}>
-                    <Plus aria-hidden className="size-4" />
-                    New organization
-                </Button>
-            </header>
+            <PageHeader
+                title="Organizations"
+                description="Everything you publish belongs to one of these."
+                actions={
+                    <Button
+                        onClick={() =>
+                            openDialog({ kind: "create-organization" })
+                        }
+                    >
+                        <Plus aria-hidden className="size-4" />
+                        New organization
+                    </Button>
+                }
+            />
 
             <ul className="mt-8 space-y-2">
                 {items.map((organization) => (
                     <li key={organization.id}>
                         <Link
                             href={`/o/${organization.slug}`}
-                            className="flex items-start justify-between gap-4 rounded-xl border border-border p-4 transition-colors hover:border-foreground/25"
+                            className="flex items-center justify-between gap-4 rounded-xl border border-border bg-card p-4 transition-colors hover:border-foreground/25 focus-visible:border-ring focus-visible:outline-none"
                         >
-                            <div className="min-w-0">
-                                <p className="text-sm font-medium">
-                                    {organization.name}
-                                </p>
-                                {organization.description ? (
-                                    <p className="mt-0.5 line-clamp-1 text-sm text-muted-foreground">
-                                        {organization.description}
+                            <div className="flex min-w-0 items-center gap-3">
+                                <OrgMark name={organization.name} size="lg" />
+                                <div className="min-w-0">
+                                    <p className="text-sm font-medium">
+                                        {organization.name}
                                     </p>
-                                ) : (
-                                    <p className="mt-0.5 text-sm text-muted-foreground">
-                                        /{organization.slug}
-                                    </p>
-                                )}
+                                    {organization.description ? (
+                                        <p className="mt-0.5 line-clamp-1 text-sm text-muted-foreground">
+                                            {organization.description}
+                                        </p>
+                                    ) : (
+                                        <p className="mt-0.5 text-sm text-muted-foreground">
+                                            /{organization.slug}
+                                        </p>
+                                    )}
+                                </div>
                             </div>
 
                             <span className="shrink-0 text-xs text-muted-foreground capitalize">
