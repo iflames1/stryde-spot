@@ -11,6 +11,7 @@ pub mod applications;
 pub mod assignments;
 pub mod auth;
 pub mod connections;
+pub mod dashboard;
 pub mod escrow;
 pub mod organizations;
 pub mod strydes;

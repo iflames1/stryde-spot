@@ -21,7 +21,9 @@ use stryde_api::domain::{
 };
 use stryde_api::error::{AppError, AppResult};
 use stryde_api::modules::applications::service::ApplicationService;
+use stryde_api::modules::assignments::service::AssignmentService;
 use stryde_api::modules::auth::repo as auth_repo;
+use stryde_api::modules::dashboard::DashboardService;
 use stryde_api::modules::escrow::domain::{OnChainTask, VerifiedEscrowEvent, task_key};
 use stryde_api::modules::escrow::gateway::EscrowGateway;
 use stryde_api::modules::escrow::service::EscrowService;
@@ -1207,6 +1209,88 @@ async fn approval_is_the_only_step_between_delivery_and_payment() {
         .expect("settled");
 
     assert_eq!(fixture.status().await, StrydeStatus::Completed);
+}
+
+/// The contributor's dashboard reports the settlement the escrow recorded.
+///
+/// Earnings are read from the settlement facts, not from a client's claim: a
+/// settled task is paid, a funded one is still held, and the two are not the
+/// same number.
+#[tokio::test]
+async fn the_dashboard_counts_a_settlement_as_earnings() {
+    let fixture = funded_and_assigned().await;
+
+    fixture
+        .submissions()
+        .submit(&fixture.contributor_actor(), fixture.stryde_id, work())
+        .await
+        .expect("submitted");
+
+    let hash = anchor_pending_evidence(&fixture, 3).await;
+
+    fixture
+        .escrow
+        .approve(&fixture.owner_actor(), fixture.stryde_id)
+        .await
+        .expect("approved");
+
+    let dashboard = DashboardService::new(
+        fixture.pool.clone(),
+        AssignmentService::new(fixture.pool.clone(), Arc::new(SystemClock)),
+        escrow_config(),
+    );
+
+    // Funded and approved, but not settled yet: the money is held, not paid.
+    let before = dashboard
+        .overview(&fixture.contributor_actor())
+        .await
+        .expect("an overview");
+
+    assert_eq!(before.earnings.paid_display, "$0");
+    assert_eq!(before.earnings.pending_display, "$500");
+
+    let settle_tx = tx(4);
+    let mut settled = fixture.funded_task(EscrowState::Settled);
+    settled.contributor = Some(fixture.contributor_wallet.clone());
+    settled.assigned_at = 1_700_000_100;
+    settled.evidence_at = 1_700_000_200;
+    settled.evidence_hash = Some(hash.clone());
+    fixture.chain.set_task(settled);
+    fixture.chain.push(VerifiedEscrowEvent {
+        kind: EscrowTransactionKind::Settle,
+        task_key: task_key(fixture.stryde_id),
+        tx_hash: settle_tx.clone(),
+        block_number: 13,
+        from_address: Some(fixture.owner_wallet.clone()),
+        actor_address: Some(fixture.contributor_wallet.clone()),
+        amount: Some(AMOUNT.to_string()),
+        evidence_hash: None,
+    });
+
+    fixture
+        .escrow
+        .confirm_settlement(&fixture.owner_actor(), fixture.stryde_id, &settle_tx)
+        .await
+        .expect("settled");
+
+    let after = dashboard
+        .overview(&fixture.contributor_actor())
+        .await
+        .expect("an overview");
+
+    assert_eq!(after.earnings.paid_display, "$500");
+    assert_eq!(after.earnings.pending_display, "$0");
+    assert_eq!(after.earnings.paid_amount, AMOUNT);
+    assert_eq!(after.earnings.recent.len(), 1);
+    assert_eq!(after.earnings.recent[0].state, "settled");
+
+    // The organization sees the decision it still owes, not the contributor.
+    let owner = dashboard
+        .overview(&fixture.owner_actor())
+        .await
+        .expect("an overview");
+
+    assert_eq!(owner.earnings.paid_display, "$0");
 }
 
 /// A change request makes the anchored commitment stale. The contributor

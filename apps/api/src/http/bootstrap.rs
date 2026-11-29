@@ -145,6 +145,14 @@ pub fn assemble(deps: Dependencies) -> AppState {
         escrow_gateway,
     ));
 
+    // The dashboard is a read model over the services above; it is built after
+    // them so it can reuse their rules instead of repeating them.
+    let dashboard = Arc::new(crate::modules::dashboard::DashboardService::new(
+        db.clone(),
+        crate::modules::assignments::AssignmentService::new(db.clone(), clock.clone()),
+        config.escrow.clone(),
+    ));
+
     AppState::new(
         config,
         db,
@@ -166,6 +174,7 @@ pub fn assemble(deps: Dependencies) -> AppState {
             connections,
             verification,
             escrow,
+            dashboard,
         },
     )
 }

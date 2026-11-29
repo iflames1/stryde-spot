@@ -3,6 +3,7 @@
 import Link from "next/link"
 import { useAuthUser } from "@/stores/auth-store"
 import { markWelcomeSeen, useStoredIntent } from "@/lib/onboarding"
+import { PageContainer } from "@/components/layout/page-container"
 import { IntentPicker } from "@/components/onboarding/intent-picker"
 
 /**
@@ -19,7 +20,7 @@ export function WelcomeView() {
     const firstName = user?.display_name.split(" ")[0]
 
     return (
-        <div className="mx-auto max-w-2xl px-4 py-14">
+        <PageContainer width="form" className="py-14">
             <div className="space-y-2">
                 <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
                     Getting started
@@ -41,14 +42,14 @@ export function WelcomeView() {
             <p className="mt-8 text-xs text-muted-foreground">
                 Already know your way around?{" "}
                 <Link
-                    href="/me"
+                    href="/dashboard"
                     onClick={markWelcomeSeen}
                     className="text-foreground underline underline-offset-4"
                 >
-                    Go to your Strydes
+                    Go to your dashboard
                 </Link>
                 .
             </p>
-        </div>
+        </PageContainer>
     )
 }

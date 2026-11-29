@@ -614,3 +614,85 @@ export type EscrowResponse = {
     ineligible_reason: string | null
     viewer: EscrowViewer
 }
+
+// ─── Dashboard ────────────────────────────────────────────────────────────────
+
+/** One application, as the overview shows it. */
+export type DashboardApplication = {
+    id: string
+    stryde_path: string
+    title: string
+    organization_name: string
+    status: ApplicationStatus
+    created_at: string
+}
+
+/** A submission waiting on the caller's decision as an administrator. */
+export type DashboardReview = {
+    submission_id: string
+    revision: number
+    stryde_id: string
+    stryde_path: string
+    title: string
+    organization_name: string
+    contributor_name: string
+    submitted_at: string
+}
+
+/** A settlement fact about the caller's own work. */
+export type DashboardEarning = {
+    stryde_id: string
+    stryde_path: string
+    title: string
+    organization_name: string
+    /** `settled` is paid; anything else still live is pending. */
+    state: string
+    amount: string
+    amount_display: string
+    at: string
+}
+
+export type DashboardActivity = {
+    kind: string
+    summary: string
+    actor_handle: string | null
+    stryde_id: string
+    stryde_path: string
+    title: string
+    organization_slug: string
+    organization_name: string
+    created_at: string
+}
+
+/**
+ * Everything the signed-in home shows.
+ *
+ * Derived server-side from the same facts the rest of the product writes, so
+ * the counts and the rows beside them cannot disagree.
+ */
+export type Dashboard = {
+    applications: {
+        total: number
+        awaiting_decision: number
+        recent: DashboardApplication[]
+    }
+    assignments: {
+        active: number
+        /** Held work whose latest submission is waiting on a decision. */
+        awaiting_review: number
+        recent: HeldWork[]
+    }
+    reviews: {
+        pending: number
+        recent: DashboardReview[]
+    }
+    earnings: {
+        /** Minor units, as a decimal string. Never parse the display form. */
+        paid_amount: string
+        paid_display: string
+        pending_amount: string
+        pending_display: string
+        recent: DashboardEarning[]
+    }
+    activity: DashboardActivity[]
+}

@@ -1,8 +1,6 @@
 "use client"
 
-import { useEffect } from "react"
 import Link from "next/link"
-import { useRouter } from "next/navigation"
 import { useQuery } from "@tanstack/react-query"
 import { ArrowUpRight } from "lucide-react"
 import { applications, myWork, type ApplicationStatus } from "@/lib/api"
@@ -13,49 +11,50 @@ import { EmptyState } from "@/components/states/empty"
 import { StatusBadge } from "@/components/strydes/status-badge"
 import { ButtonLink } from "@/components/ui/button-link"
 import { PageHeader } from "@/components/layout/page-header"
+import { PageContainer } from "@/components/layout/page-container"
 import { OrgMark } from "@/components/organizations/org-mark"
 import { GettingStarted } from "@/components/onboarding/getting-started"
-import { useAccountActivity, useWelcomeSeen } from "@/lib/onboarding"
 import { relativeTime } from "@/lib/format"
 import { APPLICATION_STATUSES, labelFor } from "@/lib/vocabulary"
 
 /**
- * A contributor's home.
+ * The work you hold, and the applications you are waiting to hear about.
  *
- * Two questions, kept apart: what am I responsible for, and what am I waiting to
- * hear about. Mixing them into one list would make the first question harder to
- * answer, which is the one that matters.
+ * Two questions, kept apart: what am I responsible for, and what have I asked
+ * for. Mixing them into one list would make the first question harder to answer,
+ * which is the one that matters.
  *
- * A brand-new account is sent to the welcome screen first, because two people
- * arrive here for opposite reasons and this page cannot be right for both. The
- * redirect is client-side and only runs once the session and the activity are
- * known, so it never bounces somebody who is simply reloading.
+ * This is a detail page now, not the signed-in home: `/dashboard` answers "what
+ * is waiting on me" across everything, and the account menu links here for the
+ * full lists. A new account is no longer redirected from here, because the
+ * dashboard already asks that question once, in the place where it belongs.
  */
 export function DashboardView() {
     const user = useAuthUser()
     const token = useAuthToken()
-    const router = useRouter()
-    const activity = useAccountActivity()
-
-    // `true` until the client says otherwise, so a server render never decides to
-    // redirect somebody who has already answered.
-    const welcomeSeen = useWelcomeSeen()
-
-    useEffect(() => {
-        if (activity.isFresh && !welcomeSeen) {
-            router.replace("/welcome")
-        }
-    }, [activity.isFresh, welcomeSeen, router])
 
     return (
-        <div className="mx-auto max-w-6xl space-y-8 px-4 py-10">
+        <PageContainer className="space-y-8 py-10">
             <PageHeader
                 title={user ? `Hello, ${user.display_name}` : "Your Strydes"}
                 description="The Strydes you hold, and the applications waiting on a decision."
                 actions={
-                    <ButtonLink href="/strydes" variant="outline" size="sm">
-                        Find Strydes
-                    </ButtonLink>
+                    <>
+                        <ButtonLink
+                            href="/dashboard"
+                            variant="ghost"
+                            size="sm"
+                        >
+                            Dashboard
+                        </ButtonLink>
+                        <ButtonLink
+                            href="/strydes"
+                            variant="outline"
+                            size="sm"
+                        >
+                            Find Strydes
+                        </ButtonLink>
+                    </>
                 }
             />
 
@@ -75,7 +74,7 @@ export function DashboardView() {
                     <YourApplications token={token} />
                 </TabsContent>
             </Tabs>
-        </div>
+        </PageContainer>
     )
 }
 

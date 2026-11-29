@@ -196,6 +196,10 @@ fn stryde_routes() -> Router<AppState> {
         .route("/me/applications", get(strydes::my_applications))
         .route("/me/work", get(strydes::my_work))
         .route(
+            "/me/dashboard",
+            get(crate::modules::dashboard::http::overview),
+        )
+        .route(
             "/organizations/{organization}/projects/{project}/strydes",
             get(strydes::for_project).post(strydes::create),
         )
@@ -441,6 +445,7 @@ async fn list_chains() -> impl IntoResponse {
         crate::modules::escrow::http::confirm_settlement,
         crate::modules::escrow::http::confirm_refund,
         crate::modules::escrow::http::reconcile,
+        crate::modules::dashboard::http::overview,
     ),
     components(schemas(
         Chain,
@@ -499,6 +504,15 @@ async fn list_chains() -> impl IntoResponse {
         crate::domain::ReviewDecision,
         crate::domain::SubmissionStatus,
         crate::modules::assignments::service::HeldWork,
+        crate::modules::dashboard::service::DashboardView,
+        crate::modules::dashboard::service::ApplicationsSummary,
+        crate::modules::dashboard::service::DashboardApplication,
+        crate::modules::dashboard::service::AssignmentsSummary,
+        crate::modules::dashboard::service::ReviewsSummary,
+        crate::modules::dashboard::service::DashboardReview,
+        crate::modules::dashboard::service::EarningsSummary,
+        crate::modules::dashboard::service::DashboardEarning,
+        crate::modules::dashboard::service::DashboardActivity,
         crate::modules::users::domain::PublicProfile,
         crate::modules::users::domain::OwnProfile,
         crate::modules::auth::domain::SessionResponse,

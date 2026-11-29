@@ -18,6 +18,7 @@ export type {
     ReviewInput,
 } from "./strydes"
 export { auth } from "./auth"
+export { dashboard } from "./dashboard"
 export type { RegisterInput } from "./auth"
 export { organizations, projects } from "./organizations"
 export type {

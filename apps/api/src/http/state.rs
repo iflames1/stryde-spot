@@ -36,6 +36,7 @@ pub struct Services {
     pub connections: Arc<crate::modules::connections::ConnectionService>,
     pub verification: Arc<crate::modules::verification::VerificationEngine>,
     pub escrow: Arc<crate::modules::escrow::EscrowService>,
+    pub dashboard: Arc<crate::modules::dashboard::DashboardService>,
 }
 
 #[derive(Clone)]
@@ -61,6 +62,7 @@ pub struct AppState {
     pub connections: Arc<crate::modules::connections::ConnectionService>,
     pub verification: Arc<crate::modules::verification::VerificationEngine>,
     pub escrow: Arc<crate::modules::escrow::EscrowService>,
+    pub dashboard: Arc<crate::modules::dashboard::DashboardService>,
 }
 
 impl AppState {
@@ -95,6 +97,7 @@ impl AppState {
             connections: services.connections,
             verification: services.verification,
             escrow: services.escrow,
+            dashboard: services.dashboard,
         }
     }
 
