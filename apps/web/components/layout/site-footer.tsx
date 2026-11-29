@@ -1,13 +1,12 @@
 import Link from "next/link"
 import { Wordmark } from "@/components/brand/wordmark"
-import { BOT_MAINNET, BOT_TESTNET } from "@/lib/chains"
 
 /**
  * The footer.
  *
- * No eyebrow labels over the two link groups: the column headings are the
- * category, and a small uppercase label above a heading that already says
- * "Explore" is a label for a label.
+ * Two link groups, each pointing somewhere a visitor can act on. No network
+ * list: settlement infrastructure is not a destination, and a block explorer
+ * here would frame the product as a chain tool.
  */
 export function SiteFooter() {
     return (
@@ -16,18 +15,21 @@ export function SiteFooter() {
                 <div className="space-y-3">
                     <Wordmark className="text-foreground" />
                     <p className="max-w-xs text-sm text-muted-foreground">
-                        Where BOT Chain ecosystem work is discovered, funded,
-                        built, verified and paid.
+                        Where opportunities get discovered, funded and
+                        completed.
                     </p>
                 </div>
 
                 <div className="space-y-3">
-                    <p className="text-sm font-medium">Explore</p>
+                    <p className="text-sm font-medium">Discover</p>
                     <ul className="space-y-2 text-sm">
                         {[
-                            { href: "/strydes", label: "Find Strydes" },
+                            { href: "/strydes", label: "Find work" },
                             { href: "/projects", label: "Projects" },
-                            { href: "/o/", label: "Organizations" },
+                            {
+                                href: "/auth/sign-up",
+                                label: "Create an account",
+                            },
                         ].map((item) => (
                             <li key={item.href}>
                                 <Link
@@ -42,28 +44,33 @@ export function SiteFooter() {
                 </div>
 
                 <div className="space-y-3">
-                    <p className="text-sm font-medium">Networks</p>
+                    <p className="text-sm font-medium">For organizations</p>
                     <ul className="space-y-2 text-sm">
-                        {[BOT_MAINNET, BOT_TESTNET].map((chain) => (
-                            <li key={chain.chainId}>
-                                <a
-                                    href={chain.explorerUrl}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="group inline-flex items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground"
+                        {[
+                            {
+                                href: "/organizations",
+                                label: "Your organizations",
+                            },
+                            { href: "/strydes/new", label: "Post work" },
+                            { href: "/me", label: "Your work" },
+                        ].map((item) => (
+                            <li key={item.href}>
+                                <Link
+                                    href={item.href}
+                                    className="text-muted-foreground transition-colors hover:text-foreground"
                                 >
-                                    {chain.name}
-                                    <span
-                                        aria-hidden
-                                        className="text-xs opacity-0 transition-opacity group-hover:opacity-100"
-                                    >
-                                        &#8599;
-                                    </span>
-                                </a>
+                                    {item.label}
+                                </Link>
                             </li>
                         ))}
                     </ul>
                 </div>
+            </div>
+
+            <div className="mx-auto max-w-6xl border-t border-border px-4 py-6">
+                <p className="text-xs text-muted-foreground">
+                    Payments are held in escrow until the work is approved.
+                </p>
             </div>
         </footer>
     )

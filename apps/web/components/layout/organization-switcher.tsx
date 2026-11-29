@@ -1,12 +1,11 @@
 "use client"
 
 import Link from "next/link"
-import { usePathname, useSearchParams } from "next/navigation"
+import { usePathname } from "next/navigation"
 import { useQueryClient } from "@tanstack/react-query"
 import { Building2, Check, ChevronsUpDown, Plus } from "lucide-react"
 import { useMyOrganizations } from "@/lib/queries/organizations"
 import { openDialog } from "@/stores/dialog-store"
-import { Button } from "@/components/ui/button"
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -16,60 +15,52 @@ import {
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { OrgMark } from "@/components/organizations/org-mark"
 import { cn } from "@/lib/utils"
+import { organizationSegment } from "@/lib/navigation"
 
 /**
- * Which organization you are looking at, and how to change it.
+ * Which organization you are in, and how to reach another.
  *
- * The product is organized around organizations: a project belongs to one, and
- * every Stryde belongs to a project. So "which organization am I in" is not a
- * preference, it is the thing that decides what the rest of the interface shows,
- * and it needs to be visible and changeable from anywhere rather than buried in
- * settings.
+ * A control rather than a link, because the organization's own page is a tab
+ * beside it: two ways to the same destination would be a duplicate, and the one
+ * that looks like a menu should behave like one.
  *
- * Switching navigates to that organization's page instead of swapping content
- * underneath a shared layout. The URL is then the record of which one you are
- * looking at, a link to it means the same thing for everybody, and the browser's
- * back button does what it should.
+ * Switching navigates to that organization's page rather than swapping content
+ * under a shared layout, so the URL is the record of which one you are looking
+ * at and the back button does what it should.
  */
-export function OrganizationSwitcher() {
+export function OrganizationSwitcher({
+    fallbackName,
+}: {
+    fallbackName: string
+}) {
     const pathname = usePathname()
-    const params = useSearchParams()
     const queryClient = useQueryClient()
-
     const { data } = useMyOrganizations()
     const organizations = data ?? []
 
-    // The organization the current page is about, when the URL says. Falling back
-    // to reading it from the path covers the public organization page, which is
-    // addressed by slug rather than by a query parameter.
-    const fromQuery = params.get("org")
-    const fromPath = pathname.startsWith("/o/")
-        ? pathname.slice("/o/".length).split("/")[0]
-        : null
-    const activeSlug = fromQuery ?? fromPath
-
+    const activeSlug = organizationSegment(pathname)
     const active = organizations.find(
         (organization) => organization.slug === activeSlug
     )
 
-    // Nothing to switch between and nowhere to go yet. The dashboard offers
-    // creating the first one properly; a switcher with a single entry and no
-    // organizations is noise in the header.
-    if (organizations.length === 0) return null
+    const label = active?.name ?? fallbackName
 
     return (
         <DropdownMenu>
             <DropdownMenuTrigger
-                render={<Button variant="outline" size="sm" className="gap-2" />}
+                className={cn(
+                    "flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-sm font-medium",
+                    "text-foreground transition-colors hover:bg-secondary",
+                    "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                )}
             >
-                <Building2 aria-hidden className="size-4 text-muted-foreground" />
-                <span className="max-w-[10rem] truncate">
-                    {active ? active.name : "All organizations"}
-                </span>
+                <OrgMark name={label} size="sm" />
+                <span className="truncate">{label}</span>
                 <ChevronsUpDown
                     aria-hidden
-                    className="size-3.5 text-muted-foreground"
+                    className="size-3.5 shrink-0 text-muted-foreground"
                 />
             </DropdownMenuTrigger>
 
@@ -77,7 +68,7 @@ export function OrganizationSwitcher() {
                 <DropdownMenuGroup>
                     <DropdownMenuLabel className="font-normal">
                         <p className="text-xs text-muted-foreground">
-                            Your organizations
+                            Switch organization
                         </p>
                     </DropdownMenuLabel>
 
@@ -105,10 +96,7 @@ export function OrganizationSwitcher() {
                                         !current && "opacity-0"
                                     )}
                                 >
-                                    <Check
-                                        aria-hidden
-                                        className="size-3.5"
-                                    />
+                                    <Check aria-hidden className="size-3.5" />
                                 </span>
                                 <span className="min-w-0 flex-1 truncate">
                                     {organization.name}
@@ -128,6 +116,11 @@ export function OrganizationSwitcher() {
                 >
                     <Plus aria-hidden className="size-4" />
                     New organization
+                </DropdownMenuItem>
+
+                <DropdownMenuItem render={<Link href="/organizations" />}>
+                    <Building2 aria-hidden className="size-4" />
+                    All organizations
                 </DropdownMenuItem>
             </DropdownMenuContent>
         </DropdownMenu>

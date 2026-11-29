@@ -16,8 +16,7 @@
  */
 
 export type SessionEvent =
-    | { kind: "email-verified"; email: string }
-    | { kind: "signed-out" }
+    { kind: "email-verified"; email: string } | { kind: "signed-out" }
 
 const CHANNEL = "stryde:session"
 const STORAGE_KEY = "stryde:session-event"
@@ -57,7 +56,9 @@ export function announceSessionEvent(event: SessionEvent): void {
  * because both transports deliver the same event and reacting twice would mean
  * two toasts or two redirects.
  */
-export function onSessionEvent(listener: (event: SessionEvent) => void): () => void {
+export function onSessionEvent(
+    listener: (event: SessionEvent) => void
+): () => void {
     if (typeof window === "undefined") return () => undefined
 
     let lastSeen: string | null = null

@@ -1,13 +1,16 @@
-import { WorkspaceHeader } from "@/components/layout/workspace-header"
+import { SiteHeader } from "@/components/layout/site-header"
 import { SiteFooter } from "@/components/layout/site-footer"
+import { BottomNav } from "@/components/layout/bottom-nav"
 
 /**
  * The workspace shell.
  *
- * Pages that belong to an organization, and the personal pages beside them. The
- * header carries the organization switcher, so "which organization am I looking
- * at" is answerable from anywhere inside one rather than only on the page that
- * happens to list them.
+ * Pages that belong to an organization, and the personal pages beside them.
+ *
+ * The header is the product's one header; the organization's name and pages are
+ * added beneath it by the context bar when the path is inside one, so "which
+ * organization is this" is answered where the organization is rather than in the
+ * global navigation.
  *
  * The same shell serves a visitor, because an organization's page is public and
  * should be linkable to anyone. The switcher simply has nothing to show them, and
@@ -19,10 +22,11 @@ export default function WorkspaceLayout({
     children: React.ReactNode
 }) {
     return (
-        <div className="flex min-h-svh flex-col overflow-x-clip">
-            <WorkspaceHeader />
+        <div className="flex min-h-svh flex-col overflow-x-clip pb-14 md:pb-0">
+            <SiteHeader />
             <main className="flex-1">{children}</main>
             <SiteFooter />
+            <BottomNav />
         </div>
     )
 }

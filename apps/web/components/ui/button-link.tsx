@@ -23,8 +23,7 @@ export function ButtonLink({
     variant = "default",
     size = "default",
     ...props
-}: React.ComponentProps<typeof Link> &
-    VariantProps<typeof buttonVariants>) {
+}: React.ComponentProps<typeof Link> & VariantProps<typeof buttonVariants>) {
     return (
         <Link
             href={href}

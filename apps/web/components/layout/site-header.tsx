@@ -14,89 +14,108 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { ButtonLink } from "@/components/ui/button-link"
 import { Wordmark } from "@/components/brand/wordmark"
 import { ThemeToggle } from "./theme-toggle"
-import { MobileNav } from "./mobile-nav"
+import { ContextBar } from "./context-bar"
+import { isActive, primaryNavigation } from "@/lib/navigation"
 
-const NAVIGATION = [
-    { href: "/strydes", label: "Strydes" },
-    { href: "/projects", label: "Projects" },
-]
-
+/**
+ * The header, everywhere.
+ *
+ * One header for the whole product, because there was no good reason for two:
+ * the difference between "public" and "workspace" was a switcher, and the
+ * switcher now lives in the context bar where the organization actually is.
+ * Using one component also makes it impossible for the navigation to say
+ * different things on different routes — which is exactly what used to happen,
+ * and how "Find work" and "Projects" disappeared the moment you signed in.
+ *
+ * Signing in only adds destinations. The two a visitor browses stay in place, at
+ * the same position, because a contributor keeps needing them.
+ */
 export function SiteHeader() {
     const pathname = usePathname()
     const signedIn = useIsSignedIn()
     const initialising = useAuthInitialising()
     const user = useAuthUser()
+    const items = primaryNavigation(signedIn)
 
     return (
-        <header className="sticky top-0 z-40 border-b border-border/70 bg-background/80 backdrop-blur-md">
-            <div className="mx-auto flex h-16 max-w-6xl items-center gap-6 px-4">
-                <Link
-                    href="/"
-                    aria-label={`${SITE_NAME} home`}
-                    className="flex items-center rounded-md text-foreground transition-colors hover:text-primary"
-                >
-                    <Wordmark />
-                </Link>
+        <div className="sticky top-0 z-40">
+            <header className="border-b border-border/70 bg-background/85 backdrop-blur-md">
+                <div className="mx-auto flex h-14 max-w-6xl items-center gap-5 px-4">
+                    <Link
+                        href="/"
+                        aria-label={`${SITE_NAME} home`}
+                        className="flex shrink-0 items-center rounded-md text-foreground transition-colors hover:text-primary"
+                    >
+                        <Wordmark />
+                    </Link>
 
-                <nav className="hidden items-center gap-0.5 md:flex">
-                    {NAVIGATION.map((item) => {
-                        const active = pathname.startsWith(item.href)
+                    <nav
+                        aria-label="Sections"
+                        className="hidden items-center gap-0.5 md:flex"
+                    >
+                        {items.map((item) => {
+                            const active = isActive(pathname, item)
 
-                        return (
-                            <Link
-                                key={item.href}
-                                href={item.href}
-                                aria-current={active ? "page" : undefined}
-                                className={cn(
-                                    "relative rounded-lg px-3 text-sm font-medium transition-colors",
-                                    active
-                                        ? "text-foreground"
-                                        : "text-muted-foreground hover:text-foreground"
-                                )}
-                            >
-                                {item.label}
-                                {active ? (
-                                    <span
-                                        aria-hidden
-                                        className="absolute inset-x-3 -bottom-[1px] h-0.5 rounded-full bg-primary"
-                                    />
-                                ) : null}
-                            </Link>
-                        )
-                    })}
-                </nav>
+                            return (
+                                <Link
+                                    key={item.href}
+                                    href={item.href}
+                                    aria-current={active ? "page" : undefined}
+                                    className={cn(
+                                        "rounded-lg px-2.5 py-1.5 text-sm font-medium transition-colors",
+                                        active
+                                            ? "bg-secondary text-foreground"
+                                            : "text-muted-foreground hover:text-foreground"
+                                    )}
+                                >
+                                    {item.label}
+                                </Link>
+                            )
+                        })}
+                    </nav>
 
-                <div className="ml-auto flex items-center gap-2">
-                    <ThemeToggle className="hidden sm:inline-flex" />
-                    {/* A skeleton rather than a sign-in button, so a signed-in
-                        visitor does not see the wrong control flash. */}
-                    {initialising ? (
-                        <Skeleton className="h-8 w-24" />
-                    ) : signedIn && user ? (
-                        <AccountMenu user={user} />
-                    ) : (
-                        <>
-                            <ButtonLink
-                                href="/auth/sign-in"
-                                variant="ghost"
-                                size="sm"
-                                className="hidden sm:inline-flex"
-                            >
-                                Sign in
-                            </ButtonLink>
-                            <ButtonLink
-                                href="/auth/sign-up"
-                                size="sm"
-                                className="hidden sm:inline-flex"
-                            >
-                                Create account
-                            </ButtonLink>
-                        </>
-                    )}
+                    <div className="ml-auto flex items-center gap-1.5">
+                        <ThemeToggle />
 
-                    <MobileNav signedIn={signedIn} />
+                        <ButtonLink
+                            href="/strydes/new"
+                            size="sm"
+                            className="hidden sm:inline-flex"
+                        >
+                            Post work
+                        </ButtonLink>
+
+                        {/* A skeleton rather than a sign-in button, so a
+                            signed-in visitor does not see the wrong control
+                            flash. */}
+                        {initialising ? (
+                            <Skeleton className="h-8 w-24" />
+                        ) : signedIn && user ? (
+                            <AccountMenu user={user} />
+                        ) : (
+                            <>
+                                <ButtonLink
+                                    href="/auth/sign-in"
+                                    variant="ghost"
+                                    size="sm"
+                                    className="hidden sm:inline-flex"
+                                >
+                                    Sign in
+                                </ButtonLink>
+                                <ButtonLink
+                                    href="/auth/sign-up"
+                                    size="sm"
+                                    className="hidden sm:inline-flex"
+                                >
+                                    Create account
+                                </ButtonLink>
+                            </>
+                        )}
+                    </div>
                 </div>
-            </div>
-        </header>
+            </header>
+
+            <ContextBar />
+        </div>
     )
 }

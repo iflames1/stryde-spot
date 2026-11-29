@@ -1,5 +1,6 @@
 import { SiteHeader } from "@/components/layout/site-header"
 import { SiteFooter } from "@/components/layout/site-footer"
+import { BottomNav } from "@/components/layout/bottom-nav"
 
 /**
  * The public shell.
@@ -18,10 +19,11 @@ export default function PublicLayout({
         // container, so the sticky header keeps working. It is what stops a
         // decorative element that deliberately bleeds past its bounds from
         // scrolling the whole page sideways.
-        <div className="flex min-h-svh flex-col overflow-x-clip">
+        <div className="flex min-h-svh flex-col overflow-x-clip pb-14 md:pb-0">
             <SiteHeader />
             <main className="flex-1">{children}</main>
             <SiteFooter />
+            <BottomNav />
         </div>
     )
 }
