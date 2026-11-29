@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils"
  * not produce anything a contributor can see, so an organization that stops after
  * step one looks finished and is not; this names the missing step and links to it.
  *
- * The Strydes query shares the key the "Open work" tab uses, so this costs no
+ * The Strydes query shares the key the "Open Strydes" tab uses, so this costs no
  * request of its own and cannot report a different number than the tab.
  */
 export function OrganizationSetup({
@@ -62,7 +62,7 @@ export function OrganizationSetup({
                 ? {
                       kind: "link",
                       href: `/o/${organizationSlug}/${firstProject.slug}/new`,
-                      label: "Post work",
+                      label: "Post a Stryde",
                   }
                 : {
                       kind: "button",

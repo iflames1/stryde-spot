@@ -71,7 +71,8 @@ Updated 2026-11-29. Status: first vertical slice complete and verified.
 ## This pass (UI/UX, docs, git)
 
 - **Navigation** rebuilt as two levels: primary destinations that signing in
-  only ever adds to (Find work, Projects, then Your work and Organizations), and
+  only ever adds to (Find Strydes, Projects, then Your Strydes and
+  Organizations), and
   a context bar inside `/o/...` that names the organization, the project, and
   the tabs of whichever level you are in. One header replaces the public and
   workspace pair; the mobile bar carries the same primary list. The workspace

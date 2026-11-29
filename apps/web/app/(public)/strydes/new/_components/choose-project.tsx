@@ -13,7 +13,7 @@ import { EmptyState } from "@/components/states/empty"
 /**
  * Which project to publish into.
  *
- * Reached only from the global "Post work" action, when the creator did not
+ * Reached only from the global "Post a Stryde" action, when the creator did not
  * start from a project. It lists the projects they can administer, grouped by
  * organization, and forwards to that project's own form once one is chosen.
  *
@@ -97,7 +97,7 @@ export function ChooseProject() {
         <div className="space-y-8">
             <header className="space-y-2">
                 <h1 className="text-2xl font-semibold tracking-[-0.02em]">
-                    Post work
+                    Post a Stryde
                 </h1>
                 <p className="max-w-[65ch] text-sm text-muted-foreground">
                     A Stryde is published against a project. Choose which one.

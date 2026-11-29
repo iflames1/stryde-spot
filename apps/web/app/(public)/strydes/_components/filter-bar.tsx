@@ -66,9 +66,9 @@ export function FilterBar() {
                     <Input
                         value={term}
                         onChange={(event) => setTerm(event.target.value)}
-                        placeholder="Search work"
+                        placeholder="Search Strydes"
                         className="h-9 pl-8"
-                        aria-label="Search work"
+                        aria-label="Search Strydes"
                     />
                 </div>
 
@@ -86,7 +86,7 @@ export function FilterBar() {
                         <SelectValue>
                             {(value) =>
                                 !value || value === ANY
-                                    ? "Open work"
+                                    ? "Open only"
                                     : labelFor(
                                           BROWSABLE_STATUSES,
                                           value as never

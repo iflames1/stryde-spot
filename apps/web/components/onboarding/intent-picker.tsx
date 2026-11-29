@@ -32,7 +32,7 @@ export function IntentPicker({ initial }: { initial?: Intent | null }) {
                 <Option
                     selected={initial === "find-work"}
                     icon={<Compass aria-hidden className="size-5" />}
-                    title="Find work"
+                    title="Find a Stryde"
                     description="Browse what organizations have published, apply for something, and get paid when it is approved."
                     detail="No organization needed."
                     onClick={() => choose("find-work")}
@@ -40,7 +40,7 @@ export function IntentPicker({ initial }: { initial?: Intent | null }) {
                 <Option
                     selected={initial === "publish"}
                     icon={<Plus aria-hidden className="size-5" />}
-                    title="Publish work"
+                    title="Post Strydes"
                     description="Create an organization, open a project, and post your first Stryde with a reward."
                     detail="Takes about two minutes."
                     onClick={() => choose("publish")}
@@ -54,7 +54,7 @@ export function IntentPicker({ initial }: { initial?: Intent | null }) {
                     className="text-foreground underline underline-offset-4"
                     onClick={() => writeIntent("find-work")}
                 >
-                    browse the work
+                    browse what is open
                 </Link>{" "}
                 whenever you like, and start an organization later.
             </p>

@@ -122,14 +122,19 @@ export function ProjectView({
             ) : null}
 
             <section className="space-y-4">
-                <h2 className="text-base font-semibold tracking-[-0.01em]">
-                    Open work
+                <div className="flex items-baseline gap-2">
+                    <h2 className="text-base font-semibold tracking-[-0.01em]">
+                        Open Strydes
+                    </h2>
                     {open.length > 0 ? (
-                        <span className="ml-2 font-normal text-muted-foreground">
+                        <span
+                            data-numeric
+                            className="text-sm text-muted-foreground"
+                        >
                             {open.length}
                         </span>
                     ) : null}
-                </h2>
+                </div>
 
                 {strydes.isPending ? (
                     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -150,7 +155,7 @@ export function ProjectView({
                                 <ButtonLink
                                     href={`/o/${data.organization_slug}/${data.slug}/new`}
                                 >
-                                    Post work
+                                    Post a Stryde
                                 </ButtonLink>
                             ) : undefined
                         }

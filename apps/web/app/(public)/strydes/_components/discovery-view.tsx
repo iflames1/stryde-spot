@@ -99,8 +99,8 @@ export function DiscoveryView() {
                                 {hasNextPage ? "+" : ""}
                             </span>{" "}
                             {results.length === 1 && !hasNextPage
-                                ? "opportunity"
-                                : "opportunities"}
+                                ? "Stryde"
+                                : "Strydes"}
                         </p>
 
                         <p className="text-xs text-muted-foreground">

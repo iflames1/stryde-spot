@@ -25,7 +25,7 @@ import { isActive, primaryNavigation } from "@/lib/navigation"
  * switcher now lives in the context bar where the organization actually is.
  * Using one component also makes it impossible for the navigation to say
  * different things on different routes — which is exactly what used to happen,
- * and how "Find work" and "Projects" disappeared the moment you signed in.
+ * and how "Find Strydes" and "Projects" disappeared the moment you signed in.
  *
  * Signing in only adds destinations. The two a visitor browses stay in place, at
  * the same position, because a contributor keeps needing them.
@@ -86,7 +86,7 @@ export function SiteHeader() {
                                 size="sm"
                                 className="hidden sm:inline-flex"
                             >
-                                Post work
+                                Post a Stryde
                             </ButtonLink>
                         ) : null}
 

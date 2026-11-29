@@ -23,7 +23,10 @@
   `lib/status.ts`). Do not hard-code a status label in a component.
 - Navigation goes through `lib/navigation.ts`. Do not build a nav list inside a
   component; two lists is how the header and the mobile menu start disagreeing.
-- CTAs say "Post work"; the entity is a "Stryde". Do not add a third name.
+- The noun is **Stryde**, never "work" or "opportunity", in product copy:
+  "Find Strydes", "Your Strydes", "Post a Stryde", "Open Strydes". "Opportunity"
+  is allowed only in the positioning line. Keeping the brand noun in navigation
+  and CTAs is what makes the product feel like itself.
 - Accessibility: real `<button>`/`<a>` elements, labelled inputs, visible focus,
   `aria-current` for active nav, no colour-only meaning.
 

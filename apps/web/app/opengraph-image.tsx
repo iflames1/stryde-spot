@@ -39,7 +39,7 @@ export default function OpengraphImage() {
                     Where opportunities get discovered, funded and completed.
                 </div>
                 <div style={{ fontSize: 28, color: "#a1a1aa" }}>
-                    Publish work. Deliver it. Get paid when it is approved.
+                    Post a Stryde. Deliver it. Get paid when it is approved.
                 </div>
             </div>
         </div>,

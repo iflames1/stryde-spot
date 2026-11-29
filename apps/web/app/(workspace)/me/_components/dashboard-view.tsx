@@ -50,11 +50,11 @@ export function DashboardView() {
     return (
         <div className="mx-auto max-w-6xl space-y-8 px-4 py-10">
             <PageHeader
-                title={user ? `Hello, ${user.display_name}` : "Your work"}
+                title={user ? `Hello, ${user.display_name}` : "Your Strydes"}
                 description="The Strydes you hold, and the applications waiting on a decision."
                 actions={
                     <ButtonLink href="/strydes" variant="outline" size="sm">
-                        Find work
+                        Find Strydes
                     </ButtonLink>
                 }
             />
@@ -107,7 +107,7 @@ function HeldWork({ token }: { token: string | null }) {
             <EmptyState
                 title="You are not holding any Strydes"
                 description="Find something to take on, and it will appear here."
-                action={<ButtonLink href="/strydes">Find work</ButtonLink>}
+                action={<ButtonLink href="/strydes">Find Strydes</ButtonLink>}
             />
         )
     }

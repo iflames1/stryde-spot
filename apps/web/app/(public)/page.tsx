@@ -28,26 +28,25 @@ export default function HomePage() {
             <section className="grid gap-12 pt-14 pb-16 sm:pt-16 lg:grid-cols-[1.3fr_1fr] lg:items-center lg:gap-14">
                 <div data-enter>
                     <h1 className="text-[2.5rem] leading-[1.05] font-semibold text-balance sm:text-5xl lg:text-[2.75rem] xl:text-[3.25rem]">
-                        Publish work. Do work. Get paid.
+                        Post a Stryde. Do it. Get paid.
                     </h1>
 
                     <p className="mt-5 max-w-[46ch] text-base text-pretty text-muted-foreground sm:text-lg">
-                        StrydeSpot is where organizations publish paid
-                        opportunities and contributors find work worth doing. A
-                        reward is agreed up front and released when the work is
-                        approved.
+                        StrydeSpot is where organizations post paid Strydes and
+                        contributors do them. A reward is agreed up front and
+                        released when the work is approved.
                     </p>
 
                     <div className="mt-8 flex flex-wrap items-center gap-3">
                         <ButtonLink href="/strydes" size="lg">
-                            Find work
+                            Find Strydes
                         </ButtonLink>
                         <ButtonLink
                             href="/strydes/new"
                             variant="outline"
                             size="lg"
                         >
-                            Post an opportunity
+                            Post a Stryde
                         </ButtonLink>
                     </div>
 
@@ -73,7 +72,7 @@ export default function HomePage() {
                             Recently published
                         </h2>
                         <p className="mt-2 max-w-[55ch] text-sm text-muted-foreground">
-                            Live opportunities from organizations on StrydeSpot.
+                            Live Strydes from organizations on StrydeSpot.
                         </p>
                     </div>
 
@@ -114,14 +113,14 @@ const SIDES = [
     },
     {
         audience: "For contributors",
-        lead: "Find work you can do, apply once, and see exactly where it stands.",
+        lead: "Find a Stryde you can do, apply once, and see exactly where it stands.",
         steps: [
-            "Browse opportunities by project, reward and skills.",
+            "Browse Strydes by project, reward and skills.",
             "Apply with the track record you already have.",
             "Deliver the work with evidence for each requirement.",
             "Get paid when it is approved.",
         ],
-        action: { href: "/strydes", label: "Browse opportunities" },
+        action: { href: "/strydes", label: "Browse Strydes" },
     },
 ]
 
@@ -256,14 +255,14 @@ function Closing() {
                     Start with one piece of work
                 </h2>
                 <p className="mt-3 text-sm text-muted-foreground">
-                    Publish a single opportunity, or take one on. Everything
-                    else — projects, applications, submissions, payments —
-                    follows from there.
+                    Post a single Stryde, or take one on. Everything else —
+                    projects, applications, submissions, payments — follows from
+                    there.
                 </p>
 
                 <div className="mt-6 flex flex-wrap gap-3">
                     <ButtonLink href="/strydes" size="lg">
-                        Find work
+                        Find Strydes
                     </ButtonLink>
                     <ButtonLink
                         href="/auth/sign-up"

@@ -123,7 +123,7 @@ export function ProjectStrydeForm({
                 </p>
 
                 <h1 className="text-2xl font-semibold tracking-[-0.02em]">
-                    Post work
+                    Post a Stryde
                 </h1>
                 <p className="max-w-[65ch] text-sm text-muted-foreground">
                     It starts as a draft. Publish it when the requirements read
@@ -269,7 +269,7 @@ export function ProjectStrydeForm({
                     <DraftText
                         name="rewardAmount"
                         label="Amount"
-                        hint="Leave blank if this opportunity is unpaid. Rewards are released when you approve the work."
+                        hint="Leave blank if this Stryde is unpaid. Rewards are released when you approve the work."
                         error={errors.reward_amount}
                         placeholder="500"
                         inputMode="decimal"

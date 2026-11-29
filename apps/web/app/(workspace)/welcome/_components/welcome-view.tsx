@@ -28,9 +28,9 @@ export function WelcomeView() {
                     {firstName ? `Welcome, ${firstName}.` : "Welcome."}
                 </h1>
                 <p className="max-w-[58ch] text-sm text-pretty text-muted-foreground">
-                    StrydeSpot is two things depending on which side you are on.
-                    Tell us which, and we will start you in the right place —
-                    you can switch at any time.
+                    You can find Strydes or post them. Tell us which brings you
+                    here, and we will start you in the right place — you can
+                    switch at any time.
                 </p>
             </div>
 
@@ -45,7 +45,7 @@ export function WelcomeView() {
                     onClick={markWelcomeSeen}
                     className="text-foreground underline underline-offset-4"
                 >
-                    Go to your work
+                    Go to your Strydes
                 </Link>
                 .
             </p>

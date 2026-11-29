@@ -122,7 +122,7 @@ export function OrganizationView({ slug }: { slug: string }) {
             <Tabs defaultValue="projects">
                 <TabsList>
                     <TabsTrigger value="projects">Projects</TabsTrigger>
-                    <TabsTrigger value="strydes">Open work</TabsTrigger>
+                    <TabsTrigger value="strydes">Open Strydes</TabsTrigger>
                 </TabsList>
 
                 <TabsContent value="projects" className="pt-6">

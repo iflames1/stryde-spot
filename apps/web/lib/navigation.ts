@@ -4,13 +4,13 @@
  * Two levels, and keeping them separate is the whole design:
  *
  * - **Primary** is the same everywhere, and signing in only ever *adds* to it.
- *   Losing "Find work" and "Projects" the moment you sign in was the bug: the
+ *   Losing "Find Strydes" and "Projects" the moment you sign in was the bug: the
  *   destinations you browse as a visitor are the ones you keep needing as a
  *   contributor, and hiding them made the product feel like it had changed into
  *   something else.
  * - **Context** appears only where it applies — inside an organization — and
  *   describes the place, not the product. That is what stops organization
- *   settings from competing with "Find work" for attention.
+ *   settings from competing with "Find Strydes" for attention.
  */
 
 export type NavItem = {
@@ -27,7 +27,7 @@ export type NavItem = {
  */
 export function primaryNavigation(signedIn: boolean): NavItem[] {
     const base: NavItem[] = [
-        { href: "/strydes", label: "Find work" },
+        { href: "/strydes", label: "Find Strydes" },
         { href: "/projects", label: "Projects" },
     ]
 
@@ -35,7 +35,7 @@ export function primaryNavigation(signedIn: boolean): NavItem[] {
 
     return [
         ...base,
-        { href: "/me", label: "Your work" },
+        { href: "/me", label: "Your Strydes" },
         { href: "/organizations", label: "Organizations" },
     ]
 }
@@ -112,16 +112,16 @@ export function projectNavigation(
 export function bottomNavigation(signedIn: boolean): NavItem[] {
     if (!signedIn) {
         return [
-            { href: "/strydes", label: "Find work" },
+            { href: "/strydes", label: "Find Strydes" },
             { href: "/projects", label: "Projects" },
             { href: "/auth/sign-in", label: "Sign in" },
         ]
     }
 
     return [
-        { href: "/strydes", label: "Find work" },
+        { href: "/strydes", label: "Find Strydes" },
         { href: "/projects", label: "Projects" },
-        { href: "/me", label: "Your work" },
+        { href: "/me", label: "Your Strydes" },
         { href: "/organizations", label: "Organizations" },
     ]
 }

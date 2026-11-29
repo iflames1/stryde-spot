@@ -92,10 +92,10 @@ export function AccountMenu({ user }: { user: OwnProfile }) {
                 <DropdownMenuSeparator />
 
                 <DropdownMenuItem render={<Link href="/strydes/new" />}>
-                    Post work
+                    Post a Stryde
                 </DropdownMenuItem>
                 <DropdownMenuItem render={<Link href="/me" />}>
-                    Your work
+                    Your Strydes
                 </DropdownMenuItem>
                 <DropdownMenuItem render={<Link href={`/u/${user.handle}`} />}>
                     Your profile

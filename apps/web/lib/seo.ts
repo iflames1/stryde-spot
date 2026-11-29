@@ -4,7 +4,7 @@
  */
 export const SITE_NAME = "StrydeSpot"
 export const SITE_DESCRIPTION =
-    "Publish paid opportunities, find work worth doing, and get paid when it is approved."
+    "Post paid Strydes, take one on, and get paid when it is approved."
 export const SITE_TAGLINE =
     "Where opportunities get discovered, funded and completed."
 

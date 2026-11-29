@@ -81,12 +81,12 @@ export function GettingStarted() {
 
     const contributorSteps: Step[] = [
         {
-            title: "Browse open work",
-            body: "Every opportunity shows what it pays, what it requires, and who is offering it.",
+            title: "Browse open Strydes",
+            body: "Every Stryde shows what it pays, what it requires, and who is offering it.",
             // Applying proves they browsed: leaving this open would keep
             // "Browse" as the next step for somebody who is already further on.
             done: activity.applicationCount > 0 || activity.workCount > 0,
-            action: { label: "Find work", href: "/strydes" },
+            action: { label: "Find Strydes", href: "/strydes" },
         },
         {
             title: "Apply to one",

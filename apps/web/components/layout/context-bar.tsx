@@ -53,7 +53,9 @@ export function ContextBar() {
         ? projectNavigation(segment, project, signedIn)
         : organizationNavigation(segment, signedIn)
 
-    const name = organization.data?.name ?? "Organization"
+    // The slug until the name loads: a placeholder word would be shown to a
+    // reader who is already looking at the organization they came for.
+    const name = organization.data?.name ?? segment
 
     return (
         <div className="border-b border-border/70 bg-background/70">

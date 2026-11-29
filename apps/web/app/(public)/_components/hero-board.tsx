@@ -84,7 +84,7 @@ export function HeroBoard() {
                         href="/strydes"
                         className="text-sm font-medium text-primary transition-opacity hover:opacity-80"
                     >
-                        Browse all work
+                        Browse all Strydes
                     </Link>
                 </footer>
             </div>

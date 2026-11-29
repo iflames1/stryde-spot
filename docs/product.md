@@ -100,9 +100,14 @@ Two people arrive for opposite reasons, and a single dashboard is the one page
 that cannot be right for both. So the first stop is `/welcome`, which asks one
 question with two honest answers:
 
-- **Find work** → the opportunity listing. A contributor is never asked to create
-  an organization.
-- **Publish work** → the organization form, because publishing requires one.
+- **Find a Stryde** → the listing. A contributor is never asked to create an
+  organization.
+- **Post Strydes** → the organization form, because publishing requires one.
+
+The product's noun is **Stryde**, not "work" or "opportunity": navigation says
+"Find Strydes" and "Your Strydes", CTAs say "Post a Stryde", and a list is
+counted in Strydes. "Opportunity" survives only in the positioning line, where it
+describes the market rather than an object in the product.
 
 The answer is stored, because it is not derivable from data until somebody acts.
 Progress is *not* stored: every checklist step is a question asked of real data —
