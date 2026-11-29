@@ -24,7 +24,7 @@ export function SiteFooter() {
                     <p className="text-sm font-medium">Discover</p>
                     <ul className="space-y-2 text-sm">
                         {[
-                            { href: "/strydes", label: "Find Strydes" },
+                            { href: "/strydes", label: "Strydes" },
                             { href: "/projects", label: "Projects" },
                             {
                                 href: "/auth/sign-up",
@@ -52,6 +52,7 @@ export function SiteFooter() {
                                 label: "Your organizations",
                             },
                             { href: "/strydes/new", label: "Post a Stryde" },
+                            { href: "/dashboard", label: "Your dashboard" },
                             { href: "/me", label: "Your Strydes" },
                         ].map((item) => (
                             <li key={item.href}>

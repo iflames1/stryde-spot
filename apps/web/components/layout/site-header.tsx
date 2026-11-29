@@ -20,15 +20,13 @@ import { isActive, primaryNavigation } from "@/lib/navigation"
 /**
  * The header, everywhere.
  *
- * One header for the whole product, because there was no good reason for two:
- * the difference between "public" and "workspace" was a switcher, and the
- * switcher now lives in the context bar where the organization actually is.
- * Using one component also makes it impossible for the navigation to say
- * different things on different routes — which is exactly what used to happen,
- * and how "Find Strydes" and "Projects" disappeared the moment you signed in.
+ * One header for the whole product. It carries the wordmark, the primary
+ * destinations, and the controls: the theme, posting, and the account menu.
  *
- * Signing in only adds destinations. The two a visitor browses stay in place, at
- * the same position, because a contributor keeps needing them.
+ * The primary list is deliberately short — Strydes for everybody, plus the
+ * dashboard once you are signed in. Everything else a signed-in reader needs
+ * (Your Strydes, Organizations, Projects, Settings) lives in the account menu, so
+ * the header stays a place you can read at a glance rather than a directory.
  */
 export function SiteHeader() {
     const pathname = usePathname()
@@ -48,6 +46,14 @@ export function SiteHeader() {
                     >
                         <Wordmark />
                     </Link>
+
+                    {/* A hairline between the brand and the sections. With two
+                        destinations the header is short enough that the two read
+                        as one run without it. */}
+                    <span
+                        aria-hidden
+                        className="hidden h-5 w-px shrink-0 bg-border md:block"
+                    />
 
                     <nav
                         aria-label="Sections"

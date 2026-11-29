@@ -2,22 +2,14 @@
 
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import {
-    Briefcase,
-    Building2,
-    Compass,
-    FolderKanban,
-    LogIn,
-} from "lucide-react"
+import { Compass, LayoutDashboard, LogIn } from "lucide-react"
 import { useIsSignedIn } from "@/stores/auth-store"
 import { bottomNavigation, isActive } from "@/lib/navigation"
 import { cn } from "@/lib/utils"
 
 const ICONS: Record<string, typeof Compass> = {
+    "/dashboard": LayoutDashboard,
     "/strydes": Compass,
-    "/projects": FolderKanban,
-    "/me": Briefcase,
-    "/organizations": Building2,
     "/auth/sign-in": LogIn,
 }
 
@@ -25,8 +17,8 @@ const ICONS: Record<string, typeof Compass> = {
  * The navigation bar on a phone.
  *
  * The same destinations the header has on desktop, in the same order, so the map
- * does not change when the screen does. A visitor gets three; signing in adds a
- * fourth rather than replacing any of them.
+ * does not change when the screen does. Two items is the whole list: a bar that
+ * duplicates the account menu would be a second place to keep in step.
  *
  * Real links, so they open in a new tab and are announced as links.
  */
@@ -44,10 +36,10 @@ export function BottomNav() {
             )}
         >
             <ul
-                className={cn(
-                    "grid",
-                    items.length === 3 ? "grid-cols-3" : "grid-cols-4"
-                )}
+                className="grid"
+                style={{
+                    gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))`,
+                }}
             >
                 {items.map((item) => {
                     const active = isActive(pathname, item)
