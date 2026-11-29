@@ -599,7 +599,7 @@ mod tests {
             id: Uuid::now_v7(),
             provider: Provider_::Github,
             method: "pr_merged".to_string(),
-            params: serde_json::json!({ "repository": "botchain/core" }),
+            params: serde_json::json!({ "repository": "acme/core" }),
             is_required: required,
             mode,
         }
@@ -892,7 +892,7 @@ mod tests {
         // The creator's own settings survive.
         assert_eq!(
             params.get("repository").and_then(|v| v.as_str()),
-            Some("botchain/core")
+            Some("acme/core")
         );
     }
 }

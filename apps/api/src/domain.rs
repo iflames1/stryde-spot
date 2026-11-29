@@ -161,7 +161,7 @@ text_enum! {
     /// An authentication method.
     ///
     /// `Wallet` is a method, not an identity: see
-    /// `docs/adr/0004-identity-separate-from-wallet.md`.
+    /// `docs/decisions.md`.
     pub enum IdentityProvider {
         Password => "password",
         Google => "google",
@@ -318,7 +318,7 @@ text_enum! {
     pub enum RewardAsset {
         /// No reward. Grants and community work are still valid Strydes.
         None => "none",
-        /// The native token of the reward chain: BOT on 677, tBOT on 968.
+        /// The native token of the reward chain (the settlement network's gas token).
         Native => "native",
         Erc20 => "erc20",
         Fiat => "fiat",
@@ -342,7 +342,8 @@ text_enum! {
     pub enum VerificationProvider {
         Github => "github",
         X => "x",
-        Botchain => "botchain",
+        /// On-chain state, on whichever network the deployment settles on.
+        Chain => "chain",
         Url => "url",
         Api => "api",
         File => "file",
@@ -642,6 +643,65 @@ impl SubmissionVerification {
 }
 
 text_enum! {
+    /// Where an escrow task is, as observed on-chain.
+    ///
+    /// `awaiting_funding` is the only state with no on-chain counterpart: the
+    /// application has prepared a task key but the funder has not sent the
+    /// transaction. Every later state is written only after a confirmed
+    /// transaction and a matching contract read.
+    pub enum EscrowState {
+        AwaitingFunding => "awaiting_funding",
+        Funded => "funded",
+        Assigned => "assigned",
+        EvidenceSubmitted => "evidence_submitted",
+        Settled => "settled",
+        Refunded => "refunded",
+    }
+}
+
+impl EscrowState {
+    /// The progress order. Reconciliation only ever moves forward, because the
+    /// contract never moves backward.
+    pub fn rank(&self) -> u8 {
+        match self {
+            EscrowState::AwaitingFunding => 0,
+            EscrowState::Funded => 1,
+            EscrowState::Assigned => 2,
+            EscrowState::EvidenceSubmitted => 3,
+            EscrowState::Settled => 4,
+            EscrowState::Refunded => 4,
+        }
+    }
+
+    pub fn is_terminal(&self) -> bool {
+        matches!(self, EscrowState::Settled | EscrowState::Refunded)
+    }
+
+    /// The contract's `Status` enum, as an integer.
+    pub fn from_chain_status(status: u8) -> Option<Self> {
+        match status {
+            1 => Some(EscrowState::Funded),
+            2 => Some(EscrowState::Assigned),
+            3 => Some(EscrowState::EvidenceSubmitted),
+            4 => Some(EscrowState::Settled),
+            5 => Some(EscrowState::Refunded),
+            _ => None,
+        }
+    }
+}
+
+text_enum! {
+    /// The kind of transaction recorded for a task.
+    pub enum EscrowTransactionKind {
+        Fund => "fund",
+        Assign => "assign",
+        Evidence => "evidence",
+        Settle => "settle",
+        Refund => "refund",
+    }
+}
+
+text_enum! {
     /// A countable thing that happened to a Stryde.
     pub enum ActivityKind {
         Created => "created",
@@ -665,6 +725,11 @@ text_enum! {
         Approved => "approved",
         Disputed => "disputed",
         Completed => "completed",
+        EscrowFunded => "escrow_funded",
+        EscrowAssigned => "escrow_assigned",
+        EscrowEvidenceSubmitted => "escrow_evidence_submitted",
+        EscrowSettled => "escrow_settled",
+        EscrowRefunded => "escrow_refunded",
     }
 }
 
@@ -687,6 +752,11 @@ impl ActivityKind {
             | ActivityKind::Relisted
             | ActivityKind::Completed => ActivityVisibility::Public,
 
+            // The money moving is public: the contract already publishes it.
+            ActivityKind::EscrowFunded
+            | ActivityKind::EscrowSettled
+            | ActivityKind::EscrowRefunded => ActivityVisibility::Public,
+
             // Participants: who applied, who was chosen, who is working. Visible
             // to the owner and the contributor, not to the open internet. An
             // application is between the applicant and the owner.
@@ -702,6 +772,12 @@ impl ActivityKind {
             | ActivityKind::Rejected
             | ActivityKind::Approved
             | ActivityKind::Disputed => ActivityVisibility::Participants,
+
+            // Who was chosen and what they delivered is between the parties,
+            // even though the addresses are visible on-chain.
+            ActivityKind::EscrowAssigned | ActivityKind::EscrowEvidenceSubmitted => {
+                ActivityVisibility::Participants
+            }
         }
     }
 
@@ -714,6 +790,11 @@ impl ActivityKind {
                 | ActivityKind::Updated
                 | ActivityKind::Applied
                 | ActivityKind::ApplicationWithdrawn
+                | ActivityKind::EscrowFunded
+                | ActivityKind::EscrowAssigned
+                | ActivityKind::EscrowEvidenceSubmitted
+                | ActivityKind::EscrowSettled
+                | ActivityKind::EscrowRefunded
         )
     }
 }
@@ -816,9 +897,9 @@ mod tests {
             ],
             "application_mode" => &["open", "approval_required", "invited"],
             "reward_asset" => &["none", "native", "erc20", "fiat"],
-            "verification_provider" => &[
-                "github", "x", "botchain", "url", "api", "file", "human", "ai",
-            ],
+            "verification_provider" => {
+                &["github", "x", "chain", "url", "api", "file", "human", "ai"]
+            }
             "requirement_mode" => &["automatic", "manual", "hybrid"],
             "revoke_reason" => &[
                 "logout",
@@ -872,8 +953,22 @@ mod tests {
                 "approved",
                 "disputed",
                 "completed",
+                "escrow_funded",
+                "escrow_assigned",
+                "escrow_evidence_submitted",
+                "escrow_settled",
+                "escrow_refunded",
             ],
             "activity_visibility" => &["public", "participants", "private"],
+            "escrow_state" => &[
+                "awaiting_funding",
+                "funded",
+                "assigned",
+                "evidence_submitted",
+                "settled",
+                "refunded",
+            ],
+            "escrow_transaction_kind" => &["fund", "assign", "evidence", "settle", "refund"],
             "connection_provider" => &["github", "x"],
             "connection_status" => &["active", "expired", "revoked"],
             "verification_status" => &["passed", "failed", "inconclusive", "pending"],
@@ -1006,6 +1101,11 @@ mod tests {
         assert_matches_schema(
             "activity_visibility",
             ActivityVisibility::ALL.iter().map(|v| v.as_str()),
+        );
+        assert_matches_schema("escrow_state", EscrowState::ALL.iter().map(|v| v.as_str()));
+        assert_matches_schema(
+            "escrow_transaction_kind",
+            EscrowTransactionKind::ALL.iter().map(|v| v.as_str()),
         );
     }
 
@@ -1220,8 +1320,8 @@ mod tests {
         // get subtly wrong, so they are pinned explicitly.
         let json = serde_json::to_string(&RewardAsset::Erc20).unwrap();
         assert_eq!(json, "\"erc20\"");
-        let json = serde_json::to_string(&VerificationProvider::Botchain).unwrap();
-        assert_eq!(json, "\"botchain\"");
+        let json = serde_json::to_string(&VerificationProvider::Chain).unwrap();
+        assert_eq!(json, "\"chain\"");
         let json = serde_json::to_string(&RequirementMode::Hybrid).unwrap();
         assert_eq!(json, "\"hybrid\"");
     }

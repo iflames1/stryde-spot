@@ -1,7 +1,7 @@
 //! User accounts.
 //!
 //! A user is the account itself, independent of how they sign in and of any
-//! wallet they own. See `docs/adr/0004-identity-separate-from-wallet.md`.
+//! wallet they own. See `docs/decisions.md`.
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;

@@ -4,7 +4,7 @@
 //! message instead of delivering it. That is deliberate — no transactional email
 //! provider has been selected yet, and silently dropping verification mail in
 //! production would be worse than refusing to start. Selecting a provider is a
-//! pre-deploy task recorded in `docs/README.md`; implementing `EmailSender` for
+//! pre-deploy task recorded in `docs/development.md`; implementing `EmailSender` for
 //! it is the whole of that task.
 
 use async_trait::async_trait;

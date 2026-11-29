@@ -32,40 +32,28 @@ pub struct NativeCurrency {
     pub decimals: u8,
 }
 
-/// BOT Chain mainnet. Chain id 677.
-const BOT_MAINNET: Chain = Chain {
-    chain_id: 677,
-    name: "BOT Chain",
-    short_name: "bot",
-    rpc_url: "https://rpc.botchain.ai",
-    explorer_url: "https://scan.botchain.ai",
+/// QDay Aevum testnet. Chain id 44005.
+///
+/// The only network the product settles on: the stablecoin and the escrow
+/// contract live here. The network is an implementation detail of settlement,
+/// not a choice the interface offers.
+const AEVUM_TESTNET: Chain = Chain {
+    chain_id: 44005,
+    name: "QDay Aevum Testnet",
+    short_name: "aevum",
+    rpc_url: "https://rpc-test.qday.info",
+    explorer_url: "https://explorer-test.qday.info",
     native_currency: NativeCurrency {
-        name: "BOT",
-        symbol: "BOT",
+        name: "tQDAY",
+        symbol: "tQDAY",
         decimals: 18,
     },
-    faucet_url: None,
-    testnet: false,
-};
-
-/// BOT Chain testnet. Chain id 968.
-const BOT_TESTNET: Chain = Chain {
-    chain_id: 968,
-    name: "BOT Chain Testnet",
-    short_name: "bot-testnet",
-    rpc_url: "https://rpc.bohr.life",
-    explorer_url: "https://scan.bohr.life",
-    native_currency: NativeCurrency {
-        name: "tBOT",
-        symbol: "tBOT",
-        decimals: 18,
-    },
-    faucet_url: Some("https://faucet.botchain.ai/basic"),
+    faucet_url: Some("https://faucet.qday.info/en"),
     testnet: true,
 };
 
 /// Every supported network.
-pub const SUPPORTED_CHAINS: &[Chain] = &[BOT_MAINNET, BOT_TESTNET];
+pub const SUPPORTED_CHAINS: &[Chain] = &[AEVUM_TESTNET];
 
 /// Look up a chain by id. Used by wallet signature verification, which must
 /// reject a signature produced for a network the platform does not serve.
@@ -83,20 +71,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_documented_networks_are_present() {
-        let mainnet = chain_by_id(677).expect("mainnet");
-        assert_eq!(mainnet.rpc_url, "https://rpc.botchain.ai");
-        assert_eq!(mainnet.explorer_url, "https://scan.botchain.ai");
-        assert_eq!(mainnet.native_currency.symbol, "BOT");
-        assert!(!mainnet.testnet);
-        assert!(mainnet.faucet_url.is_none());
-
-        let testnet = chain_by_id(968).expect("testnet");
-        assert_eq!(testnet.rpc_url, "https://rpc.bohr.life");
-        assert_eq!(testnet.explorer_url, "https://scan.bohr.life");
-        assert_eq!(testnet.native_currency.symbol, "tBOT");
-        assert!(testnet.testnet);
-        assert!(testnet.faucet_url.is_some());
+    fn the_settlement_network_is_described() {
+        let aevum = chain_by_id(44005).expect("aevum");
+        assert_eq!(aevum.rpc_url, "https://rpc-test.qday.info");
+        assert_eq!(aevum.explorer_url, "https://explorer-test.qday.info");
+        assert_eq!(aevum.native_currency.symbol, "tQDAY");
+        assert!(aevum.testnet);
     }
 
     #[test]
@@ -109,8 +89,7 @@ mod tests {
 
     #[test]
     fn an_unsupported_chain_is_not_served() {
-        assert!(is_supported(677));
-        assert!(is_supported(968));
+        assert!(is_supported(44005));
         assert!(
             !is_supported(1),
             "Ethereum mainnet is not a StrydeSpot chain"
@@ -120,8 +99,8 @@ mod tests {
 
     #[test]
     fn every_chain_uses_eighteen_decimals() {
-        // BOT and its ERC-20 tokens are 18-decimal. A mismatch here would show
-        // up as a reward that is off by orders of magnitude.
+        // Native gas currencies are 18-decimal. A mismatch here would show up as
+        // a balance that is off by orders of magnitude.
         for chain in SUPPORTED_CHAINS {
             assert_eq!(chain.native_currency.decimals, 18, "{}", chain.name);
         }

@@ -202,12 +202,13 @@ impl AssignmentService {
             {
                 held.push(HeldWork {
                     stryde_id: row.stryde.id,
+                    path: row.stryde.path.clone(),
                     title: row.stryde.title.clone(),
                     project_slug: row.project_slug.clone(),
                     organization_name: row.organization_name.clone(),
                     status: row.stryde.status,
                     assignment_status: assignment.status,
-                    reward_display: None,
+                    reward_display: crate::modules::strydes::service::display_reward(&row.stryde),
                     created_at: assignment.created_at,
                 });
             }
@@ -221,6 +222,8 @@ impl AssignmentService {
 #[derive(Debug, Clone, serde::Serialize, utoipa::ToSchema)]
 pub struct HeldWork {
     pub stryde_id: Uuid,
+    /// The short public path. `/strydes/{path}` is the only address a Stryde has.
+    pub path: String,
     pub title: String,
     pub project_slug: String,
     pub organization_name: String,

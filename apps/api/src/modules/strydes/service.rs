@@ -77,7 +77,7 @@ pub struct RewardView {
     pub chain_id: Option<i64>,
     pub token_address: Option<String>,
     pub currency: Option<String>,
-    /// A short human-readable form for a card, e.g. `500 tBOT`.
+    /// A short human-readable form for a card, e.g. `$500`.
     pub display: Option<String>,
 }
 
@@ -361,7 +361,7 @@ fn no_reward() -> RewardAsset {
     RewardAsset::None
 }
 
-#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
 pub struct UpdateStrydeRequest {
     pub title: Option<String>,
     pub summary: Option<String>,
@@ -651,6 +651,49 @@ impl StrydeService {
         note: Option<String>,
         assignee: Option<Uuid>,
     ) -> AppResult<()> {
+        self.apply_trigger_within_inner(
+            conn,
+            actor,
+            stryde_id,
+            trigger,
+            expected_version,
+            note,
+            assignee,
+            false,
+        )
+        .await
+    }
+
+    /// Apply a transition the service owns rather than a client asks for.
+    ///
+    /// `Complete` and `FailSettlement` are automatic: they are consequences of a
+    /// settlement outcome, not decisions. They still go through the transition
+    /// table and write the same activity and event; only the client-permission
+    /// gate is absent, because there is no client to authorize.
+    pub(crate) async fn apply_consequence_within(
+        &self,
+        conn: &mut Conn,
+        actor: &Actor,
+        stryde_id: Uuid,
+        trigger: Trigger,
+        note: Option<String>,
+    ) -> AppResult<()> {
+        self.apply_trigger_within_inner(conn, actor, stryde_id, trigger, None, note, None, true)
+            .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn apply_trigger_within_inner(
+        &self,
+        conn: &mut Conn,
+        actor: &Actor,
+        stryde_id: Uuid,
+        trigger: Trigger,
+        expected_version: Option<i32>,
+        note: Option<String>,
+        assignee: Option<Uuid>,
+        allow_automatic: bool,
+    ) -> AppResult<()> {
         let row = repo::lock_for_update(conn, stryde_id)
             .await?
             .ok_or_else(|| AppError::not_found("No such Stryde."))?;
@@ -682,16 +725,18 @@ impl StrydeService {
             current_assignee.is_some() && current_assignee == viewer,
         );
 
-        let action = trigger.required_action().ok_or_else(|| {
+        match trigger.required_action() {
+            Some(action) => crate::authz::policy::authorize(actor, action, &resource, &context)?,
+            None if allow_automatic => {}
             // An automatic trigger is a consequence the service performs, not a
             // decision a client may ask for.
-            AppError::unprocessable(
-                codes::INVALID_TRANSITION,
-                "That is not something you can ask for directly.",
-            )
-        })?;
-
-        crate::authz::policy::authorize(actor, action, &resource, &context)?;
+            None => {
+                return Err(AppError::unprocessable(
+                    codes::INVALID_TRANSITION,
+                    "That is not something you can ask for directly.",
+                ));
+            }
+        }
 
         // Two transitions carry a precondition the state machine cannot express,
         // because it is about rows other than the Stryde.
@@ -1302,26 +1347,91 @@ fn hidden() -> AppError {
     AppError::not_found("No such Stryde.")
 }
 
+/// The settlement stablecoin on Aevum Testnet. Recognised here so a listing can
+/// show `$500` rather than `500000000 tokens`.
+const AEVUM_TUSD8: &str = "0x456569838f1d43009a91eba4263147afd7233483";
+
 /// A short human-readable reward, for a card.
-fn display_reward(stryde: &Stryde) -> Option<String> {
+///
+/// Money is presented as an amount of dollars: the settlement asset is a
+/// stablecoin, and a contributor deciding whether to apply cares about the value,
+/// not the token that carries it. The token itself stays in the stored reward and
+/// in the payment flow.
+pub(crate) fn display_reward(stryde: &Stryde) -> Option<String> {
     let amount = stryde.reward_amount.as_ref()?;
 
-    // Trimmed rather than formatted: the value is an arbitrary-precision decimal
-    // and rendering it is the client's business. This is only for a listing.
-    let unit = match stryde.reward_asset {
-        RewardAsset::None => return None,
-        RewardAsset::Native => match stryde.reward_chain_id {
-            Some(968) => "tBOT",
-            _ => "BOT",
-        },
-        RewardAsset::Erc20 => "tokens",
-        RewardAsset::Fiat => stryde.reward_currency.as_deref().unwrap_or(""),
-    };
+    // A token amount is an integer in the smallest unit. Rendering it for a
+    // human means applying the token's decimals; rendering it verbatim would
+    // turn $500 into 500000000.
+    if stryde.reward_asset == RewardAsset::Erc20 {
+        let is_tusd8 = stryde.reward_chain_id == Some(44005)
+            && stryde
+                .reward_token_address
+                .as_deref()
+                .is_some_and(|address| address.eq_ignore_ascii_case(AEVUM_TUSD8));
 
-    if unit.is_empty() {
-        Some(amount.clone())
+        if is_tusd8 {
+            return Some(format!(
+                "${}",
+                format_money(format_units(amount, 6).as_str())
+            ));
+        }
+
+        return Some(format!("{amount} tokens"));
+    }
+
+    match stryde.reward_asset {
+        RewardAsset::None => None,
+        RewardAsset::Fiat => {
+            let currency = stryde.reward_currency.as_deref().unwrap_or("");
+            if currency.eq_ignore_ascii_case("USD") || currency.is_empty() {
+                return Some(format!("${}", format_money(amount)));
+            }
+            Some(format!("{amount} {currency}"))
+        }
+        RewardAsset::Native => {
+            let unit = stryde
+                .reward_chain_id
+                .and_then(|id| crate::http::chains::chain_by_id(id as u64))
+                .map(|chain| chain.native_currency.symbol)
+                .unwrap_or("");
+            if unit.is_empty() {
+                Some(amount.clone())
+            } else {
+                Some(format!("{amount} {unit}"))
+            }
+        }
+        RewardAsset::Erc20 => unreachable!("handled above"),
+    }
+}
+
+/// An amount of money with whole cents, once there is a fractional part.
+fn format_money(units: &str) -> String {
+    match units.split_once('.') {
+        Some((_, fraction)) if fraction.len() >= 2 => units.to_string(),
+        Some((whole, fraction)) => format!("{whole}.{fraction:0<2}"),
+        None => units.to_string(),
+    }
+}
+
+/// Render a smallest-unit amount with decimals, trimming trailing zeroes.
+fn format_units(amount: &str, decimals: usize) -> String {
+    if decimals == 0 {
+        return amount.to_string();
+    }
+
+    let mut digits = amount.to_string();
+    if digits.len() <= decimals {
+        digits = format!("{}{}", "0".repeat(decimals + 1 - digits.len()), digits);
+    }
+
+    let (whole, fraction) = digits.split_at(digits.len() - decimals);
+    let fraction = fraction.trim_end_matches('0');
+
+    if fraction.is_empty() {
+        whole.to_string()
     } else {
-        Some(format!("{amount} {unit}"))
+        format!("{whole}.{fraction}")
     }
 }
 
@@ -1484,29 +1594,53 @@ impl ValidatedStryde {
             None => current.capacity,
         };
 
-        let reward_asset = request.reward_asset.unwrap_or(current.reward_asset);
+        // A patch that says nothing about the reward leaves the stored one
+        // exactly as it is. Re-resolving it would make an existing row un-editable
+        // the moment a network leaves the platform: the amount is still valid
+        // data, but the chain it names is no longer served, and renaming a title
+        // has no business being refused for that.
+        //
+        // A patch that does touch the reward is resolved as a whole, as before,
+        // so a new combination still cannot be half-applied.
+        let touches_reward = request.reward_asset.is_some()
+            || request.reward_amount.is_some()
+            || request.reward_chain_id.is_some()
+            || request.reward_token_address.is_some()
+            || request.reward_currency.is_some();
 
-        let amount = request
-            .reward_amount
-            .clone()
-            .or_else(|| current.reward_amount.clone());
-        let chain_id = request.reward_chain_id.or(current.reward_chain_id);
-        let token_address = request
-            .reward_token_address
-            .clone()
-            .or_else(|| current.reward_token_address.clone());
-        let currency = request
-            .reward_currency
-            .clone()
-            .or_else(|| current.reward_currency.clone());
+        let reward = if touches_reward {
+            let reward_asset = request.reward_asset.unwrap_or(current.reward_asset);
 
-        let reward = RewardRules::resolve(
-            reward_asset,
-            amount.as_deref(),
-            chain_id,
-            token_address.as_deref(),
-            currency.as_deref(),
-        )?;
+            let amount = request
+                .reward_amount
+                .clone()
+                .or_else(|| current.reward_amount.clone());
+            let chain_id = request.reward_chain_id.or(current.reward_chain_id);
+            let token_address = request
+                .reward_token_address
+                .clone()
+                .or_else(|| current.reward_token_address.clone());
+            let currency = request
+                .reward_currency
+                .clone()
+                .or_else(|| current.reward_currency.clone());
+
+            RewardRules::resolve(
+                reward_asset,
+                amount.as_deref(),
+                chain_id,
+                token_address.as_deref(),
+                currency.as_deref(),
+            )?
+        } else {
+            RewardRules {
+                asset: current.reward_asset,
+                amount: current.reward_amount.clone(),
+                chain_id: current.reward_chain_id,
+                token_address: current.reward_token_address.clone(),
+                currency: current.reward_currency.clone(),
+            }
+        };
 
         let deadline_at = if request.clear_deadline {
             None
@@ -1705,6 +1839,15 @@ fn require_amount(amount: Option<&str>) -> AppResult<String> {
         ));
     }
 
+    // The column is `numeric(78, 0)`. Refusing here turns an amount the
+    // database cannot hold into a field error rather than a failed insert.
+    if amount.len() > 78 {
+        return Err(AppError::field(
+            "reward_amount",
+            "That amount is too large.",
+        ));
+    }
+
     let (whole, fraction) = match amount.split_once('.') {
         Some((whole, fraction)) => (whole, Some(fraction)),
         None => (amount, None),
@@ -1877,6 +2020,66 @@ mod tests {
         serde_json::from_str(json).expect("parses")
     }
 
+    /// A row written when the platform still served another network.
+    fn legacy_stryde() -> Stryde {
+        Stryde {
+            id: Uuid::nil(),
+            path: "aaaaaaaa".to_string(),
+            project_id: Uuid::nil(),
+            created_by: Uuid::nil(),
+            title: "Merge a pull request".to_string(),
+            summary: None,
+            description: None,
+            kind: StrydeKind::Task,
+            status: StrydeStatus::Open,
+            visibility: Visibility::Public,
+            application_mode: ApplicationMode::Open,
+            capacity: 1,
+            reward_asset: RewardAsset::Native,
+            reward_amount: Some("500".to_string()),
+            reward_chain_id: Some(968),
+            reward_token_address: None,
+            reward_currency: None,
+            deadline_at: None,
+            published_at: None,
+            assigned_at: None,
+            submitted_at: None,
+            completed_at: None,
+            cancelled_at: None,
+            version: 1,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        }
+    }
+
+    #[test]
+    fn renaming_a_stryde_keeps_a_reward_on_a_retired_network() {
+        let request = UpdateStrydeRequest {
+            title: Some("Merge a pull request carefully".to_string()),
+            ..Default::default()
+        };
+
+        let merged = ValidatedStryde::merge(&legacy_stryde(), &request)
+            .expect("a title change does not touch the reward");
+
+        assert_eq!(merged.reward_asset, RewardAsset::Native);
+        assert_eq!(merged.reward_amount.as_deref(), Some("500"));
+        assert_eq!(merged.reward_chain_id, Some(968));
+    }
+
+    #[test]
+    fn changing_a_reward_on_a_retired_network_still_has_to_move_it() {
+        let request = UpdateStrydeRequest {
+            reward_amount: Some("600".to_string()),
+            ..Default::default()
+        };
+
+        assert!(
+            ValidatedStryde::merge(&legacy_stryde(), &request).is_err(),
+            "a reward that is being changed has to name a network we serve"
+        );
+    }
+
     /// `serde_json::Value`'s default is `Null`, which is a different thing from
     /// an empty object and would be stored as one.
     #[test]
@@ -1927,25 +2130,31 @@ mod tests {
     #[test]
     fn a_reward_needs_an_amount_and_a_network() {
         assert!(RewardRules::resolve(RewardAsset::None, None, None, None, None).is_ok());
-        assert!(RewardRules::resolve(RewardAsset::Native, None, Some(968), None, None).is_err());
+        assert!(RewardRules::resolve(RewardAsset::Native, None, Some(44005), None, None).is_err());
         assert!(RewardRules::resolve(RewardAsset::Native, Some("5"), None, None, None).is_err());
         assert!(
-            RewardRules::resolve(RewardAsset::Native, Some("5"), Some(968), None, None).is_ok()
+            RewardRules::resolve(RewardAsset::Native, Some("5"), Some(44005), None, None).is_ok()
         );
+    }
+
+    #[test]
+    fn an_amount_beyond_the_column_is_refused() {
+        assert!(require_amount(Some(&"9".repeat(79))).is_err());
+        assert!(require_amount(Some(&"9".repeat(78))).is_ok());
     }
 
     #[test]
     fn an_amount_may_not_be_negative_or_fractional() {
         for bad in ["-5", "+5", "1.5", "abc", "0", ""] {
             assert!(
-                RewardRules::resolve(RewardAsset::Native, Some(bad), Some(968), None, None)
+                RewardRules::resolve(RewardAsset::Native, Some(bad), Some(44005), None, None)
                     .is_err(),
                 "{bad} should be refused"
             );
         }
 
         assert!(
-            RewardRules::resolve(RewardAsset::Native, Some("500"), Some(968), None, None).is_ok()
+            RewardRules::resolve(RewardAsset::Native, Some("500"), Some(44005), None, None).is_ok()
         );
     }
 
@@ -1958,13 +2167,13 @@ mod tests {
     #[test]
     fn a_token_reward_needs_a_token_address() {
         assert!(
-            RewardRules::resolve(RewardAsset::Erc20, Some("5"), Some(968), None, None).is_err()
+            RewardRules::resolve(RewardAsset::Erc20, Some("5"), Some(44005), None, None).is_err()
         );
         assert!(
             RewardRules::resolve(
                 RewardAsset::Erc20,
                 Some("5"),
-                Some(968),
+                Some(44005),
                 Some("0xabc0000000000000000000000000000000000001"),
                 None
             )
@@ -2026,5 +2235,13 @@ mod tests {
             "unfinished work must not appear in discovery"
         );
         assert!(!repo::BROWSABLE.contains(&StrydeStatus::Completed));
+    }
+
+    #[test]
+    fn token_amounts_render_with_their_decimals() {
+        assert_eq!(format_units("1", 6), "0.000001");
+        assert_eq!(format_units("1000000", 6), "1");
+        assert_eq!(format_units("1500000", 6), "1.5");
+        assert_eq!(format_units("1000000000000000000", 18), "1");
     }
 }
