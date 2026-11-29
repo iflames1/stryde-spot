@@ -86,7 +86,9 @@ export function DashboardOverview() {
     return (
         <PageContainer className="space-y-10 py-10">
             <PageHeader
-                title={user ? `Welcome back, ${user.display_name}` : "Dashboard"}
+                title={
+                    user ? `Welcome back, ${user.display_name}` : "Dashboard"
+                }
                 description="What needs you, what you are holding, and what has moved."
                 actions={
                     <ButtonLink href="/strydes" variant="outline" size="sm">
@@ -199,7 +201,7 @@ function Summary({ data }: { data: Dashboard }) {
 /** Submissions on the caller's organizations that nobody has decided yet. */
 function Reviews({ data }: { data: Dashboard }) {
     return (
-        <section id="reviews" className="space-y-3 scroll-mt-24">
+        <section id="reviews" className="scroll-mt-24 space-y-3">
             <SectionHeading
                 title="Waiting on your review"
                 count={data.reviews.pending}
@@ -230,7 +232,8 @@ function Reviews({ data }: { data: Dashboard }) {
                                     </p>
                                 </div>
                                 <span className="shrink-0 text-xs text-muted-foreground">
-                                    submitted {relativeTime(review.submitted_at)}
+                                    submitted{" "}
+                                    {relativeTime(review.submitted_at)}
                                 </span>
                             </Link>
                         </li>

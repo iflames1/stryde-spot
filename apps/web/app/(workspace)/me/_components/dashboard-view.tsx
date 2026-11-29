@@ -40,18 +40,10 @@ export function DashboardView() {
                 description="The Strydes you hold, and the applications waiting on a decision."
                 actions={
                     <>
-                        <ButtonLink
-                            href="/dashboard"
-                            variant="ghost"
-                            size="sm"
-                        >
+                        <ButtonLink href="/dashboard" variant="ghost" size="sm">
                             Dashboard
                         </ButtonLink>
-                        <ButtonLink
-                            href="/strydes"
-                            variant="outline"
-                            size="sm"
-                        >
+                        <ButtonLink href="/strydes" variant="outline" size="sm">
                             Find Strydes
                         </ButtonLink>
                     </>
