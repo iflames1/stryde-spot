@@ -103,10 +103,10 @@ pub fn assemble(deps: Dependencies) -> AppState {
     let users = Arc::new(UserService::new(db.clone(), clock.clone()));
     let wallets = Arc::new(WalletService::new(db.clone()));
     let organizations = Arc::new(OrganizationService::new(db.clone(), clock.clone()));
-    let strydes = Arc::new(crate::modules::strydes::service::StrydeService::new(
-        db.clone(),
-        clock.clone(),
-    ));
+    let strydes = Arc::new(
+        crate::modules::strydes::service::StrydeService::new(db.clone(), clock.clone())
+            .with_escrow(config.escrow.enabled()),
+    );
     let applications = Arc::new(crate::modules::applications::ApplicationService::new(
         db.clone(),
         clock.clone(),

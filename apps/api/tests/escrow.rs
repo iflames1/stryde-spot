@@ -428,6 +428,14 @@ fn work() -> SubmitRequest {
 async fn the_whole_escrow_lifecycle_settles_the_contributor() {
     let fixture = Fixture::new().await;
 
+    // Publishing a rewarded Stryde does not offer it yet: the money has to be
+    // in escrow first.
+    assert_eq!(
+        fixture.status().await,
+        StrydeStatus::PendingFunding,
+        "a rewarded Stryde waits for its funding"
+    );
+
     // 1. Prepare.
     let prepared = fixture
         .escrow
@@ -462,6 +470,13 @@ async fn the_whole_escrow_lifecycle_settles_the_contributor() {
     assert_eq!(escrow.state, EscrowState::Funded);
     assert_eq!(escrow.transactions.len(), 1);
     assert_eq!(escrow.transactions[0].kind, EscrowTransactionKind::Fund);
+
+    // Verified funding is what opens the work.
+    assert_eq!(
+        fixture.status().await,
+        StrydeStatus::Open,
+        "the reward is locked, so the work is now offered"
+    );
 
     // 3. The contributor takes the work.
     let version = fixture
@@ -1288,6 +1303,74 @@ async fn a_revised_submission_reanchors_and_is_paid_against_the_new_commitment()
         payable.settlement_evidence_hash.as_deref(),
         Some(second_hash.as_str()),
         "the superseded commitment can never be paid"
+    );
+}
+
+/// The organization can see the contributor it accepted before the on-chain
+/// assignment is confirmed, and is offered the control that performs it.
+///
+/// Without this, funding ends in a dead end: the view names nobody, the Assign
+/// control is hidden because it needs a payout address, and the hint tells the
+/// reader to choose a contributor who has already been chosen.
+#[tokio::test]
+async fn an_accepted_contributor_is_the_assignee_before_the_chain_is_told() {
+    let fixture = Fixture::new().await;
+
+    fixture
+        .escrow
+        .prepare(
+            &fixture.owner_actor(),
+            fixture.stryde_id,
+            &fixture.owner_wallet,
+        )
+        .await
+        .expect("prepared");
+
+    let funding_tx = tx(1);
+    fixture
+        .chain
+        .set_task(fixture.funded_task(EscrowState::Funded));
+    fixture.chain.push(fixture.funding_event(&funding_tx));
+    fixture
+        .escrow
+        .confirm_funding(&fixture.owner_actor(), fixture.stryde_id, &funding_tx)
+        .await
+        .expect("funded");
+
+    let version = fixture
+        .strydes()
+        .view_by_id(&fixture.owner_actor(), fixture.stryde_id)
+        .await
+        .expect("the Stryde")
+        .version;
+
+    fixture
+        .applications()
+        .claim(
+            &fixture.contributor_actor(),
+            fixture.stryde_id,
+            version,
+            None,
+        )
+        .await
+        .expect("claimed");
+
+    let view = fixture
+        .escrow
+        .view(&fixture.owner_actor(), fixture.stryde_id)
+        .await
+        .expect("a view");
+    let escrow = view.escrow.expect("an escrow view");
+
+    assert_eq!(escrow.state, EscrowState::Funded);
+    assert_eq!(
+        escrow.assignee.as_ref().map(|assignee| assignee.user_id),
+        Some(fixture.contributor),
+        "the accepted contributor is who the assignment will name"
+    );
+    assert!(
+        escrow.actions.can_confirm_assignment,
+        "the organization can push the choice on-chain"
     );
 }
 

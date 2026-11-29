@@ -101,10 +101,15 @@ impl EscrowService {
 
         let mut task = repo::find_by_stryde(&mut conn, stryde_id).await?;
 
+        // Only a task the contract knows about can be refreshed. A prepared but
+        // unfunded one has no on-chain counterpart, and asking for it would log a
+        // failure every time somebody opened the page.
         if actor.acting_user().is_some()
             && self.enabled()
             && task.as_ref().is_some_and(|task| {
-                !task.state.is_terminal() && stale(task, self.config.sync_stale_seconds)
+                !task.state.is_terminal()
+                    && task.state != EscrowState::AwaitingFunding
+                    && stale(task, self.config.sync_stale_seconds)
             })
         {
             match self.sync_state_only(actor, stryde_id).await {
@@ -305,6 +310,17 @@ impl EscrowService {
                 last_synced_block: Some(event.block_number as i64),
                 ..Observation::default()
             },
+        )
+        .await?;
+
+        // The reward is locked, so the work may now be offered. The transition
+        // is the service's consequence of a verified funding, never something the
+        // browser can ask for.
+        self.open_when_funded(
+            &mut tx,
+            actor,
+            &stryde,
+            merge_state(task.state, chain.state),
         )
         .await?;
 
@@ -1026,7 +1042,7 @@ impl EscrowService {
     }
 
     /// Refresh only the contract state, for a read path.
-    async fn sync_state_only(&self, _actor: &Actor, stryde_id: Uuid) -> AppResult<()> {
+    async fn sync_state_only(&self, actor: &Actor, stryde_id: Uuid) -> AppResult<()> {
         let gateway = self.gateway()?.clone();
 
         let mut tx = self.db.begin().await?;
@@ -1035,6 +1051,10 @@ impl EscrowService {
             tx.rollback().await?;
             return Ok(());
         };
+
+        let stryde = strydes_repo::lock_for_update(&mut tx, stryde_id)
+            .await?
+            .ok_or_else(|| AppError::not_found("No such Stryde."))?;
 
         let chain = gateway.get_task(&task.task_key).await?;
         let (submission_id, evidence_hash) = reconcile_evidence(&mut tx, stryde_id, &chain).await?;
@@ -1057,8 +1077,38 @@ impl EscrowService {
         )
         .await?;
 
+        // A confirmation that was lost between the wallet and the API is repaired
+        // here, and it must repair the Stryde's own state as well: a funded task
+        // whose work is still `pending_funding` would be visible to nobody.
+        self.open_when_funded(&mut tx, actor, &stryde, merged)
+            .await?;
+
         tx.commit().await?;
         Ok(())
+    }
+
+    /// Open a Stryde whose reward has just been locked.
+    ///
+    /// Publishing a rewarded Stryde parks it in `pending_funding`. This is the
+    /// only path that takes it out, and it runs after a funding transaction has
+    /// been verified against the contract — not when the browser says it sent
+    /// one.
+    async fn open_when_funded(
+        &self,
+        conn: &mut Conn,
+        actor: &Actor,
+        row: &StrydeRow,
+        state: EscrowState,
+    ) -> AppResult<()> {
+        if row.stryde.status != StrydeStatus::PendingFunding
+            || state.rank() < EscrowState::Funded.rank()
+        {
+            return Ok(());
+        }
+
+        crate::modules::strydes::service::StrydeService::new(self.db.clone(), self.clock.clone())
+            .apply_consequence_within(conn, actor, row.stryde.id, Trigger::ConfirmFunding, None)
+            .await
     }
 
     async fn complete_stryde(
@@ -1212,6 +1262,13 @@ impl EscrowService {
         let can_settle = allowed(Action::PaymentRelease);
 
         let mut assignee_user_id = task.as_ref().and_then(|task| task.contributor_user_id);
+
+        // The contributor chosen in StrydeSpot, before the choice is pushed
+        // on-chain. Without it the organization that has just accepted somebody
+        // is told to "choose a contributor" and has no control that can do it.
+        if assignee_user_id.is_none() {
+            assignee_user_id = assignments_repo::active_assignee(conn, stryde.stryde.id).await?;
+        }
 
         // A reconciled assignment may only have an address. Resolve it to the
         // account that owns that wallet, so the interface names the right person

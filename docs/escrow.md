@@ -27,7 +27,10 @@ the evidence commitment. The API only reads the chain.
 ## Lifecycle
 
 ```
-create + publish (application)
+create (application)
+        │
+        ▼
+publish ──▶ pending_funding    ← the terms are fixed, but the work is not offered
         │
         ▼
 prepare (API derives the task key)
@@ -36,14 +39,23 @@ prepare (API derives the task key)
 fundTask ──────────▶ refund (only before assignment,
         │                       or after the delay with no evidence)
         ▼
-assignContributor (the selected contributor's verified wallet)
+open (verified funding)        ← contributors can take it on from here
         │
+        ├──▶ assignContributor (the selected contributor's verified wallet)
+        │           │
+        │           ▼
+        │    submitEvidence(evidenceHash)   ← the contributor commits to one revision
+        │           │
+        │           ▼
+        │    settle(taskId, evidenceHash)   ← the organization approves and pays
         ▼
-submitEvidence(evidenceHash)   ← the contributor commits to one revision
-        │
-        ▼
-settle(taskId, evidenceHash)   ← the organization approves and pays, in one act
 ```
+
+A rewarded Stryde is published into `pending_funding`, not `open`. The transition
+to `open` is a consequence of a verified funding transaction — the same trust
+boundary as every other escrow step — so a listing cannot promise money that was
+never locked. Unpaid work, and a reward this deployment cannot escrow, opens on
+publish instead, because there is nothing to wait for.
 
 Applications and their review stay in the application database. The contract
 knows one contributor, one commitment and one payout; it is not an application

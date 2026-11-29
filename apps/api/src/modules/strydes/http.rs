@@ -430,14 +430,18 @@ pub async fn abandon_work(
     ))
 }
 
-/// A project's published work.
+/// A project's work.
+///
+/// Anyone sees what is open. A member of the organization also sees its drafts
+/// and the Strydes waiting for their reward to be funded.
 pub async fn for_project(
     State(state): State<AppState>,
     Path((organization, project)): Path<(String, String)>,
+    MaybeActor(actor): MaybeActor,
 ) -> AppResult<Json<serde_json::Value>> {
     let data = state
         .strydes
-        .for_project(&ProjectRef::from_paths(&organization, &project), 50)
+        .for_project(&actor, &ProjectRef::from_paths(&organization, &project), 50)
         .await?;
 
     Ok(Json(serde_json::json!({ "data": data })))

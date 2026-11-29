@@ -152,6 +152,10 @@ project "$OWNER" "$NORTHWIND" "Design System" "design-system" "Shared components
 project "$OWNER" "$AEVUM" "Protocol" "protocol" "The settlement contract and its tooling."
 project "$OWNER" "$AEVUM" "Docs" "docs" "Guides, references and release notes."
 
+# A rewarded Stryde is published as `pending_funding`: it is the organization's
+# to fund, and contributors only see it once the money is in escrow. The unpaid
+# ones below are open immediately, which keeps the discovery board honest without
+# pretending money was locked.
 echo "publishing Strydes"
 
 stryde "$OWNER" "$NORTHWIND" website '{
@@ -170,8 +174,7 @@ stryde "$OWNER" "$NORTHWIND" design-system '{
   "summary":"Focus should return to the trigger, and Escape should close every layer.",
   "description":"Tab order escapes the dialog in Safari, and Escape only closes the outer layer of nested dialogs. Fix both, add a test that would have caught it.",
   "kind":"task","application_mode":"open","capacity":1,
-  "reward_asset":"erc20","reward_amount":"200000000","reward_chain_id":44005,
-  "reward_token_address":"'"$TUSD8"'",
+  "reward_asset":"none",
   "deadline_at":"'"$(date -u -d '+5 days' +%Y-%m-%dT%H:%M:%SZ)"'",
   "requirement_policy":"all","requirements":'"$REVIEW"'
 }' >/dev/null
@@ -212,8 +215,7 @@ stryde "$OWNER" "$AEVUM" protocol '{
   "summary":"Ten minutes from install to a funded task on testnet.",
   "description":"A single page with a working example, checked against the current package.",
   "kind":"task","application_mode":"open","capacity":2,
-  "reward_asset":"erc20","reward_amount":"80000000","reward_chain_id":44005,
-  "reward_token_address":"'"$TUSD8"'",
+  "reward_asset":"none",
   "requirement_policy":"all","requirements":'"$REVIEW"'
 }' >/dev/null
 

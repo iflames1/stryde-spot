@@ -208,6 +208,10 @@ text_enum! {
     /// and the engine can be built against it without reshaping the domain.
     pub enum StrydeStatus {
         Draft => "draft",
+        /// Published, but the reward is not in escrow yet. Nothing is offered to
+        /// contributors until the money is locked, so this sits between the
+        /// draft and the open state rather than being a version of either.
+        PendingFunding => "pending_funding",
         Open => "open",
         /// Published but not accepting contributors. An owner who wants to stop
         /// new claims without cancelling the work.
@@ -262,6 +266,7 @@ impl StrydeStatus {
     pub fn from_db(value: &str) -> AppResult<Self> {
         match value {
             "draft" => Ok(StrydeStatus::Draft),
+            "pending_funding" => Ok(StrydeStatus::PendingFunding),
             "open" => Ok(StrydeStatus::Open),
             "paused" => Ok(StrydeStatus::Paused),
             "assigned" => Ok(StrydeStatus::Assigned),
@@ -869,6 +874,7 @@ mod tests {
             "project_status" => &["draft", "active", "archived"],
             "stryde_status" => &[
                 "draft",
+                "pending_funding",
                 "open",
                 "paused",
                 "assigned",

@@ -74,6 +74,9 @@ pub enum Trigger {
     Reopen,
     /// Settlement of the reward is initiated.
     ReleasePayment,
+    /// The reward is held by escrow, so the work can be offered to contributors.
+    /// Automatic: only a verified funding transaction may open a rewarded Stryde.
+    ConfirmFunding,
     /// The work is finished. Automatic: a consequence of approval when nothing
     /// is owed, or of settlement confirming.
     Complete,
@@ -104,6 +107,7 @@ impl Trigger {
         Trigger::ResolveAgainst,
         Trigger::Reopen,
         Trigger::ReleasePayment,
+        Trigger::ConfirmFunding,
         Trigger::Complete,
         Trigger::FailSettlement,
     ];
@@ -132,6 +136,7 @@ impl Trigger {
             Trigger::ResolveAgainst => "resolve_against",
             Trigger::Reopen => "reopen",
             Trigger::ReleasePayment => "release_payment",
+            Trigger::ConfirmFunding => "confirm_funding",
             Trigger::Complete => "complete",
             Trigger::FailSettlement => "fail_settlement",
         }
@@ -168,7 +173,10 @@ impl Trigger {
             Trigger::ReleasePayment => Some(Action::PaymentRelease),
 
             // Consequences, not decisions.
-            Trigger::BeginValidation | Trigger::Complete | Trigger::FailSettlement => None,
+            Trigger::BeginValidation
+            | Trigger::ConfirmFunding
+            | Trigger::Complete
+            | Trigger::FailSettlement => None,
         }
     }
 
@@ -204,6 +212,11 @@ pub struct TransitionFacts {
     /// Whether the Stryde carries a reward. Decides whether approval goes
     /// through settlement or completes immediately.
     pub has_reward: bool,
+    /// Whether that reward is paid through escrow, and so has to be funded
+    /// before the work can be offered. A reward this deployment cannot escrow
+    /// (another network, several places) keeps the old behaviour rather than
+    /// becoming impossible to publish.
+    pub escrow_required: bool,
     pub application_mode: ApplicationMode,
 }
 
@@ -211,8 +224,14 @@ impl TransitionFacts {
     pub fn new(has_reward: bool, application_mode: ApplicationMode) -> Self {
         Self {
             has_reward,
+            escrow_required: has_reward,
             application_mode,
         }
+    }
+
+    pub fn with_escrow_required(mut self, escrow_required: bool) -> Self {
+        self.escrow_required = escrow_required;
+        self
     }
 }
 
@@ -257,14 +276,30 @@ impl TransitionError {
 ///
 /// `Some(next)` for a permitted pair, `None` otherwise. Written out in full
 /// rather than derived, because the statement of the rules is the point.
-fn next_status(from: StrydeStatus, trigger: Trigger) -> Option<StrydeStatus> {
+///
+/// One row reads the facts: publishing. A Stryde whose reward has to be escrowed
+/// waits in `pending_funding` and only a confirmed funding transaction opens it;
+/// unpaid work, and a reward this deployment cannot escrow, opens immediately so
+/// it is never stranded in a state with no way forward.
+fn next_status(
+    from: StrydeStatus,
+    trigger: Trigger,
+    facts: &TransitionFacts,
+) -> Option<StrydeStatus> {
     use StrydeStatus as S;
     use Trigger as T;
 
     match (from, trigger) {
         // Draft
+        (S::Draft, T::Publish) if facts.escrow_required => Some(S::PendingFunding),
         (S::Draft, T::Publish) => Some(S::Open),
         (S::Draft, T::Cancel) => Some(S::Cancelled),
+
+        // Published, waiting for the reward to be locked in escrow. Nothing is
+        // offered to contributors and nobody can take it on yet.
+        (S::PendingFunding, T::ConfirmFunding) => Some(S::Open),
+        (S::PendingFunding, T::Cancel) => Some(S::Cancelled),
+        (S::PendingFunding, T::Expire) => Some(S::Expired),
 
         // Open
         (S::Open, T::Assign) | (S::Open, T::Claim) => Some(S::Assigned),
@@ -343,7 +378,7 @@ pub fn transition(
         return Err(TransitionError::Terminal { from, trigger });
     }
 
-    let Some(to) = next_status(from, trigger) else {
+    let Some(to) = next_status(from, trigger, facts) else {
         return Err(TransitionError::NotPermitted { from, trigger });
     };
 
@@ -440,12 +475,34 @@ mod tests {
     }
 
     /// Every permitted pair, written out. Any other pair must be refused.
+    ///
+    /// `facts()` carries a reward that has to be escrowed, so publishing lands in
+    /// `pending_funding`. The no-reward path is asserted separately.
     const PERMITTED: &[(StrydeStatus, Trigger, StrydeStatus)] = &[
-        (StrydeStatus::Draft, Trigger::Publish, StrydeStatus::Open),
+        (
+            StrydeStatus::Draft,
+            Trigger::Publish,
+            StrydeStatus::PendingFunding,
+        ),
         (
             StrydeStatus::Draft,
             Trigger::Cancel,
             StrydeStatus::Cancelled,
+        ),
+        (
+            StrydeStatus::PendingFunding,
+            Trigger::ConfirmFunding,
+            StrydeStatus::Open,
+        ),
+        (
+            StrydeStatus::PendingFunding,
+            Trigger::Cancel,
+            StrydeStatus::Cancelled,
+        ),
+        (
+            StrydeStatus::PendingFunding,
+            Trigger::Expire,
+            StrydeStatus::Expired,
         ),
         (StrydeStatus::Open, Trigger::Assign, StrydeStatus::Assigned),
         (StrydeStatus::Open, Trigger::Claim, StrydeStatus::Assigned),
@@ -579,6 +636,50 @@ mod tests {
             let outcome = transition(*from, *trigger, &facts());
             assert_eq!(outcome, Ok(*to), "expected {from} --{trigger}--> {to}");
         }
+    }
+
+    /// Unpaid work, and a reward this deployment cannot escrow, opens on publish.
+    /// Waiting for funding that can never arrive would be a dead end.
+    #[test]
+    fn publishing_without_escrow_opens_immediately() {
+        assert_eq!(
+            transition(StrydeStatus::Draft, Trigger::Publish, &no_reward()),
+            Ok(StrydeStatus::Open)
+        );
+
+        let unescrowed = facts().with_escrow_required(false);
+        assert_eq!(
+            transition(StrydeStatus::Draft, Trigger::Publish, &unescrowed),
+            Ok(StrydeStatus::Open)
+        );
+    }
+
+    #[test]
+    fn a_funded_reward_is_what_opens_the_work() {
+        assert_eq!(
+            transition(StrydeStatus::Draft, Trigger::Publish, &facts()),
+            Ok(StrydeStatus::PendingFunding)
+        );
+        assert_eq!(
+            transition(
+                StrydeStatus::PendingFunding,
+                Trigger::ConfirmFunding,
+                &facts()
+            ),
+            Ok(StrydeStatus::Open)
+        );
+
+        // Nothing may take the work on before the money is locked.
+        assert!(!permits(
+            StrydeStatus::PendingFunding,
+            Trigger::Claim,
+            &facts()
+        ));
+        assert!(!permits(
+            StrydeStatus::PendingFunding,
+            Trigger::Assign,
+            &facts()
+        ));
     }
 
     #[test]
@@ -783,6 +884,7 @@ mod tests {
             automatic,
             vec![
                 Trigger::BeginValidation,
+                Trigger::ConfirmFunding,
                 Trigger::Complete,
                 Trigger::FailSettlement,
             ],
@@ -951,7 +1053,7 @@ mod tests {
         let applied = apply(StrydeStatus::Draft, Trigger::Publish, &facts()).expect("permitted");
 
         assert_eq!(applied.from, StrydeStatus::Draft);
-        assert_eq!(applied.to, StrydeStatus::Open);
+        assert_eq!(applied.to, StrydeStatus::PendingFunding);
         assert_eq!(applied.trigger, Trigger::Publish);
         assert_eq!(applied.trigger.records_timestamp(), Some("published_at"));
     }
@@ -964,6 +1066,7 @@ mod tests {
 
         for trigger in [
             Trigger::Publish,
+            Trigger::ConfirmFunding,
             Trigger::Claim,
             Trigger::Start,
             Trigger::Submit,

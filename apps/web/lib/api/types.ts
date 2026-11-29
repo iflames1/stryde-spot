@@ -10,6 +10,7 @@
 
 export type StrydeStatus =
     | "draft"
+    | "pending_funding"
     | "open"
     | "paused"
     | "assigned"
@@ -71,6 +72,7 @@ export type Trigger =
     | "resolve_against"
     | "reopen"
     | "release_payment"
+    | "confirm_funding"
     | "complete"
     | "fail_settlement"
 

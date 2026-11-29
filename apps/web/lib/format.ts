@@ -70,6 +70,8 @@ export function statusLabel(status: StrydeStatus): string {
     switch (status) {
         case "draft":
             return "Draft"
+        case "pending_funding":
+            return "Awaiting funding"
         case "open":
             return "Open"
         case "paused":

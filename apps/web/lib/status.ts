@@ -76,6 +76,7 @@ export function strydeTone(status: StrydeStatus): Tone {
         case "validating":
             return "attention"
         case "changes_requested":
+        case "pending_funding":
             return "warn"
         case "approved":
         case "payment_pending":

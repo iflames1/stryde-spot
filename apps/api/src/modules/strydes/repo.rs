@@ -642,8 +642,9 @@ pub struct Filter {
 
 /// The published states a public listing shows.
 ///
-/// `draft` is excluded because it is not finished, and the terminal states are
-/// excluded because work that is done is not work to be discovered.
+/// `draft` is excluded because it is not finished, `pending_funding` because the
+/// reward is not locked yet, and the terminal states because work that is done is
+/// not work to be discovered.
 pub const BROWSABLE: &[StrydeStatus] = &[
     StrydeStatus::Open,
     StrydeStatus::Paused,

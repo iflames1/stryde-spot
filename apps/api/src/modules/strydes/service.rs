@@ -417,11 +417,28 @@ pub struct SearchQuery {
 pub struct StrydeService {
     db: Db,
     clock: Arc<dyn Clock>,
+    /// Whether this deployment can take a reward into escrow.
+    ///
+    /// A rewarded Stryde waits in `pending_funding` until its money is locked.
+    /// Where escrow is not configured there is nothing to lock it with, and
+    /// parking every rewarded Stryde in a state that cannot advance would be a
+    /// worse answer than the one the deployment can actually keep.
+    escrow_available: bool,
 }
 
 impl StrydeService {
     pub fn new(db: Db, clock: Arc<dyn Clock>) -> Self {
-        Self { db, clock }
+        Self {
+            db,
+            clock,
+            escrow_available: true,
+        }
+    }
+
+    /// Tell the service whether this deployment can escrow a reward.
+    pub fn with_escrow(mut self, escrow_available: bool) -> Self {
+        self.escrow_available = escrow_available;
+        self
     }
 
     /// Create a draft.
@@ -748,7 +765,12 @@ impl StrydeService {
             self.assert_work_attached(conn, stryde_id).await?;
         }
 
-        let facts = TransitionFacts::new(row.stryde.has_reward(), row.stryde.application_mode);
+        let facts = TransitionFacts::new(row.stryde.has_reward(), row.stryde.application_mode)
+            .with_escrow_required(
+                self.escrow_available
+                    && row.stryde.reward_asset == RewardAsset::Erc20
+                    && row.stryde.capacity == 1,
+            );
 
         let applied = lifecycle::apply(row.stryde.status, trigger, &facts)
             .map_err(|error: TransitionError| error.into_app_error(stryde_id))?;
@@ -1139,8 +1161,14 @@ impl StrydeService {
     }
 
     /// A project's work, for its page.
+    ///
+    /// A member of the owning organization also sees the work that is not open
+    /// yet: a draft, and a published Stryde whose reward is still to be funded.
+    /// Without that, publishing a Stryde and leaving its page would lose it —
+    /// there is nothing else that links to `pending_funding`.
     pub async fn for_project(
         &self,
+        actor: &Actor,
         reference: &organizations::ProjectRef,
         limit: i64,
     ) -> AppResult<Vec<StrydeSummary>> {
@@ -1150,7 +1178,24 @@ impl StrydeService {
             .await?
             .ok_or_else(|| AppError::not_found("No such project."))?;
 
-        let rows = repo::list_for_project(&mut conn, project.id, repo::BROWSABLE, limit).await?;
+        let is_member = match actor.acting_user() {
+            Some(user_id) => {
+                organizations::repo::role_of(&mut conn, project.organization_id, user_id)
+                    .await?
+                    .is_some()
+            }
+            None => false,
+        };
+
+        let statuses: Vec<StrydeStatus> = if is_member {
+            let mut statuses = vec![StrydeStatus::Draft, StrydeStatus::PendingFunding];
+            statuses.extend_from_slice(repo::BROWSABLE);
+            statuses
+        } else {
+            repo::BROWSABLE.to_vec()
+        };
+
+        let rows = repo::list_for_project(&mut conn, project.id, &statuses, limit).await?;
 
         Ok(rows
             .iter()
@@ -1452,6 +1497,7 @@ fn describe_transition(trigger: Trigger, note: Option<&str>) -> String {
         Trigger::Reject => "Rejected".to_string(),
         Trigger::Expire => "Expired".to_string(),
         Trigger::ReleasePayment => "Releasing payment".to_string(),
+        Trigger::ConfirmFunding => "Opened for contributors".to_string(),
         Trigger::Complete => "Completed".to_string(),
         Trigger::FailSettlement | Trigger::RaiseDispute => "Disputed".to_string(),
         Trigger::ResolveForContributor => "Resolved for the contributor".to_string(),
@@ -1490,6 +1536,10 @@ fn activity_kind_for(trigger: Trigger) -> ActivityKind {
         // caused them is.
         Trigger::BeginValidation => ActivityKind::Submitted,
         Trigger::ReleasePayment => ActivityKind::Approved,
+        // The funding itself is recorded by the escrow module; this entry is the
+        // work becoming available, which is what a reader of the timeline cares
+        // about.
+        Trigger::ConfirmFunding => ActivityKind::Resumed,
     }
 }
 

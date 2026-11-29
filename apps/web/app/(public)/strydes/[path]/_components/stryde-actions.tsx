@@ -4,7 +4,13 @@ import { useState } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import Link from "next/link"
-import { ApiError, strydes, type StrydeView, type Trigger } from "@/lib/api"
+import {
+    ApiError,
+    strydes,
+    type StrydeStatus,
+    type StrydeView,
+    type Trigger,
+} from "@/lib/api"
 import { useAuthToken, useIsSignedIn } from "@/stores/auth-store"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
@@ -205,7 +211,7 @@ export function TransitionButton({
                 token ?? "",
                 note || undefined
             ),
-        onSuccess: async () => {
+        onSuccess: async (updated) => {
             setOpen(false)
             setNote("")
             await queryClient.invalidateQueries({
@@ -213,7 +219,7 @@ export function TransitionButton({
             })
             // The lists show the state too, so they are refreshed as well.
             await queryClient.invalidateQueries({ queryKey: ["strydes"] })
-            toast.success(successMessage(trigger))
+            toast.success(successMessage(trigger, updated.status))
         },
         onError: (error) => {
             // A version conflict means somebody else moved it; reloading is the
@@ -304,10 +310,14 @@ export function TransitionButton({
     )
 }
 
-function successMessage(trigger: Trigger): string {
+function successMessage(trigger: Trigger, status?: StrydeStatus): string {
     switch (trigger) {
         case "publish":
-            return "Published. Contributors can find it now."
+            // A rewarded Stryde is not offered yet. Saying it was would be the
+            // small lie that makes the empty board confusing.
+            return status === "pending_funding"
+                ? "Published. Fund the reward and it opens to contributors."
+                : "Published. Contributors can find it now."
         case "claim":
             return "It is yours."
         case "start":

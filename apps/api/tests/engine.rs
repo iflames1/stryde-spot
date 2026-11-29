@@ -10,7 +10,7 @@ use sqlx::PgPool;
 use stryde_api::authz::Actor;
 use stryde_api::config::{Config, EnvSource};
 use stryde_api::domain::{
-    IdentityProvider, OrgRole, PlatformRole, RequirementPolicy, StrydeStatus,
+    IdentityProvider, OrgRole, PlatformRole, RequirementPolicy, RewardAsset, StrydeStatus,
 };
 use stryde_api::modules::applications::service::ApplicationService;
 use stryde_api::modules::assignments::service::AssignmentService;
@@ -172,9 +172,25 @@ impl Fixture {
         Actor::user(self.outsider, PlatformRole::User)
     }
 
-    /// A published Stryde with a reward and one human requirement.
+    /// A published, open Stryde with one requirement and no reward.
+    ///
+    /// Unpaid on purpose: a rewarded Stryde waits in `pending_funding` until its
+    /// money is in escrow, which needs a chain. Escrow itself is covered in
+    /// `tests/escrow.rs`.
     async fn published_stryde(&self) -> Uuid {
+        self.published_stryde_with(RewardAsset::None).await
+    }
+
+    /// A rewarded draft that has been published, and is therefore waiting for its
+    /// reward to be funded.
+    async fn funding_pending_stryde(&self) -> Uuid {
+        self.published_stryde_with(RewardAsset::Erc20).await
+    }
+
+    async fn published_stryde_with(&self, reward_asset: RewardAsset) -> Uuid {
         let strydes = self.strydes();
+
+        let rewarded = reward_asset == RewardAsset::Erc20;
 
         let draft = strydes
             .create(
@@ -188,12 +204,11 @@ impl Fixture {
                     visibility: stryde_api::domain::Visibility::Public,
                     application_mode: stryde_api::domain::ApplicationMode::Open,
                     capacity: 1,
-                    reward_asset: stryde_api::domain::RewardAsset::Erc20,
-                    reward_amount: Some("500000000".to_string()),
-                    reward_chain_id: Some(44005),
-                    reward_token_address: Some(
-                        "0x456569838f1d43009a91eba4263147afd7233483".to_string(),
-                    ),
+                    reward_asset,
+                    reward_amount: rewarded.then(|| "500000000".to_string()),
+                    reward_chain_id: rewarded.then_some(44005),
+                    reward_token_address: rewarded
+                        .then(|| "0x456569838f1d43009a91eba4263147afd7233483".to_string()),
                     reward_currency: None,
                     deadline_at: None,
                     requirement_policy: RequirementPolicy::All,
@@ -282,14 +297,61 @@ async fn a_stryde_can_be_created_published_and_discovered() {
 
     assert_eq!(view.status, StrydeStatus::Open);
     assert_eq!(view.slots_remaining, 1);
+
+    // Discoverable by a stranger.
+    let page = search_project(&fixture, &strydes).await;
+
+    assert!(
+        page.data.iter().any(|summary| summary.id == stryde_id),
+        "published work must be discoverable without an account"
+    );
+}
+
+/// A reward is what a contributor checks first, and it is money, not a token
+/// amount. It is also the reason the work is not offered yet: the money has to be
+/// in escrow before anybody can take it on.
+#[tokio::test]
+async fn a_rewarded_stryde_waits_for_funding_before_it_is_offered() {
+    let fixture = Fixture::new().await;
+    let strydes = fixture.strydes();
+
+    let stryde_id = fixture.funding_pending_stryde().await;
+
+    let view = strydes
+        .view_by_id(&fixture.owner(), stryde_id)
+        .await
+        .expect("the Stryde");
+
+    assert_eq!(view.status, StrydeStatus::PendingFunding);
     assert_eq!(
         view.reward.display.as_deref(),
         Some("$500"),
         "a reward is presented as money, not as a token amount"
     );
 
-    // Discoverable by a stranger.
-    let page = strydes
+    let page = search_project(&fixture, &strydes).await;
+    assert!(
+        !page.data.iter().any(|summary| summary.id == stryde_id),
+        "work whose reward is not funded must not be offered to contributors"
+    );
+
+    // The member who published it can still find and fund it.
+    let project = strydes
+        .for_project(
+            &fixture.owner(),
+            &project_ref(&fixture.organization_slug, &fixture.project_slug),
+            50,
+        )
+        .await
+        .expect("the project's work");
+    assert!(project.iter().any(|summary| summary.id == stryde_id));
+}
+
+async fn search_project(
+    fixture: &Fixture,
+    strydes: &StrydeService,
+) -> stryde_api::modules::strydes::service::StrydePage {
+    strydes
         .search(
             &Actor::Anonymous,
             stryde_api::modules::strydes::service::SearchQuery {
@@ -309,12 +371,7 @@ async fn a_stryde_can_be_created_published_and_discovered() {
             },
         )
         .await
-        .expect("a page");
-
-    assert!(
-        page.data.iter().any(|summary| summary.id == stryde_id),
-        "published work must be discoverable without an account"
-    );
+        .expect("a page")
 }
 
 /// The contributor path, which is what the definition of done turns on.
@@ -1302,7 +1359,11 @@ async fn a_project_resolves_by_slug_as_well_as_by_id() {
         .expect("published");
 
     let listed = strydes
-        .for_project(&project_ref(&organization_slug, "apollo"), 10)
+        .for_project(
+            &fixture.owner(),
+            &project_ref(&organization_slug, "apollo"),
+            10,
+        )
         .await
         .expect("the project's work");
 
