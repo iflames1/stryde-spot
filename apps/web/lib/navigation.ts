@@ -11,9 +11,9 @@
  *   describes the place, not the product. That is what stops organization
  *   settings from competing with "Strydes" for attention.
  *
- * The destinations that left the primary list did not disappear. Projects, Your
- * Strydes and Organizations live in the account menu, which is the toggle a
- * signed-in reader opens when they want the rest.
+ * The destinations that left the primary list did not disappear. Your Strydes and
+ * Organizations live in the account menu, which is the toggle a signed-in reader
+ * opens when they want the rest.
  */
 
 export type NavItem = {
@@ -50,7 +50,6 @@ export function secondaryNavigation(): NavItem[] {
     return [
         { href: "/me", label: "Your Strydes" },
         { href: "/organizations", label: "Organizations" },
-        { href: "/projects", label: "Projects" },
     ]
 }
 

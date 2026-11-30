@@ -25,7 +25,6 @@ export function SiteFooter() {
                     <ul className="space-y-2 text-sm">
                         {[
                             { href: "/strydes", label: "Strydes" },
-                            { href: "/projects", label: "Projects" },
                             {
                                 href: "/auth/sign-up",
                                 label: "Create an account",

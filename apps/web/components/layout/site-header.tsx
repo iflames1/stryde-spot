@@ -25,8 +25,8 @@ import { isActive, primaryNavigation } from "@/lib/navigation"
  *
  * The primary list is deliberately short — Strydes for everybody, plus the
  * dashboard once you are signed in. Everything else a signed-in reader needs
- * (Your Strydes, Organizations, Projects, Settings) lives in the account menu, so
- * the header stays a place you can read at a glance rather than a directory.
+ * (Your Strydes, Organizations, Settings) lives in the account menu, so the
+ * header stays a place you can read at a glance rather than a directory.
  */
 export function SiteHeader() {
     const pathname = usePathname()

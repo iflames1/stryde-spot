@@ -244,9 +244,9 @@ it cannot be created.
   `lib/format.ts`, never inline in a component.
 - Navigation is described once in `lib/navigation.ts` and shared by the header,
   the mobile bar and the account menu. The primary list is deliberately short:
-  **Strydes** for everybody, plus **Dashboard** once signed in. Projects, Your
-  Strydes and Organizations live in the account menu (the toggle), so the header
-  stays readable instead of turning into a directory.
+  **Strydes** for everybody, plus **Dashboard** once signed in. Your Strydes and
+  Organizations live in the account menu (the toggle), so the header stays
+  readable instead of turning into a directory.
 - The signed-in home is `/dashboard`, backed by one read model
   (`modules/dashboard`) that projects submissions, the review queue, escrow
   earnings and organization activity in a single consistent pass. `/me` keeps

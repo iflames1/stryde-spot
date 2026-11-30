@@ -24,9 +24,9 @@ import {
  * The signed-in controls.
  *
  * This is also the toggle for everything that is not a primary destination: Your
- * Strydes, Organizations and Projects moved here when the header was reduced to
- * the two surfaces a person uses every day. Keeping the list in
- * `lib/navigation.ts` means the menu cannot drift from wherever else it is shown.
+ * Strydes and Organizations moved here when the header was reduced to the two
+ * surfaces a person uses every day. Keeping the list in `lib/navigation.ts`
+ * means the menu cannot drift from wherever else it is shown.
  */
 export function AccountMenu({ user }: { user: OwnProfile }) {
     const router = useRouter()
