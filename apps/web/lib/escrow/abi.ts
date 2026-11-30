@@ -11,43 +11,27 @@ export const strydeEscrowAbi = [
         stateMutability: "nonpayable",
         inputs: [
             { name: "taskId", type: "bytes32" },
-            { name: "amount", type: "uint256" },
+            { name: "amountPerSlot", type: "uint256" },
+            { name: "slots", type: "uint32" },
+            { name: "operatorMayPay", type: "bool" },
         ],
         outputs: [],
     },
     {
         type: "function",
-        name: "assignContributor",
+        name: "paySlot",
         stateMutability: "nonpayable",
         inputs: [
             { name: "taskId", type: "bytes32" },
+            { name: "slotIndex", type: "uint32" },
             { name: "contributor", type: "address" },
-        ],
-        outputs: [],
-    },
-    {
-        type: "function",
-        name: "submitEvidence",
-        stateMutability: "nonpayable",
-        inputs: [
-            { name: "taskId", type: "bytes32" },
             { name: "evidenceHash", type: "bytes32" },
         ],
         outputs: [],
     },
     {
         type: "function",
-        name: "settle",
-        stateMutability: "nonpayable",
-        inputs: [
-            { name: "taskId", type: "bytes32" },
-            { name: "expectedEvidenceHash", type: "bytes32" },
-        ],
-        outputs: [],
-    },
-    {
-        type: "function",
-        name: "refund",
+        name: "refundTask",
         stateMutability: "nonpayable",
         inputs: [{ name: "taskId", type: "bytes32" }],
         outputs: [],
@@ -59,13 +43,12 @@ export const strydeEscrowAbi = [
         inputs: [{ name: "taskId", type: "bytes32" }],
         outputs: [
             { name: "funder", type: "address" },
-            { name: "contributor", type: "address" },
-            { name: "amount", type: "uint256" },
-            { name: "evidenceHash", type: "bytes32" },
+            { name: "amountPerSlot", type: "uint256" },
+            { name: "slots", type: "uint32" },
+            { name: "paidSlots", type: "uint32" },
+            { name: "operatorMayPay", type: "bool" },
             { name: "status", type: "uint8" },
             { name: "fundedAt", type: "uint64" },
-            { name: "assignedAt", type: "uint64" },
-            { name: "evidenceAt", type: "uint64" },
         ],
     },
 ] as const
@@ -74,8 +57,6 @@ export const strydeEscrowAbi = [
 export const ESCROW_STATUS = {
     0: "none",
     1: "funded",
-    2: "assigned",
-    3: "evidence_submitted",
-    4: "settled",
-    5: "refunded",
+    2: "settled",
+    3: "refunded",
 } as const

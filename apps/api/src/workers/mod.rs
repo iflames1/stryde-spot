@@ -14,6 +14,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::modules::escrow::service::EscrowService;
 use crate::modules::verification::VerificationEngine;
 use crate::platform::email::{EmailError, EmailMessage, EmailSender};
 use crate::platform::events::HandlerError;
@@ -111,11 +112,14 @@ pub struct VerificationRunPayload {
 /// Checks a submission's conditions against their providers.
 pub struct VerificationRunHandler {
     engine: Arc<VerificationEngine>,
+    /// Present only in the worker. A passing automatic Stryde pays instantly;
+    /// the API process has no escrow service with a key and no way to settle.
+    escrow: Option<Arc<EscrowService>>,
 }
 
 impl VerificationRunHandler {
-    pub fn new(engine: Arc<VerificationEngine>) -> Self {
-        Self { engine }
+    pub fn new(engine: Arc<VerificationEngine>, escrow: Option<Arc<EscrowService>>) -> Self {
+        Self { engine, escrow }
     }
 }
 
@@ -159,6 +163,24 @@ impl JobHandler for VerificationRunHandler {
                     "verified a submission"
                 );
 
+                // A passing automatic Stryde is paid now. A manual one waits for
+                // the organization even when its checks passed.
+                if evaluation.status == crate::domain::SubmissionVerification::RequirementsMet
+                    && let Some(escrow) = &self.escrow
+                {
+                    match escrow.autopay(payload.submission_id).await {
+                        Ok(_) => {}
+                        Err(error) if error.status().is_client_error() => {
+                            // A taken place or a closed Stryde will not change on
+                            // a retry.
+                            tracing::warn!(%error, "automatic payout refused");
+                        }
+                        Err(error) => {
+                            return Err(HandlerError::Transient(error.to_string()));
+                        }
+                    }
+                }
+
                 // A condition still waiting on a provider is not a failure of the
                 // job: the queue would burn its attempts retrying, and the retry
                 // sweep owns that cadence instead.
@@ -178,10 +200,14 @@ impl JobHandler for VerificationRunHandler {
 }
 
 /// Assemble the registry.
-pub fn build_registry(email: Arc<dyn EmailSender>, engine: Arc<VerificationEngine>) -> JobRegistry {
+pub fn build_registry(
+    email: Arc<dyn EmailSender>,
+    engine: Arc<VerificationEngine>,
+    escrow: Option<Arc<EscrowService>>,
+) -> JobRegistry {
     let mut registry = JobRegistry::new();
     registry.register(Arc::new(EmailSendHandler::new(email)));
-    registry.register(Arc::new(VerificationRunHandler::new(engine)));
+    registry.register(Arc::new(VerificationRunHandler::new(engine, escrow)));
     registry
 }
 
@@ -315,7 +341,11 @@ mod tests {
     /// Async because building the pool needs a Tokio context, even lazily.
     #[tokio::test]
     async fn the_registry_registers_exactly_the_handlers_that_exist() {
-        let registry = build_registry(Arc::new(SpySender::new(Behaviour::Succeed)), inert_engine());
+        let registry = build_registry(
+            Arc::new(SpySender::new(Behaviour::Succeed)),
+            inert_engine(),
+            None,
+        );
 
         // Sorted, so this asserts the set rather than the registration order.
         let mut kinds = registry.kinds();

@@ -4,6 +4,7 @@ import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { strydes } from "@/lib/api"
 import { useAuthToken } from "@/stores/auth-store"
+import { useStrydeLive } from "@/lib/use-stryde-live"
 import { StrydeDetailSkeleton } from "@/components/states/loading"
 import { ErrorState } from "@/components/states/error-state"
 import { StrydeHeader } from "./stryde-header"
@@ -11,7 +12,6 @@ import { StrydeRequirements } from "./stryde-requirements"
 import { StrydeActions } from "./stryde-actions"
 import { StrydeTimeline } from "./stryde-timeline"
 import { StrydeAside } from "./stryde-aside"
-import { StrydeApplications } from "./stryde-applications"
 import { StrydeSubmissions } from "./stryde-submissions"
 import { SubmitWorkDialog } from "./stryde-submit-form"
 import { StrydeEscrow } from "./stryde-escrow"
@@ -21,9 +21,7 @@ import { StrydeDraftRequirements } from "./stryde-draft-requirements"
  * One Stryde.
  *
  * Readable without an account. What the viewer may do is taken from the API's
- * own `viewer` and `available_triggers` rather than recomputed here: the backend
- * owns the rules, and a second opinion in the browser is a second thing to keep
- * in step.
+ * own `viewer` and `available_triggers` rather than recomputed here.
  */
 export function StrydeDetail({ reference }: { reference: string }) {
     const token = useAuthToken()
@@ -37,7 +35,12 @@ export function StrydeDetail({ reference }: { reference: string }) {
     } = useQuery({
         queryKey: ["stryde", reference, token ? "signed-in" : "anonymous"],
         queryFn: () => strydes.get(reference, { token }),
+        // The stream pushes changes; this is the fallback when a connection
+        // cannot be held open.
+        refetchInterval: 15_000,
     })
+
+    useStrydeLive(stryde?.id)
 
     const { data: requirements } = useQuery({
         queryKey: ["stryde", reference, "requirements"],
@@ -47,8 +50,6 @@ export function StrydeDetail({ reference }: { reference: string }) {
 
     const { data: timeline } = useQuery({
         queryKey: ["stryde", reference, "timeline"],
-        // The timeline route takes the Stryde's id. Handing it the short path
-        // was a 400 on every page load, and the section below rendered empty.
         queryFn: () => strydes.timeline(stryde!.id, { token, limit: 25 }),
         enabled: stryde !== undefined,
     })
@@ -58,10 +59,15 @@ export function StrydeDetail({ reference }: { reference: string }) {
         return <ErrorState error={error} onRetry={() => void refetch()} />
 
     // Delivered work is between the contributor and the reviewers. The API
-    // refuses the history to anyone else, so asking for it on behalf of a
-    // visitor would be a request made to be refused.
+    // refuses the history to anyone else, so asking on behalf of a visitor would
+    // be a request made to be refused.
     const seesSubmissions =
-        stryde.viewer.is_assignee || stryde.viewer.can_review
+        stryde.viewer.is_contributor || stryde.viewer.can_review
+
+    const canSubmit =
+        stryde.status === "open" &&
+        stryde.slots_remaining > 0 &&
+        !stryde.viewer.has_live_submission
 
     return (
         <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start">
@@ -71,9 +77,7 @@ export function StrydeDetail({ reference }: { reference: string }) {
                 <StrydeActions
                     stryde={stryde}
                     onSubmitWork={
-                        stryde.viewer.is_assignee
-                            ? () => setSubmitting(true)
-                            : undefined
+                        canSubmit ? () => setSubmitting(true) : undefined
                     }
                 />
 
@@ -107,14 +111,10 @@ export function StrydeDetail({ reference }: { reference: string }) {
                 {seesSubmissions ? (
                     <StrydeSubmissions
                         stryde={stryde}
-                        requirements={requirements?.data ?? []}
-                        onSubmitWork={() => setSubmitting(true)}
+                        onSubmitWork={
+                            canSubmit ? () => setSubmitting(true) : undefined
+                        }
                     />
-                ) : null}
-
-                {stryde.viewer.can_edit ||
-                stryde.available_triggers.includes("assign") ? (
-                    <StrydeApplications strydeId={stryde.id} />
                 ) : null}
 
                 <StrydeTimeline entries={timeline?.data ?? []} />
@@ -123,9 +123,9 @@ export function StrydeDetail({ reference }: { reference: string }) {
             <SubmitWorkDialog
                 strydeId={stryde.id}
                 requirements={requirements?.data ?? []}
+                hasPayoutWallet={stryde.viewer.has_payout_wallet}
                 open={submitting}
                 onOpenChange={setSubmitting}
-                resubmitting={stryde.status === "changes_requested"}
             />
         </div>
     )

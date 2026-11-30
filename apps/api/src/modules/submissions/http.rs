@@ -8,13 +8,11 @@ use uuid::Uuid;
 use crate::error::AppResult;
 use crate::http::AppState;
 use crate::http::extract::{Authorized, MaybeActor};
+use crate::modules::escrow::service::PayoutInstruction;
 use crate::modules::submissions::service::{ReviewRequest, SubmissionQuery, SubmitRequest};
 use crate::modules::submissions::{SubmissionPage, SubmissionView};
 
 /// Deliver work against a Stryde.
-///
-/// The same call serves a first submission and a resubmission: the status the
-/// Stryde is in decides which, so a client cannot ask for the wrong one.
 #[utoipa::path(
     post,
     path = "/api/v1/strydes/{stryde_id}/submissions",
@@ -22,10 +20,10 @@ use crate::modules::submissions::{SubmissionPage, SubmissionView};
     request_body = SubmitRequest,
     params(("stryde_id" = Uuid, Path, description = "The Stryde being delivered")),
     responses(
-        (status = 201, description = "Revision recorded", body = SubmissionView),
-        (status = 403, description = "Not the assigned contributor", body = crate::error::ProblemDetails),
-        (status = 409, description = "A revision is already awaiting a decision", body = crate::error::ProblemDetails),
-        (status = 422, description = "Validation failed", body = crate::error::ProblemDetails),
+        (status = 201, description = "Submission recorded", body = SubmissionView),
+        (status = 403, description = "No linked wallet, or signed out", body = crate::error::ProblemDetails),
+        (status = 409, description = "Already deciding your last submission, or full", body = crate::error::ProblemDetails),
+        (status = 422, description = "Validation failed, or evidence missing", body = crate::error::ProblemDetails),
     ),
 )]
 pub async fn submit(
@@ -42,22 +40,18 @@ pub async fn submit(
     Ok((StatusCode::CREATED, Json(view)))
 }
 
-/// Every revision delivered against a Stryde.
-///
-/// Refused rather than emptied for anyone who is neither the contributor nor a
-/// reviewer: an empty list would suggest there is nothing to see, when the truth
-/// is that it is not theirs to see.
+/// Every submission the viewer may read.
 #[utoipa::path(
     get,
     path = "/api/v1/strydes/{stryde_id}/submissions",
     tag = "submissions",
     params(
-        ("stryde_id" = Uuid, Path, description = "The Stryde whose history is read"),
+        ("stryde_id" = Uuid, Path, description = "The Stryde whose submissions are read"),
         SubmissionQuery
     ),
     responses(
-        (status = 200, description = "A page of revisions, newest first", body = SubmissionPage),
-        (status = 404, description = "No such Stryde, or not visible to this viewer", body = crate::error::ProblemDetails),
+        (status = 200, description = "A page of submissions, newest first", body = SubmissionPage),
+        (status = 404, description = "No such Stryde, or not visible", body = crate::error::ProblemDetails),
     ),
 )]
 pub async fn list(
@@ -71,24 +65,62 @@ pub async fn list(
     ))
 }
 
-/// Decide a revision: approve it, reject it, or ask for changes.
+/// One submission.
+pub async fn get(
+    State(state): State<AppState>,
+    authorized: Authorized,
+    Path(submission_id): Path<Uuid>,
+) -> AppResult<Json<SubmissionView>> {
+    Ok(Json(
+        state
+            .submissions
+            .view_one(&authorized.actor, submission_id)
+            .await?,
+    ))
+}
+
+/// Approve a submission and get the instruction that pays it.
 ///
-/// Approval is not payment. It records that the work is accepted, and the reward
-/// is settled in a later phase.
+/// The approval is recorded, a place is allocated, and the response names the
+/// exact `paySlot` call the organization signs. The money moves when that
+/// transaction is confirmed through `/escrow/payout`.
 #[utoipa::path(
     post,
-    path = "/api/v1/submissions/{submission_id}/review",
+    path = "/api/v1/submissions/{submission_id}/approve",
     tag = "submissions",
-    request_body = ReviewRequest,
-    params(("submission_id" = Uuid, Path, description = "The revision being decided")),
+    params(("submission_id" = Uuid, Path, description = "The submission being accepted")),
     responses(
-        (status = 200, description = "Decision recorded", body = SubmissionView),
+        (status = 200, description = "Approved; sign the returned call to pay", body = PayoutInstruction),
         (status = 403, description = "Not permitted to review this work", body = crate::error::ProblemDetails),
-        (status = 409, description = "Already decided", body = crate::error::ProblemDetails),
-        (status = 422, description = "A refusal has to say why", body = crate::error::ProblemDetails),
+        (status = 409, description = "Already decided, or no place left", body = crate::error::ProblemDetails),
     ),
 )]
-pub async fn review(
+pub async fn approve(
+    State(state): State<AppState>,
+    authorized: Authorized,
+    Path(submission_id): Path<Uuid>,
+) -> AppResult<Json<PayoutInstruction>> {
+    Ok(Json(
+        state
+            .escrow
+            .approve(&authorized.actor, submission_id)
+            .await?,
+    ))
+}
+
+/// Reject a submission.
+#[utoipa::path(
+    post,
+    path = "/api/v1/submissions/{submission_id}/reject",
+    tag = "submissions",
+    request_body = ReviewRequest,
+    params(("submission_id" = Uuid, Path, description = "The submission being declined")),
+    responses(
+        (status = 200, description = "Decision recorded", body = SubmissionView),
+        (status = 422, description = "A rejection has to say why", body = crate::error::ProblemDetails),
+    ),
+)]
+pub async fn reject(
     State(state): State<AppState>,
     authorized: Authorized,
     Path(submission_id): Path<Uuid>,
@@ -97,7 +129,7 @@ pub async fn review(
     Ok(Json(
         state
             .submissions
-            .review(&authorized.actor, submission_id, request)
+            .reject(&authorized.actor, submission_id, request.comment)
             .await?,
     ))
 }

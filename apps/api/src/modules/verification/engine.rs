@@ -411,7 +411,7 @@ impl VerificationEngine {
 
         let pending: Vec<(Uuid, Uuid, Uuid)> = sqlx::query_as(
             "SELECT DISTINCT ON (r.requirement_id)
-                 r.submission_id, r.stryde_id, s.submitted_by
+                 r.submission_id, r.stryde_id, s.contributor_user_id
              FROM verification_runs r
              JOIN submissions s ON s.id = r.submission_id
              WHERE r.status = 'pending'
@@ -1136,9 +1136,9 @@ impl VerificationEngine {
         // The contributor who delivered it, or somebody who may decide it. Both
         // have a reason to ask; nobody else does.
         let viewer = actor.acting_user();
-        let is_assignee = match viewer {
+        let is_contributor = match viewer {
             Some(user_id) => {
-                crate::modules::assignments::repo::has_active(&mut tx, row.stryde.id, user_id)
+                crate::modules::strydes::repo::has_any_submission(&mut tx, row.stryde.id, user_id)
                     .await?
             }
             None => false,
@@ -1147,7 +1147,7 @@ impl VerificationEngine {
         crate::authz::policy::authorize(
             actor,
             crate::authz::Action::SubmissionRead,
-            &crate::modules::strydes::service::resource_of(&row, actor, is_assignee),
+            &crate::modules::strydes::service::resource_of(&row, actor, is_contributor),
             &context,
         )?;
 

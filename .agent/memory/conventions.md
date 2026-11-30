@@ -2,62 +2,51 @@
 
 ## Repository
 
-- Git: work on `dev`; Conventional Commits (`fix:`, `feat:`, `refactor:`,
-  `docs:`). Do not rewrite shared history.
-- No `.github/instructions`; engineering instructions live in the harness config.
+- Git: work on a feature branch; Conventional Commits (`fix:`, `feat:`,
+  `refactor:`, `docs:`). Do not rewrite shared history.
 
 ## Web
 
 - TypeScript strict; `@/*` path alias to `apps/web`.
 - Formatting: Prettier in `apps/web/.prettierrc` — tabWidth 4, no semicolons,
-  double quotes, printWidth 80, tailwindcss plugin. Run `bun run format` after
-  editing or match the surrounding file exactly.
+  double quotes, printWidth 80, tailwindcss plugin. Run `bun run format`.
 - Lint: `bun run lint` (eslint-config-next).
 - Components: function declarations, named exports, `"use client"` only when the
   component needs state/effects/browser APIs.
-- Comments explain *why*, never restate *what*. The existing codebase comments
-  decisions; match that voice or omit the comment.
-- Server data through TanStack Query hooks; do not copy server state into
-  Zustand.
+- Comments explain *why*, never restate *what*.
+- Server data through TanStack Query; do not copy server state into Zustand.
 - Wording: one vocabulary source (`lib/vocabulary.ts`, `lib/format.ts`,
   `lib/status.ts`). Do not hard-code a status label in a component.
-- Navigation goes through `lib/navigation.ts`. Do not build a nav list inside a
-  component; two lists is how the header and the mobile menu start disagreeing.
-  The primary list is short on purpose: Strydes for everybody, plus Dashboard
-  once signed in. Projects, Your Strydes and Organizations come from
-  `secondaryNavigation()` and render in the account menu.
-- The noun is **Stryde**, never "work" or "opportunity", in product copy:
-  "Strydes" (nav), "Your Strydes", "Post a Stryde", "Open Strydes". "Opportunity"
-  is allowed only in the positioning line. Keeping the brand noun in navigation
-  and CTAs is what makes the product feel like itself.
-- Accessibility: real `<button>`/`<a>` elements, labelled inputs, visible focus,
-  `aria-current` for active nav, no colour-only meaning.
-- Page width is one decision, in `components/layout/page-container.tsx`: `wide`
-  (`max-w-6xl`) for surfaces you scan, `form` (`max-w-3xl`) for a single column of
-  fields or prose. Do not hand-roll `mx-auto max-w-*` in a page.
+- Navigation goes through `lib/navigation.ts`.
+- The noun is **Stryde**: "Strydes", "Your Strydes", "Post a Stryde", "Open
+  Strydes". Never "claim", "assign" or "apply" — people **submit**.
+- Accessibility: real `<button>`/`<a>`, labelled inputs, visible focus,
+  `aria-current`, no colour-only meaning.
+- Page width comes from `components/layout/page-container.tsx`.
+- A destructive or money-moving action confirms inline; the button says what it
+  pays (`Approve and pay $500`).
 
 ## API (Rust)
 
-- Rust edition 2024, `cargo fmt` defaults, clippy-clean.
-- Module anatomy: `http.rs` routes and request/response types, `service.rs`
-  policy and orchestration, `repo.rs` SQL only.
-- Authorization through `authz` actions/policies; never hand-roll an owner check
-  in a handler.
-- Validation messages are written for a person and are surfaced verbatim by the
-  client.
-- Database constraints mirror service validation (`CHECK` constraints).
-- Tests are behaviour-named sentences (e.g.
-  `a_revision_cannot_be_decided_twice`).
+- Rust edition 2024, `cargo fmt`, clippy-clean with `-D warnings`.
+- Module anatomy: `http.rs` routes and DTOs, `service.rs` policy, `repo.rs` SQL.
+- Authorization through `authz` actions/policies; never hand-roll an owner check.
+- Validation messages are written for a person and surfaced verbatim.
+- Database constraints mirror service validation.
+- Tests are behaviour-named sentences
+  (`a_second_place_is_paid_independently_and_completes_the_stryde_at_the_last`).
 
 ## Contracts
 
-- Foundry (`forge test`). Solidity version pinned in `foundry.toml`.
+- Foundry. Solidity 0.8.28, `evm_version = "shanghai"` (Aevum has no MCOPY).
 - Never treat a client success message as payment proof; verify receipts/events.
+- A new contract is a redeploy and an `ESCROW_CONTRACT_ADDRESS` change; the old
+  address is never migrated.
 
 ## Verification commands
 
 ```
-cd apps/web    && bun run typecheck && bun run lint && bun run build
-cd apps/api    && cargo test --all-targets
-cd contracts   && forge test
+cd apps/web    && bun run format:check && bun run lint && bun run typecheck && bun run build
+cd apps/api    && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --all-targets
+cd contracts   && forge fmt --check && forge test
 ```

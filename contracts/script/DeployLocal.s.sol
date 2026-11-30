@@ -15,15 +15,31 @@ import {MockERC20} from "../test/mocks/MockERC20.sol";
 ///     --private-key $ANVIL_PRIVATE_KEY \
 ///     --broadcast
 contract DeployLocal is Script {
-    function run() external returns (MockERC20 token, StrydeEscrow escrow) {
-        uint64 refundDelay = uint64(vm.envOr("REFUND_DELAY_SECONDS", uint256(1 days)));
+    function run() external returns (MockERC20 token, StrydeEscrow escrow, address operator) {
+        string memory raw = vm.envOr("PRIVATE_KEY_EVM", string(""));
+        if (bytes(raw).length != 0 && !_startsWith0x(raw)) {
+            raw = string.concat("0x", raw);
+        }
+        uint256 key = bytes(raw).length == 0 ? 0 : vm.parseUint(raw);
+        operator = key == 0 ? msg.sender : vm.addr(key);
 
-        vm.startBroadcast();
+        if (key == 0) {
+            vm.startBroadcast();
+        } else {
+            vm.startBroadcast(key);
+        }
         token = new MockERC20();
-        escrow = new StrydeEscrow(token, refundDelay);
+        escrow = new StrydeEscrow(token, operator);
         vm.stopBroadcast();
 
         console2.log("Mock tUSD8 deployed at", address(token));
         console2.log("StrydeEscrow deployed at", address(escrow));
+        console2.log("Operator", operator);
+    }
+
+    /// Whether a string is already `0x`-prefixed.
+    function _startsWith0x(string memory value) private pure returns (bool) {
+        bytes memory raw = bytes(value);
+        return raw.length >= 2 && raw[0] == 0x30 && raw[1] == 0x78;
     }
 }

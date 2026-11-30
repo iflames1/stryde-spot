@@ -34,6 +34,39 @@ pub struct Dependencies {
     pub jobs: Arc<JobRegistry>,
 }
 
+/// The escrow service the worker uses: the same service, with the platform key.
+///
+/// Only the worker calls this. The HTTP process never holds a key, which is what
+/// makes a request handler unable to move money even if it were compromised.
+pub fn worker_escrow(
+    config: &Config,
+    db: Db,
+    clock: Arc<dyn Clock>,
+) -> Arc<crate::modules::escrow::EscrowService> {
+    let gateway = crate::modules::escrow::gateway::build(&config.escrow);
+
+    let signer = match &config.escrow.operator_private_key {
+        Some(key) if config.escrow.autopay_enabled => {
+            match crate::modules::escrow::signer::PlatformSigner::from_hex(key) {
+                Ok(signer) => Some(Arc::new(signer)),
+                Err(error) => {
+                    tracing::error!(%error, "the settlement key is invalid; automatic payouts are disabled");
+                    None
+                }
+            }
+        }
+        _ => None,
+    };
+
+    let service =
+        crate::modules::escrow::EscrowService::new(db, clock, config.escrow.clone(), gateway);
+
+    match signer {
+        Some(signer) => Arc::new(service.with_signer(signer)),
+        None => Arc::new(service),
+    }
+}
+
 /// Build application state from its dependencies.
 /// The verification engine, built from configuration.
 ///
@@ -107,14 +140,6 @@ pub fn assemble(deps: Dependencies) -> AppState {
         crate::modules::strydes::service::StrydeService::new(db.clone(), clock.clone())
             .with_escrow(config.escrow.enabled()),
     );
-    let applications = Arc::new(crate::modules::applications::ApplicationService::new(
-        db.clone(),
-        clock.clone(),
-    ));
-    let assignments = Arc::new(crate::modules::assignments::AssignmentService::new(
-        db.clone(),
-        clock.clone(),
-    ));
     let submissions = Arc::new(
         crate::modules::submissions::service::SubmissionService::new(db.clone(), clock.clone()),
     );
@@ -149,7 +174,6 @@ pub fn assemble(deps: Dependencies) -> AppState {
     // them so it can reuse their rules instead of repeating them.
     let dashboard = Arc::new(crate::modules::dashboard::DashboardService::new(
         db.clone(),
-        crate::modules::assignments::AssignmentService::new(db.clone(), clock.clone()),
         config.escrow.clone(),
     ));
 
@@ -168,8 +192,6 @@ pub fn assemble(deps: Dependencies) -> AppState {
             wallets,
             organizations,
             strydes,
-            applications,
-            assignments,
             submissions,
             connections,
             verification,
@@ -226,7 +248,7 @@ mod tests {
             clock,
             email: email.clone(),
             events: Arc::new(EventBus::empty()),
-            jobs: Arc::new(crate::workers::build_registry(email, engine)),
+            jobs: Arc::new(crate::workers::build_registry(email, engine, None)),
             config,
         });
 

@@ -3,7 +3,7 @@ import type { StrydeSummary } from "@/lib/api"
 import { StatusBadge } from "./status-badge"
 import { Reward } from "./reward"
 import { OrgMark } from "@/components/organizations/org-mark"
-import { deadlineLabel, hasReward, humanise, relativeTime } from "@/lib/format"
+import { deadlineLabel, humanise, relativeTime } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
 /**
@@ -49,7 +49,7 @@ export function StrydeCard({
 
                 <div className="shrink-0 text-right">
                     <p className="text-[0.6875rem] leading-none text-muted-foreground">
-                        {hasReward(stryde.reward) ? "Reward" : "Pay"}
+                        {stryde.capacity > 1 ? "Per place" : "Reward"}
                     </p>
                     <Reward
                         reward={stryde.reward}
@@ -87,6 +87,15 @@ export function StrydeCard({
                 <span className="truncate capitalize">
                     {humanise(stryde.kind)}
                 </span>
+
+                {stryde.capacity > 1 ? (
+                    <>
+                        <Dot />
+                        <span className="truncate">
+                            {stryde.capacity} places
+                        </span>
+                    </>
+                ) : null}
 
                 {when ? (
                     <>

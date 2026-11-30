@@ -4,79 +4,97 @@ pragma solidity 0.8.28;
 import {IERC20} from "./interfaces/IERC20.sol";
 
 /// @title StrydeEscrow
-/// @notice Conditional payment for a StrydeSpot task, denominated in one ERC-20 token.
+/// @notice Conditional, multi-slot payment for a StrydeSpot task, denominated in
+/// one ERC-20 token.
 ///
-/// A task moves through one explicit state machine:
+/// A task is funded once for `slots` places at `amountPerSlot` each. Every place
+/// is paid independently, and paying a place is the same action as anchoring the
+/// evidence that won it: there is no state in which money is committed to work
+/// nobody approved.
 ///
-///     None ──fund──► Funded ──assign──► Assigned ──evidence──► EvidenceSubmitted
-///                       │                    │                          │
-///                       │                    └──── refund (after delay) ─┤
-///                       └────────────── refund ─────────────────────────┤
-///                                                                        │
-///                                            settle (funder only) ◄─────┘
+///     None ──fund──► Funded ──paySlot (× slots)──► Settled
+///                       └──────── refundTask ─────► Refunded
 ///
-/// The organization that funds a task is the only party that may assign a
-/// contributor, settle it, or refund it. The contributor is the only party that
-/// may anchor evidence. Funds leave the contract exactly once: either to the
-/// contributor on settlement, or back to the funder on refund.
+/// The funder may pay every slot. An `operator` may also pay, but only for a
+/// task that opted in at funding time (`operatorMayPay`), and only the fixed
+/// amount, once per slot, to the address it names. That is the smallest power
+/// an automated reviewer needs: it can release money for a task the funder
+/// already agreed could settle automatically, and nothing else. The operator can
+/// never refund, never change an amount, and never exceed the slot count.
 ///
 /// There is no owner, no upgrade path and no rescue function. The token and the
-/// refund delay are fixed at deployment, so the terms cannot change after money
-/// is locked.
+/// operator are fixed at deployment.
 contract StrydeEscrow {
+    /// @notice The most places a single task may fund. A guard against a typo
+    /// multiplying an amount into a number nobody meant to lock.
+    uint32 public constant MAX_SLOTS = 32;
+
     enum Status {
         None,
         Funded,
-        Assigned,
-        EvidenceSubmitted,
         Settled,
         Refunded
     }
 
     struct Task {
         address funder;
-        address contributor;
-        uint256 amount;
-        bytes32 evidenceHash;
-        uint64 fundedAt;
-        uint64 assignedAt;
-        uint64 evidenceAt;
+        uint256 amountPerSlot;
+        uint32 slots;
+        uint32 paidSlots;
+        bool operatorMayPay;
         Status status;
+        uint64 fundedAt;
+    }
+
+    struct Slot {
+        address contributor;
+        bytes32 evidenceHash;
+        uint64 paidAt;
     }
 
     /// @notice The token every task is denominated in.
     IERC20 public immutable token;
 
-    /// @notice How long a funder must wait before reclaiming an assigned task
-    /// that has no evidence. Prevents an unresponsive contributor from locking
-    /// funds forever without introducing a dispute system.
-    uint64 public immutable refundDelay;
+    /// @notice The address that may pay an opted-in task automatically. It has
+    /// no other authority.
+    address public immutable operator;
 
     mapping(bytes32 => Task) private _tasks;
+    mapping(bytes32 => mapping(uint32 => Slot)) private _slots;
 
     uint256 private _entered;
 
     error ZeroAddress();
     error ZeroAmount();
     error InvalidTask();
+    error InvalidSlotCount();
     error TaskAlreadyExists();
     error UnknownTask();
-    error InvalidState(Status expected, Status actual);
-    error NotFunder();
-    error NotContributor();
+    error TaskNotFunded();
+    error SlotOutOfRange();
+    error SlotAlreadyPaid();
     error ZeroEvidenceHash();
-    error EvidenceMismatch(bytes32 anchored, bytes32 expected);
     error ContributorCannotBeFunder();
-    error RefundNotAvailable();
+    error NotFunder();
+    error NotAuthorizedPayer();
+    error RefundAvailable();
     error TransferFailed();
     error Reentrancy();
 
-    event TaskFunded(bytes32 indexed taskId, address indexed funder, uint256 amount);
-    event ContributorAssigned(bytes32 indexed taskId, address indexed contributor);
-    event EvidenceSubmitted(
-        bytes32 indexed taskId, address indexed contributor, bytes32 indexed evidenceHash
+    event TaskFunded(
+        bytes32 indexed taskId,
+        address indexed funder,
+        uint256 amountPerSlot,
+        uint32 slots,
+        bool operatorMayPay
     );
-    event TaskSettled(bytes32 indexed taskId, address indexed contributor, uint256 amount);
+    event SlotPaid(
+        bytes32 indexed taskId,
+        uint32 indexed slotIndex,
+        address indexed contributor,
+        bytes32 evidenceHash,
+        uint256 amount
+    );
     event TaskRefunded(bytes32 indexed taskId, address indexed funder, uint256 amount);
 
     modifier nonReentrant() {
@@ -86,144 +104,110 @@ contract StrydeEscrow {
         _entered = 0;
     }
 
-    constructor(IERC20 token_, uint64 refundDelay_) {
+    constructor(IERC20 token_, address operator_) {
         if (address(token_) == address(0)) revert ZeroAddress();
-        if (refundDelay_ == 0) revert RefundNotAvailable();
+        if (operator_ == address(0)) revert ZeroAddress();
 
         token = token_;
-        refundDelay = refundDelay_;
+        operator = operator_;
     }
 
-    /// @notice Lock `amount` of the token against `taskId`.
+    /// @notice Lock `amountPerSlot * slots` of the token against `taskId`.
     /// @dev The funder is recorded as the caller. A task id can be funded once.
-    function fundTask(bytes32 taskId, uint256 amount) external nonReentrant {
+    /// `operatorMayPay` decides, permanently, whether the operator may release
+    /// this task's money without the funder present.
+    function fundTask(bytes32 taskId, uint256 amountPerSlot, uint32 slots, bool operatorMayPay)
+        external
+        nonReentrant
+    {
         if (taskId == bytes32(0)) revert InvalidTask();
-        if (amount == 0) revert ZeroAmount();
+        if (amountPerSlot == 0) revert ZeroAmount();
+        if (slots == 0 || slots > MAX_SLOTS) revert InvalidSlotCount();
         if (_tasks[taskId].status != Status.None) revert TaskAlreadyExists();
 
+        uint256 total = amountPerSlot * slots;
+
         uint256 before = token.balanceOf(address(this));
-        _safeTransferFrom(msg.sender, address(this), amount);
+        _safeTransferFrom(msg.sender, address(this), total);
         uint256 received = token.balanceOf(address(this)) - before;
         // A fee-on-transfer token would leave the task under-collateralised.
-        if (received != amount) revert TransferFailed();
+        if (received != total) revert TransferFailed();
 
         _tasks[taskId] = Task({
             funder: msg.sender,
-            contributor: address(0),
-            amount: amount,
-            evidenceHash: bytes32(0),
+            amountPerSlot: amountPerSlot,
+            slots: slots,
+            paidSlots: 0,
+            operatorMayPay: operatorMayPay,
+            status: Status.Funded,
             // casting to 'uint64' is safe: Unix timestamps fit for ~584 billion years
             // forge-lint: disable-next-line(unsafe-typecast)
-            fundedAt: uint64(block.timestamp),
-            assignedAt: 0,
-            evidenceAt: 0,
-            status: Status.Funded
+            fundedAt: uint64(block.timestamp)
         });
 
         // The effect is already recorded, and the guard prevents re-entry.
         // forge-lint: disable-next-line(reentrancy-events)
-        emit TaskFunded(taskId, msg.sender, amount);
+        emit TaskFunded(taskId, msg.sender, amountPerSlot, slots, operatorMayPay);
     }
 
-    /// @notice Name the contributor who will be paid on settlement.
-    /// @dev Only the funder may choose the contributor, and only while no
-    /// evidence has been anchored.
-    function assignContributor(bytes32 taskId, address contributor) external {
+    /// @notice Pay one place, anchoring the evidence it is paid for.
+    ///
+    /// The funder may pay any place. The operator may pay only when the task
+    /// opted in, and receives no other privilege. The evidence hash is opaque
+    /// here; StrydeSpot checks that it matches the submission it approved.
+    function paySlot(bytes32 taskId, uint32 slotIndex, address contributor, bytes32 evidenceHash)
+        external
+        nonReentrant
+    {
         Task storage task = _task(taskId);
 
-        if (msg.sender != task.funder) revert NotFunder();
-        if (task.status != Status.Funded) revert InvalidState(Status.Funded, task.status);
+        if (task.status != Status.Funded) revert TaskNotFunded();
+
+        if (msg.sender != task.funder) {
+            if (msg.sender != operator || !task.operatorMayPay) revert NotAuthorizedPayer();
+        }
+
+        if (slotIndex >= task.slots) revert SlotOutOfRange();
+        if (_slots[taskId][slotIndex].paidAt != 0) revert SlotAlreadyPaid();
         if (contributor == address(0)) revert ZeroAddress();
         if (contributor == task.funder) revert ContributorCannotBeFunder();
-
-        task.contributor = contributor;
-        // casting to 'uint64' is safe: Unix timestamps fit for ~584 billion years
-        // forge-lint: disable-next-line(unsafe-typecast)
-        task.assignedAt = uint64(block.timestamp);
-        task.status = Status.Assigned;
-
-        emit ContributorAssigned(taskId, contributor);
-    }
-
-    /// @notice Anchor the hash of the delivered evidence.
-    /// @dev Only the assigned contributor may call this. The hash is opaque to
-    /// the contract; StrydeSpot verifies that it matches the submission the
-    /// contributor made in the application.
-    function submitEvidence(bytes32 taskId, bytes32 evidenceHash) external {
-        Task storage task = _task(taskId);
-
-        if (msg.sender != task.contributor) revert NotContributor();
         if (evidenceHash == bytes32(0)) revert ZeroEvidenceHash();
 
-        // Re-anchoring is allowed while the task is unsettled. A review that asks
-        // for changes produces a new revision, and the commitment has to follow
-        // it; freezing the first hash would either pay for abandoned work or
-        // strand the funds.
-        if (task.status != Status.Assigned && task.status != Status.EvidenceSubmitted) {
-            revert InvalidState(Status.Assigned, task.status);
-        }
-
-        task.evidenceHash = evidenceHash;
-        // casting to 'uint64' is safe: Unix timestamps fit for ~584 billion years
+        // State is written before the transfer, and the function is
+        // non-reentrant, so a hostile token cannot be paid twice.
+        // casting to 'uint64' is safe: see `fundedAt`
         // forge-lint: disable-next-line(unsafe-typecast)
-        task.evidenceAt = uint64(block.timestamp);
-        task.status = Status.EvidenceSubmitted;
+        _slots[taskId][slotIndex] = Slot({
+            contributor: contributor, evidenceHash: evidenceHash, paidAt: uint64(block.timestamp)
+        });
 
-        emit EvidenceSubmitted(taskId, msg.sender, evidenceHash);
-    }
-
-    /// @notice Approve the work and pay the contributor.
-    /// @dev Requires anchored evidence, so approval cannot be a transaction that
-    /// merely claims work was done. State is written before the transfer and the
-    /// function is non-reentrant, so a hostile token cannot settle twice.
-    function settle(bytes32 taskId, bytes32 expectedEvidenceHash) external nonReentrant {
-        Task storage task = _task(taskId);
-
-        if (msg.sender != task.funder) revert NotFunder();
-        if (task.status != Status.EvidenceSubmitted) {
-            revert InvalidState(Status.EvidenceSubmitted, task.status);
-        }
-        if (expectedEvidenceHash == bytes32(0)) revert ZeroEvidenceHash();
-
-        // The payer names the evidence being paid for. If the contributor
-        // re-anchored in between — for a revision the funder did not approve —
-        // this reverts rather than quietly paying against a different record.
-        if (task.evidenceHash != expectedEvidenceHash) {
-            revert EvidenceMismatch(task.evidenceHash, expectedEvidenceHash);
+        task.paidSlots += 1;
+        if (task.paidSlots == task.slots) {
+            task.status = Status.Settled;
         }
 
-        address contributor = task.contributor;
-        uint256 amount = task.amount;
+        uint256 amount = task.amountPerSlot;
 
-        task.status = Status.Settled;
-
-        emit TaskSettled(taskId, contributor, amount);
+        emit SlotPaid(taskId, slotIndex, contributor, evidenceHash, amount);
 
         _safeTransfer(contributor, amount);
     }
 
-    /// @notice Return the locked funds to the funder.
+    /// @notice Return the money for every unpaid place to the funder.
     ///
-    /// Allowed while no contributor is assigned, or after `refundDelay` has
-    /// elapsed since assignment with no evidence. Once evidence exists, the
-    /// only paths are settlement or an off-chain resolution; the contract will
-    /// not let the funder withdraw from under delivered work.
-    function refund(bytes32 taskId) external nonReentrant {
+    /// Allowed only while the task is still `Funded` and nothing has been paid.
+    /// A partially delivered task is a task in progress: StrydeSpot refuses
+    /// cancellation while work is awaiting a decision, and the contract refuses
+    /// it once a place has been settled.
+    function refundTask(bytes32 taskId) external nonReentrant {
         Task storage task = _task(taskId);
 
         if (msg.sender != task.funder) revert NotFunder();
+        if (task.status != Status.Funded) revert RefundAvailable();
+        if (task.paidSlots != 0) revert RefundAvailable();
 
-        if (task.status == Status.Assigned) {
-            // A validator can move the timestamp by seconds; the delay is days.
-            // forge-lint: disable-next-line(block-timestamp)
-            if (block.timestamp < uint256(task.assignedAt) + uint256(refundDelay)) {
-                revert RefundNotAvailable();
-            }
-        } else if (task.status != Status.Funded) {
-            revert InvalidState(Status.Funded, task.status);
-        }
+        uint256 amount = task.amountPerSlot * (task.slots - task.paidSlots);
 
-        uint256 amount = task.amount;
         task.status = Status.Refunded;
 
         emit TaskRefunded(taskId, task.funder, amount);
@@ -237,27 +221,36 @@ contract StrydeEscrow {
         view
         returns (
             address funder,
-            address contributor,
-            uint256 amount,
-            bytes32 evidenceHash,
+            uint256 amountPerSlot,
+            uint32 slots,
+            uint32 paidSlots,
+            bool operatorMayPay,
             uint8 status,
-            uint64 fundedAt,
-            uint64 assignedAt,
-            uint64 evidenceAt
+            uint64 fundedAt
         )
     {
         Task storage task = _tasks[taskId];
 
         return (
             task.funder,
-            task.contributor,
-            task.amount,
-            task.evidenceHash,
+            task.amountPerSlot,
+            task.slots,
+            task.paidSlots,
+            task.operatorMayPay,
             uint8(task.status),
-            task.fundedAt,
-            task.assignedAt,
-            task.evidenceAt
+            task.fundedAt
         );
+    }
+
+    /// @notice Read one place. Zeroed until it is paid.
+    function getSlot(bytes32 taskId, uint32 slotIndex)
+        external
+        view
+        returns (address contributor, bytes32 evidenceHash, uint64 paidAt)
+    {
+        Slot storage paid = _slots[taskId][slotIndex];
+
+        return (paid.contributor, paid.evidenceHash, paid.paidAt);
     }
 
     /// @notice Whether a task id has ever been funded.

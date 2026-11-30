@@ -298,7 +298,7 @@ pub struct TelemetryConfig {
 /// why `contract_address` being absent is a supported configuration — the rest
 /// of StrydeSpot keeps working, and only the escrow endpoints report that the
 /// rail is unavailable.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct EscrowConfig {
     pub rpc_url: String,
     pub chain_id: u64,
@@ -310,13 +310,37 @@ pub struct EscrowConfig {
     /// Blocks that must be mined after the transaction's block before it is
     /// treated as confirmed.
     pub confirmations: u64,
-    /// The contract's refund delay, surfaced to the interface so it can say when
-    /// a refund becomes available rather than only refusing it.
-    pub refund_delay_seconds: u64,
     pub explorer_url: String,
     /// A stored view older than this is refreshed from the chain on read.
     pub sync_stale_seconds: u64,
     pub request_timeout: Duration,
+    /// The platform wallet that settles automatic Strydes. Read from the worker
+    /// only; the HTTP process never uses it.
+    pub operator_private_key: Option<String>,
+    /// The address of that wallet, derived from the key at boot.
+    pub operator_address: Option<String>,
+    /// Whether automatic review may sign payouts at all.
+    pub autopay_enabled: bool,
+}
+
+impl std::fmt::Debug for EscrowConfig {
+    /// The key is a secret and must never reach a log line, including the one a
+    /// failed startup prints.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EscrowConfig")
+            .field("rpc_url", &self.rpc_url)
+            .field("chain_id", &self.chain_id)
+            .field("contract_address", &self.contract_address)
+            .field("token_address", &self.token_address)
+            .field("token_symbol", &self.token_symbol)
+            .field("operator_address", &self.operator_address)
+            .field(
+                "operator_private_key",
+                &self.operator_private_key.as_ref().map(|_| "<redacted>"),
+            )
+            .field("autopay_enabled", &self.autopay_enabled)
+            .finish_non_exhaustive()
+    }
 }
 
 impl EscrowConfig {
@@ -472,6 +496,18 @@ impl Config {
                 || src.bool_or("LOG_JSON", environment.is_production()),
         };
 
+        // The platform key is read only by the worker. It is optional so the API
+        // runs without one; automatic review simply cannot pay until it is set.
+        let operator_private_key = src
+            .optional("ESCROW_OPERATOR_PRIVATE_KEY")
+            .or_else(|| src.optional("PRIVATE_KEY_EVM"))
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
+
+        let operator_address = operator_private_key
+            .as_deref()
+            .and_then(crate::modules::escrow::signer::address_of_key);
+
         let escrow = EscrowConfig {
             rpc_url: src.or("ESCROW_RPC_URL", "https://rpc-test.qday.info"),
             chain_id: src.parse_or("ESCROW_CHAIN_ID", 44005u64),
@@ -481,13 +517,15 @@ impl Config {
             token_symbol: src.or("ESCROW_TOKEN_SYMBOL", "tUSD8"),
             token_decimals: src.parse_or("ESCROW_TOKEN_DECIMALS", 6u8),
             confirmations: src.parse_or("ESCROW_CONFIRMATIONS", 1u64),
-            refund_delay_seconds: src.parse_or("ESCROW_REFUND_DELAY_SECONDS", 1_209_600u64),
             explorer_url: src
                 .or("ESCROW_EXPLORER_URL", "https://explorer-test.qday.info")
                 .trim_end_matches('/')
                 .to_string(),
             sync_stale_seconds: src.parse_or("ESCROW_SYNC_STALE_SECONDS", 60u64),
             request_timeout: Duration::from_secs(src.parse_or("ESCROW_RPC_TIMEOUT_SECONDS", 15u64)),
+            operator_private_key,
+            operator_address,
+            autopay_enabled: src.bool_or("ESCROW_AUTOPAY_ENABLED", true),
         };
 
         let config = Config {

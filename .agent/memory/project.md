@@ -1,52 +1,55 @@
 # StrydeSpot — project memory
 
-Verified 2026-11-29. Source code and configuration outrank this file.
+Verified 2026-11-30. Source code and configuration outrank this file.
 
 ## What it is
 
-StrydeSpot is a platform where organizations publish opportunities, contributors
-discover and apply for them, work gets completed and verified, and contributors
-get paid.
+StrydeSpot is a platform where organizations post paid work (**Strydes**),
+contributors deliver it, and the reward is released per delivered place. The
+money is locked in escrow **before** the work is offered.
 
 Positioning: **the place where opportunities get discovered, funded, and
-completed.** A **Stryde** is a task or opportunity published by an organization.
+completed.**
 
 ## Audiences
 
-- **Organizations** create projects, publish paid Strydes, review applications,
-  assign contributors, review submissions, approve work and release payment.
-- **Contributors** discover Strydes, apply, track status, deliver work, track
-  review, and receive payment.
+- **Organizations** create projects, post a Stryde with a reward per place,
+  fund it in the same step, and decide submissions.
+- **Contributors** discover open Strydes, submit work with evidence for every
+  requirement, and are paid to a linked wallet.
 
-Both journeys are first-class. Contributor onboarding must not require creating an
-organization.
+Neither journey needs the other's account type.
 
 ## Language rules
 
 Use natural product language: opportunities, projects, organizations,
-contributors, applications, submissions, earnings, payments, funded tasks.
+contributors, submissions, earnings, payments, funded tasks, **places**.
 
 Do not use: on-chain bounty marketplace, Web3 opportunity ecosystem,
-blockchain-powered work, decentralized contributor economy, or "ecosystem work".
-Do not reference BOT Chain / BOTChain — that positioning is retired.
+"claim", "assign", "anchor", "settle" in user-facing copy. Internal docs may say
+"anchor" for the evidence commitment.
 
-Payment presentation: show money as `$` (the settlement asset is the tUSD8
-stablecoin, six decimals, on QDay Aevum Testnet chain 44005). Do not surface the
-token symbol as the product's currency identity, do not show token contract
-addresses in ordinary UI, and do not offer a network selector.
+Payment presentation: show money as `$` (settlement asset is tUSD8, six decimals,
+QDay Aevum Testnet chain 44005). Do not surface the token symbol as the product
+currency, do not show token addresses in ordinary UI, and do not offer a network
+selector.
 
 ## Current scope
 
-- MVP includes email/Google/wallet sign-in, organizations, projects, Strydes,
-  applications, assignments, submissions with evidence, verification providers,
-  and on-chain escrow settlement.
-- Media uploads in submissions are out of scope for this release; the data model
-  must leave room for them.
-- Multi-network support is a possible future direction, not a current feature.
+- Email/Google/wallet sign-in, organizations, projects, Strydes, submissions with
+  per-requirement evidence, verification providers, multi-place escrow.
+- **A reward is mandatory** and always `erc20` (tUSD8 on 44005). `capacity` is
+  1–32 places; funding locks `reward × places`.
+- Review is `manual` (organization decides) or `automatic` (first passing
+  submission is paid by the platform wallet).
+- Media uploads in submissions are out of scope; the body is Markdown and
+  evidence carries links.
+- Retired and deleted from the schema: applications, assignments, claiming, the
+  `pending_funding` state, `native`/`fiat`/unpaid rewards, `invited` mode.
 
 ## Where things are
 
 - `apps/web` — Next.js 16 App Router client.
 - `apps/api` — Rust + Axum API, PostgreSQL via sqlx, Redis for cache/rate limits.
-- `contracts` — Foundry project for `StrydeEscrow` (Solidity).
-- `docs` — product, architecture, ADRs, hackathon material.
+- `contracts` — Foundry project for `StrydeEscrow` (multi-place, Solidity).
+- `docs` — product, architecture, ADRs, escrow, hackathon material.

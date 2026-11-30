@@ -1,10 +1,8 @@
 //! The signed-in home.
 //!
-//! Five questions, one answer: what am I waiting to hear about, what am I
-//! responsible for, what needs my decision, what have I earned, and what is
-//! happening in the organizations I belong to. Everything here is derived from
-//! the same facts the rest of the product writes — nothing is cached, counted
-//! twice, or remembered in the browser.
+//! What am I waiting to hear about, what needs my decision, what have I earned,
+//! and what is happening in the organizations I belong to. Derived from the same
+//! facts the rest of the product writes.
 
 use std::str::FromStr;
 
@@ -15,34 +13,24 @@ use uuid::Uuid;
 
 use crate::authz::Actor;
 use crate::config::EscrowConfig;
-use crate::domain::{ActivityKind, ApplicationStatus, StrydeStatus};
+use crate::domain::{ActivityKind, SubmissionStatus};
 use crate::error::{AppError, AppResult, codes};
-use crate::modules::assignments::service::{AssignmentService, HeldWork};
 use crate::modules::dashboard::repo;
 use crate::modules::escrow::service::format_money;
 use crate::platform::db::Db;
 
-/// How many of each thing a dashboard shows before it points at the full page.
 const RECENT: i64 = 5;
-/// How much organization activity the overview carries.
 const ACTIVITY: i64 = 8;
 
 #[derive(Clone)]
 pub struct DashboardService {
     db: Db,
-    assignments: AssignmentService,
-    /// The rail decides whether earnings can be reported at all, and with which
-    /// asset's precision.
     escrow: EscrowConfig,
 }
 
 impl DashboardService {
-    pub fn new(db: Db, assignments: AssignmentService, escrow: EscrowConfig) -> Self {
-        Self {
-            db,
-            assignments,
-            escrow,
-        }
+    pub fn new(db: Db, escrow: EscrowConfig) -> Self {
+        Self { db, escrow }
     }
 
     pub async fn overview(&self, actor: &Actor) -> AppResult<DashboardView> {
@@ -52,24 +40,8 @@ impl DashboardService {
 
         let mut conn = self.db.acquire().await?;
 
-        let (application_total, awaiting_decision) =
-            repo::application_counts(&mut conn, user_id).await?;
-        let recent_applications = repo::recent_applications(&mut conn, user_id, RECENT).await?;
-
-        let work = self.assignments.for_user(actor, 200).await?;
-        let active = work
-            .iter()
-            .filter(|item| item.assignment_status == crate::domain::AssignmentStatus::Active)
-            .count() as i64;
-        let awaiting_review = work
-            .iter()
-            .filter(|item| {
-                matches!(
-                    item.status,
-                    StrydeStatus::Submitted | StrydeStatus::Validating
-                )
-            })
-            .count() as i64;
+        let (total, open, approved) = repo::submission_counts(&mut conn, user_id).await?;
+        let recent = repo::recent_submissions(&mut conn, user_id, RECENT).await?;
 
         let review_count = repo::review_count(&mut conn, user_id).await?;
         let recent_reviews = repo::recent_reviews(&mut conn, user_id, RECENT).await?;
@@ -79,28 +51,30 @@ impl DashboardService {
         let activity = repo::recent_activity(&mut conn, user_id, ACTIVITY).await?;
 
         Ok(DashboardView {
-            applications: ApplicationsSummary {
-                total: application_total,
-                awaiting_decision,
-                recent: recent_applications
+            submissions: SubmissionsSummary {
+                total,
+                open,
+                approved,
+                recent: recent
                     .into_iter()
                     .map(|row| {
-                        Ok(DashboardApplication {
-                            id: row.id,
+                        Ok(DashboardSubmission {
+                            id: row.submission_id,
+                            revision: row.revision,
+                            stryde_id: row.stryde_id,
                             stryde_path: row.stryde_path,
                             title: row.title,
                             organization_name: row.organization_name,
-                            status: ApplicationStatus::from_str(&row.status)
-                                .map_err(|_| AppError::internal(anyhow::anyhow!("bad status")))?,
+                            status: SubmissionStatus::from_str(&row.status).map_err(|_| {
+                                AppError::internal(anyhow::anyhow!("unknown submission status"))
+                            })?,
+                            reward_display: row.reward_display,
+                            slots_filled: row.slots_filled,
+                            capacity: row.capacity,
                             created_at: row.created_at,
                         })
                     })
                     .collect::<AppResult<Vec<_>>>()?,
-            },
-            assignments: AssignmentsSummary {
-                active,
-                awaiting_review,
-                recent: work.into_iter().take(RECENT as usize).collect(),
             },
             reviews: ReviewsSummary {
                 pending: review_count,
@@ -139,11 +113,6 @@ impl DashboardService {
         })
     }
 
-    /// What the escrow recorded for this contributor.
-    ///
-    /// Settled is money that moved; everything between funding and settlement is
-    /// money that will move if the work is approved. A rail this deployment does
-    /// not serve reports no earnings rather than a made-up currency.
     async fn earnings(
         &self,
         conn: &mut crate::platform::db::Conn,
@@ -170,6 +139,8 @@ impl DashboardService {
         )
         .await?;
 
+        let decimals = i16::from(self.escrow.token_decimals);
+
         let recent = rows
             .into_iter()
             .map(|row| DashboardEarning {
@@ -177,14 +148,16 @@ impl DashboardService {
                 stryde_path: row.stryde_path,
                 title: row.title,
                 organization_name: row.organization_name,
-                state: row.state,
+                state: if row.state == "paid" {
+                    "settled".to_string()
+                } else {
+                    "pending".to_string()
+                },
                 amount: row.amount.clone(),
                 amount_display: format!("${}", format_money(&row.amount, row.token_decimals)),
                 at: row.updated_at,
             })
             .collect();
-
-        let decimals = i16::from(self.escrow.token_decimals);
 
         Ok(EarningsSummary {
             paid_display: format!("${}", format_money(&paid, decimals)),
@@ -198,39 +171,33 @@ impl DashboardService {
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct DashboardView {
-    pub applications: ApplicationsSummary,
-    pub assignments: AssignmentsSummary,
-    /// Submissions waiting on the caller's decision as an organization
-    /// administrator. A contributor's own work waiting on review appears under
-    /// `assignments.awaiting_review`.
+    pub submissions: SubmissionsSummary,
     pub reviews: ReviewsSummary,
     pub earnings: EarningsSummary,
     pub activity: Vec<DashboardActivity>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
-pub struct ApplicationsSummary {
+pub struct SubmissionsSummary {
     pub total: i64,
-    pub awaiting_decision: i64,
-    pub recent: Vec<DashboardApplication>,
+    pub open: i64,
+    pub approved: i64,
+    pub recent: Vec<DashboardSubmission>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
-pub struct DashboardApplication {
+pub struct DashboardSubmission {
     pub id: Uuid,
+    pub revision: i32,
+    pub stryde_id: Uuid,
     pub stryde_path: String,
     pub title: String,
     pub organization_name: String,
-    pub status: ApplicationStatus,
+    pub status: SubmissionStatus,
+    pub reward_display: Option<String>,
+    pub slots_filled: i32,
+    pub capacity: i32,
     pub created_at: DateTime<Utc>,
-}
-
-#[derive(Debug, Serialize, ToSchema)]
-pub struct AssignmentsSummary {
-    pub active: i64,
-    /// Held work whose latest submission is waiting on a decision.
-    pub awaiting_review: i64,
-    pub recent: Vec<HeldWork>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -253,8 +220,6 @@ pub struct DashboardReview {
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct EarningsSummary {
-    /// Minor units, as a decimal string. Kept beside the display form so a
-    /// client never parses money out of a formatted label.
     pub paid_amount: String,
     pub paid_display: String,
     pub pending_amount: String,
@@ -280,7 +245,6 @@ pub struct DashboardEarning {
     pub stryde_path: String,
     pub title: String,
     pub organization_name: String,
-    /// `settled` is paid; anything else that is still live is pending.
     pub state: String,
     pub amount: String,
     pub amount_display: String,

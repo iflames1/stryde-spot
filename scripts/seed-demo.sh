@@ -29,6 +29,9 @@ psql_run() {
     psql "$DATABASE_URL" $OUT -v ON_ERROR_STOP=1 -q "$@"
 }
 
+TUSD8='0x456569838f1d43009a91eba4263147afd7233483'
+CONTRACT="${ESCROW_CONTRACT_ADDRESS:-0x00000000000000000000000000000000000000e5}"
+
 if [[ "${1:-}" == "reset" ]]; then
     if [[ "$DATABASE_URL" != *localhost* && "$DATABASE_URL" != *127.0.0.1* ]]; then
         echo "Refusing to reset a non-local database: $DATABASE_URL" >&2
@@ -41,8 +44,8 @@ if [[ "${1:-}" == "reset" ]]; then
 
     psql_run <<'SQL'
 TRUNCATE TABLE
+    escrow_slots, escrow_transactions, escrow_tasks,
     submission_evidence, reviews, verification_runs, submissions,
-    escrow_transactions, escrow_tasks, assignments, applications,
     stryde_requirements, stryde_activities, strydes, projects,
     organization_members, organizations, wallets, auth_identities,
     provider_connections, sessions, verification_tokens, audit_records,
@@ -67,19 +70,27 @@ register() {
 }
 
 login() {
-    local token
-    token=$(curl -s -X POST "$API/api/v1/auth/login" \
-        -H 'content-type: application/json' \
-        -d "{\"email\":\"$1\",\"password\":\"Str0ngPassw0rd!\"}" | json .access_token 2>/dev/null)
+    local token attempt
+    for attempt in 1 2 3 4 5 6; do
+        token=$(curl -s -X POST "$API/api/v1/auth/login" \
+            -H 'content-type: application/json' \
+            -d "{\"email\":\"$1\",\"password\":\"Str0ngPassw0rd!\"}" | json .access_token 2>/dev/null)
 
-    if [[ -z "$token" || "$token" == "null" ]]; then
-        echo "could not sign in as $1." >&2
-        echo "The API rate-limits sign-in (10 per 15 minutes). With the API run as" >&2
-        echo "RATE_LIMIT_ENABLED=false, seeding can be repeated freely." >&2
-        exit 1
-    fi
+        if [[ -n "$token" && "$token" != "null" ]]; then
+            echo "$token"
+            return
+        fi
 
-    echo "$token"
+        # A local run may have signed in a few times already. Waiting is
+        # cheaper than asking somebody to restart the API without limits.
+        echo "sign-in for $1 was refused; retrying in 20s" >&2
+        sleep 20
+    done
+
+    echo "could not sign in as $1 after 6 attempts." >&2
+    echo "Sign-in is rate-limited (10 per 15 minutes). Running the API with" >&2
+    echo "RATE_LIMIT_ENABLED=false makes seeding repeatable." >&2
+    exit 1
 }
 
 organization() {
@@ -100,48 +111,11 @@ project() {
         >/dev/null
 }
 
-stryde() {
-    local token="$1" org="$2" project="$3" body="$4"
-    local response id version
-    response=$(curl -sf -X POST "$API/api/v1/organizations/$org/projects/$project/strydes" \
-        -H "authorization: Bearer $token" \
-        -H 'content-type: application/json' \
-        -d "$body")
-    id=$(echo "$response" | json .id)
-    version=$(echo "$response" | json .version)
-
-    curl -sf -X POST "$API/api/v1/strydes/$id/transitions" \
-        -H "authorization: Bearer $token" \
-        -H 'content-type: application/json' \
-        -d "{\"trigger\":\"publish\",\"version\":$version}" >/dev/null
-
-    echo "$id"
-}
-
-stryde_draft() {
-    local token="$1" org="$2" project="$3"
-    curl -sf -X POST "$API/api/v1/organizations/$org/projects/$project/strydes" \
-        -H "authorization: Bearer $token" \
-        -H 'content-type: application/json' \
-        -d '{
-          "title":"Refresh the onboarding checklist",
-          "summary":"A shorter first-run checklist, with the steps in the order people do them.",
-          "kind":"task","application_mode":"open","capacity":1,
-          "reward_asset":"erc20","reward_amount":"175000000","reward_chain_id":44005,
-          "reward_token_address":"'"$TUSD8"'",
-          "requirement_policy":"all","requirements":'"$REVIEW"'
-        }' >/dev/null
-}
-
-REVIEW='[{"provider":"human","method":"manual_approval","params":{},"mode":"manual"}]'
-TUSD8='0x456569838f1d43009a91eba4263147afd7233483'
-
 echo "registering demo accounts"
 register "owner@strydespot.local" "Ada Okafor"
 register "dev@strydespot.local" "Miles Adeyemi"
 
 OWNER=$(login "owner@strydespot.local")
-DEV=$(login "dev@strydespot.local")
 
 echo "creating organizations and projects"
 NORTHWIND=$(organization "$OWNER" "Northwind Studio" "northwind" "Product design and front-end work for climate-tech teams.")
@@ -152,116 +126,91 @@ project "$OWNER" "$NORTHWIND" "Design System" "design-system" "Shared components
 project "$OWNER" "$AEVUM" "Protocol" "protocol" "The settlement contract and its tooling."
 project "$OWNER" "$AEVUM" "Docs" "docs" "Guides, references and release notes."
 
-# A rewarded Stryde is published as `pending_funding`: it is the organization's
-# to fund, and contributors only see it once the money is in escrow. The unpaid
-# ones below are open immediately, which keeps the discovery board honest without
-# pretending money was locked.
-echo "publishing Strydes"
 
-stryde "$OWNER" "$NORTHWIND" website '{
-  "title":"Rebuild the pricing page",
-  "summary":"Three plans, one comparison table, and a clearer reason to upgrade.",
-  "description":"The current page hides the difference between plans. Rebuild it around a single comparison table, keep the copy we already have where it works, and make the upgrade path obvious on mobile.",
-  "kind":"task","application_mode":"open","capacity":1,
-  "reward_asset":"erc20","reward_amount":"450000000","reward_chain_id":44005,
-  "reward_token_address":"'"$TUSD8"'",
-  "deadline_at":"'"$(date -u -d '+12 days' +%Y-%m-%dT%H:%M:%SZ)"'",
-  "requirement_policy":"all","requirements":'"$REVIEW"'
-}' >/dev/null
+# Strydes are seeded as funded-ready drafts. A reward is locked before work is
+# offered, so a seeded Stryde that was not funded could not honestly appear on
+# the discovery board. Open one in the UI and fund it to demo the real flow.
+echo "seeding Strydes"
 
-stryde "$OWNER" "$NORTHWIND" design-system '{
-  "title":"Fix keyboard navigation in the dialog",
-  "summary":"Focus should return to the trigger, and Escape should close every layer.",
-  "description":"Tab order escapes the dialog in Safari, and Escape only closes the outer layer of nested dialogs. Fix both, add a test that would have caught it.",
-  "kind":"task","application_mode":"open","capacity":1,
-  "reward_asset":"none",
-  "deadline_at":"'"$(date -u -d '+5 days' +%Y-%m-%dT%H:%M:%SZ)"'",
-  "requirement_policy":"all","requirements":'"$REVIEW"'
-}' >/dev/null
+# One explicit insert per demo Stryde, so the copy is readable and each row is
+# independent.
+seed_stryde() {
+    local project_slug="$1" org_slug="$2" title="$3" summary="$4"
+    local description="$5" kind="$6" capacity="$7" reward="$8" review="$9"
 
-stryde "$OWNER" "$NORTHWIND" design-system '{
-  "title":"Write the contribution guide",
-  "summary":"How to add a component without breaking the tokens.",
-  "description":"A short guide for new contributors: where components live, how tokens are named, and what a review looks for.",
-  "kind":"content","application_mode":"open","capacity":1,
-  "reward_asset":"erc20","reward_amount":"120000000","reward_chain_id":44005,
-  "reward_token_address":"'"$TUSD8"'",
-  "requirement_policy":"all","requirements":'"$REVIEW"'
-}' >/dev/null
+    psql_run <<SQL
+WITH target AS (
+    SELECT p.id AS project_id, o.id AS org_id
+    FROM projects p JOIN organizations o ON o.id = p.organization_id
+    WHERE o.slug = '$org_slug' AND p.slug = '$project_slug'
+), owner AS (
+    SELECT id FROM users WHERE primary_email = 'owner@strydespot.local'
+), created AS (
+    INSERT INTO strydes
+        (id, path, project_id, created_by, title, summary, description, kind,
+         status, visibility, review_mode, capacity, reward_asset, reward_amount,
+         reward_chain_id, reward_token_address, requirement_policy)
+    SELECT gen_random_uuid(),
+           substr(md5(random()::text), 1, 8),
+           target.project_id, owner.id, '$title', '$summary', '$description',
+           '$kind', 'draft', 'public', '$review', $capacity, 'erc20',
+           $reward::numeric, 44005, '$TUSD8', 'all'
+    FROM target, owner
+    RETURNING id
+)
+INSERT INTO escrow_tasks
+    (id, stryde_id, chain_id, contract_address, token_address, token_decimals,
+     task_key, amount_per_slot, slots, operator_may_pay, funder_user_id,
+     funder_address, state)
+SELECT gen_random_uuid(), created.id, 44005, lower('$CONTRACT'), '$TUSD8', 6,
+       '0x' || replace(created.id::text, '-', '') || repeat('0', 32),
+       $reward::numeric, $capacity, ('$review' = 'automatic'), owner.id,
+       '0x' || repeat('0', 40), 'awaiting_funding'
+FROM created, owner;
 
-stryde "$OWNER" "$AEVUM" docs '{
-  "title":"Write the v2 release notes",
-  "summary":"Turn the changelog into something a user can read in two minutes.",
-  "description":"Cover the escrow flow, the new review screen and the breaking change to submission payloads.",
-  "kind":"content","application_mode":"approval_required","capacity":1,
-  "reward_asset":"erc20","reward_amount":"150000000","reward_chain_id":44005,
-  "reward_token_address":"'"$TUSD8"'",
-  "deadline_at":"'"$(date -u -d '+8 days' +%Y-%m-%dT%H:%M:%SZ)"'",
-  "requirement_policy":"all","requirements":'"$REVIEW"'
-}' >/dev/null
+INSERT INTO stryde_requirements
+    (id, stryde_id, provider, method, params, is_required, mode, position)
+SELECT gen_random_uuid(), s.id, 'human', 'manual_approval', '{}'::jsonb, true,
+       'manual', 0
+FROM strydes s
+JOIN projects p ON p.id = s.project_id
+JOIN organizations o ON o.id = p.organization_id
+WHERE o.slug = '$org_slug' AND p.slug = '$project_slug' AND s.title = '$title';
+SQL
+}
 
-stryde "$OWNER" "$AEVUM" protocol '{
-  "title":"Audit the escrow settlement path",
-  "summary":"Find the ways a refund or a double payment could still happen.",
-  "description":"Review the contract and the API confirmation path together. We want findings, not fixes: a written report with severity and a reproduction for each.",
-  "kind":"research","application_mode":"approval_required","capacity":1,
-  "reward_asset":"erc20","reward_amount":"900000000","reward_chain_id":44005,
-  "reward_token_address":"'"$TUSD8"'",
-  "requirement_policy":"all","requirements":'"$REVIEW"'
-}' >/dev/null
+seed_stryde website "$NORTHWIND" \
+    "Rebuild the pricing page" \
+    "Three plans, one comparison table, and a clearer reason to upgrade." \
+    "The current page hides the difference between plans. Rebuild it around a single comparison table and make the upgrade path obvious on mobile." \
+    task 1 450000000 manual
 
-stryde "$OWNER" "$AEVUM" protocol '{
-  "title":"Ship a quickstart for the SDK",
-  "summary":"Ten minutes from install to a funded task on testnet.",
-  "description":"A single page with a working example, checked against the current package.",
-  "kind":"task","application_mode":"open","capacity":2,
-  "reward_asset":"none",
-  "requirement_policy":"all","requirements":'"$REVIEW"'
-}' >/dev/null
+seed_stryde design-system "$NORTHWIND" \
+    "Fix keyboard navigation in the dialog" \
+    "Focus should return to the trigger, and Escape should close every layer." \
+    "Tab order escapes the dialog in Safari, and Escape only closes the outer layer. Fix both and add a test that would have caught it." \
+    task 1 250000000 manual
 
-stryde "$OWNER" "$NORTHWIND" website '{
-  "title":"Design a print-ready brand sheet",
-  "summary":"One page with the mark, type scale and colour tokens.",
-  "description":"For partners who ask how to use the brand. Vector, print safe, and matching the product.",
-  "kind":"challenge","application_mode":"open","capacity":1,
-  "reward_asset":"erc20","reward_amount":"600000000","reward_chain_id":44005,
-  "reward_token_address":"'"$TUSD8"'",
-  "requirement_policy":"all","requirements":'"$REVIEW"'
-}' >/dev/null
+seed_stryde design-system "$NORTHWIND" \
+    "Write the contribution guide" \
+    "How to add a component without breaking the tokens." \
+    "A short guide for new contributors: where components live, how tokens are named, and what a review looks for." \
+    content 1 120000000 manual
 
-echo "claiming one Stryde as the contributor"
-# A listing carries the short path; claiming and delivering take the id, so the
-# detail is read once and both are taken from it.
-OPEN_PATH=$(curl -sf "$API/api/v1/strydes?limit=50&status=open" \
-    | jq -r 'first(.data[] | select(.title == "Fix keyboard navigation in the dialog") | .path) // ""')
+seed_stryde docs "$AEVUM" \
+    "Write the v2 release notes" \
+    "Turn the changelog into something a user can read in two minutes." \
+    "Cover the multi-place escrow flow and the submission checklist." \
+    content 1 150000000 manual
 
-if [[ -n "$OPEN_PATH" ]]; then
-    VIEW=$(curl -sf "$API/api/v1/strydes/$OPEN_PATH")
-    OPEN_ID=$(echo "$VIEW" | json .id)
-    VERSION=$(echo "$VIEW" | json .version)
-
-    curl -sf -X POST "$API/api/v1/strydes/$OPEN_ID/claim" \
-        -H "authorization: Bearer $DEV" \
-        -H 'content-type: application/json' \
-        -d "{\"version\":$VERSION}" >/dev/null
-    curl -sf -X POST "$API/api/v1/strydes/$OPEN_ID/start" \
-        -H "authorization: Bearer $DEV" \
-        -H 'content-type: application/json' -d '{}' >/dev/null
-
-    curl -sf -X POST "$API/api/v1/strydes/$OPEN_ID/submissions" \
-        -H "authorization: Bearer $DEV" \
-        -H 'content-type: application/json' \
-        -d '{
-          "summary":"Focus now returns to the trigger, and Escape closes one layer at a time.",
-          "content":"## What changed\n\n- Focus is restored on close\n- `Escape` closes the top layer only\n- Added a Playwright test for both\n\n| Case | Before | After |\n| --- | --- | --- |\n| Safari tab order | escaped | contained |",
-          "evidence":[]
-        }' >/dev/null
-fi
-
-echo "leaving one Stryde as a draft"
-stryde_draft "$OWNER" "$NORTHWIND" website
+seed_stryde protocol "$AEVUM" \
+    "Ship a quickstart for the SDK" \
+    "Ten minutes from install to a paid task on testnet." \
+    "A single page with a working example, checked against the current package. Two places are funded, so two people can deliver." \
+    task 2 300000000 automatic
 
 echo
-echo "done. Sign in with either account (password: Str0ngPassw0rd!):"
+echo "done. Fund a draft from its page to open it. Sign in as:"
 echo "  owner@strydespot.local"
 echo "  dev@strydespot.local"
+echo "Password: Str0ngPassw0rd!"

@@ -13,4 +13,8 @@ import type { Dashboard } from "./types"
 export const dashboard = {
     get: (token: string, signal?: AbortSignal) =>
         api.get<Dashboard>("/api/v1/me/dashboard", { token, signal }),
+
+    /** The same request, named for what it returns. */
+    overview: (token: string, signal?: AbortSignal) =>
+        api.get<Dashboard>("/api/v1/me/dashboard", { token, signal }),
 }

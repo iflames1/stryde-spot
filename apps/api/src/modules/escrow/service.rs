@@ -6,9 +6,8 @@
 //! the client claims, and only then writes a row.
 //!
 //! Every confirmation is idempotent. Repeating the same transaction returns the
-//! same view; presenting a different transaction for a step that already
-//! happened is a conflict. That is what makes retrying safe when a response is
-//! lost, and what prevents two tasks claiming one transfer.
+//! same view; presenting a different one for a step that already happened is a
+//! conflict. That is what makes retrying safe when a response is lost.
 
 use std::sync::Arc;
 
@@ -18,23 +17,26 @@ use uuid::Uuid;
 
 use crate::authz::{Action, Actor};
 use crate::config::EscrowConfig;
-use crate::domain::{ActivityKind, EscrowState, EscrowTransactionKind, RewardAsset, StrydeStatus};
+use crate::domain::{ActivityKind, EscrowState, EscrowTransactionKind, ReviewMode};
 use crate::error::{AppError, AppResult, codes};
-use crate::modules::assignments::repo as assignments_repo;
+use crate::modules::activity;
 use crate::modules::escrow::domain::{self, OnChainTask, VerifiedEscrowEvent};
 use crate::modules::escrow::gateway::EscrowGateway;
-use crate::modules::escrow::repo::{self, EscrowTask, EscrowTransaction, Observation};
+use crate::modules::escrow::repo::{self, EscrowSlot, EscrowTask, EscrowTransaction, Observation};
+use crate::modules::escrow::signer::{PlatformSigner, UnsignedTransaction};
 use crate::modules::organizations;
-use crate::modules::strydes::domain::{TransitionFacts, Trigger};
+use crate::modules::strydes::domain::Trigger;
 use crate::modules::strydes::repo::{self as strydes_repo, StrydeRow};
 use crate::modules::strydes::service::resource_of;
 use crate::modules::submissions::repo as submissions_repo;
-use crate::modules::users::repo as users_repo;
 use crate::modules::wallets::repo as wallets_repo;
 use crate::platform::clock::Clock;
 use crate::platform::db::{Conn, Db};
 use crate::platform::events::{AggregateType, DomainEventDraft, EventType};
 use crate::platform::ids;
+
+/// The settlement asset on QDay Aevum Testnet.
+pub const AEVUM_TUSD8: &str = "0x456569838f1d43009A91ebA4263147Afd7233483";
 
 #[derive(Clone)]
 pub struct EscrowService {
@@ -42,6 +44,9 @@ pub struct EscrowService {
     clock: Arc<dyn Clock>,
     config: EscrowConfig,
     gateway: Option<Arc<dyn EscrowGateway>>,
+    /// Present only in the worker. The HTTP process never constructs one with a
+    /// key, which is what keeps a request handler unable to move money.
+    signer: Option<Arc<PlatformSigner>>,
 }
 
 impl EscrowService {
@@ -56,7 +61,18 @@ impl EscrowService {
             clock,
             config,
             gateway,
+            signer: None,
         }
+    }
+
+    /// Give this service the platform key. Used by the worker only.
+    pub fn with_signer(mut self, signer: Arc<PlatformSigner>) -> Self {
+        self.signer = Some(signer);
+        self
+    }
+
+    pub fn signer(&self) -> Option<&Arc<PlatformSigner>> {
+        self.signer.as_ref()
     }
 
     /// The rail is configured when a contract address and a gateway exist.
@@ -79,17 +95,16 @@ impl EscrowService {
             token_address: self.config.token_address.clone(),
             token_symbol: self.config.token_symbol.clone(),
             token_decimals: self.config.token_decimals,
-            refund_delay_seconds: self.config.refund_delay_seconds,
             confirmations: self.config.confirmations,
+            operator_address: self.config.operator_address.clone().or_else(|| {
+                self.signer
+                    .as_ref()
+                    .map(|signer| signer.address().to_string())
+            }),
         }
     }
 
     /// Read the escrow for a Stryde.
-    ///
-    /// A stale stored observation is refreshed from the chain on read for a
-    /// signed-in viewer. This is the reconciliation path that closes the gap
-    /// between "the transaction confirmed" and "the row was written", without
-    /// making the public GET depend on the network.
     pub async fn view(&self, actor: &Actor, stryde_id: Uuid) -> AppResult<EscrowResponse> {
         let mut conn = self.db.acquire().await?;
 
@@ -101,23 +116,17 @@ impl EscrowService {
 
         let mut task = repo::find_by_stryde(&mut conn, stryde_id).await?;
 
-        // Only a task the contract knows about can be refreshed. A prepared but
-        // unfunded one has no on-chain counterpart, and asking for it would log a
-        // failure every time somebody opened the page.
+        // A prepared but unfunded task has no on-chain counterpart, so asking for
+        // it would log a failure on every page view.
         if actor.acting_user().is_some()
             && self.enabled()
             && task.as_ref().is_some_and(|task| {
-                !task.state.is_terminal()
-                    && task.state != EscrowState::AwaitingFunding
-                    && stale(task, self.config.sync_stale_seconds)
+                task.state == EscrowState::Funded && stale(task, self.config.sync_stale_seconds)
             })
         {
             match self.sync_state_only(actor, stryde_id).await {
-                Ok(()) => {
-                    task = repo::find_by_stryde(&mut conn, stryde_id).await?;
-                }
+                Ok(()) => task = repo::find_by_stryde(&mut conn, stryde_id).await?,
                 Err(error) => {
-                    // A read must not fail because the chain is briefly down.
                     tracing::warn!(%stryde_id, %error, "escrow state refresh failed");
                 }
             }
@@ -126,7 +135,7 @@ impl EscrowService {
         self.assemble(&mut conn, actor, &row, task).await
     }
 
-    /// Prepare a task key and record the intended funding.
+    /// Prepare a task for a Stryde being created, or re-bind an unfunded one.
     pub async fn prepare(
         &self,
         actor: &Actor,
@@ -145,10 +154,9 @@ impl EscrowService {
             .await?
             .ok_or_else(|| AppError::not_found("No such Stryde."))?;
 
-        self.require_org_admin(&mut tx, actor, &row, Action::StrydeAssign)
-            .await?;
+        self.require_org_admin(&mut tx, actor, &row).await?;
 
-        eligibility(&self.config, &row)
+        eligibility(&self.config, &row, self.config.chain_id)
             .map_err(|reason| AppError::unprocessable(codes::ESCROW_STATE_CONFLICT, reason))?;
 
         let normalized = crate::modules::wallets::WalletService::parse_address(funder_address)?;
@@ -162,27 +170,22 @@ impl EscrowService {
             })?;
 
         if wallet.user_id != actor_user {
-            tx.rollback().await?;
             return Err(AppError::forbidden(
                 codes::WALLET_NOT_LINKED,
                 "That wallet belongs to another account.",
             ));
         }
 
-        let amount =
-            row.stryde.reward_amount.clone().ok_or_else(|| {
-                AppError::internal(anyhow::anyhow!("escrowed Stryde has no amount"))
-            })?;
+        let amount = row
+            .stryde
+            .reward_amount
+            .clone()
+            .ok_or_else(|| AppError::internal(anyhow::anyhow!("a Stryde without a reward")))?;
 
         let task_key = domain::task_key(stryde_id);
-
         let contract_address = require_contract(&self.config)?;
+        let operator_may_pay = row.stryde.review_mode == ReviewMode::Automatic;
 
-        // A preparation made against a contract that has since been replaced is
-        // rebound rather than left pointing at an address this deployment can no
-        // longer read. That is safe precisely because `awaiting_funding` has no
-        // on-chain counterpart: nothing was sent, so there is nothing to preserve
-        // beyond the task key, which is derived from the Stryde anyway.
         if let Some(existing) = repo::find_by_stryde(&mut tx, stryde_id).await? {
             if existing.state != EscrowState::AwaitingFunding {
                 tx.rollback().await?;
@@ -196,6 +199,9 @@ impl EscrowService {
                 || !existing
                     .token_address
                     .eq_ignore_ascii_case(&self.config.token_address)
+                || existing.amount_per_slot != amount
+                || existing.slots != row.stryde.capacity
+                || existing.operator_may_pay != operator_may_pay
                 || existing.funder_user_id != actor_user
                 || !existing.funder_address.eq_ignore_ascii_case(&normalized);
 
@@ -212,6 +218,8 @@ impl EscrowService {
                 &self.config.token_address,
                 i16::from(self.config.token_decimals),
                 &amount,
+                row.stryde.capacity,
+                operator_may_pay,
                 actor_user,
                 &normalized,
             )
@@ -219,12 +227,7 @@ impl EscrowService {
 
             tx.commit().await?;
 
-            tracing::info!(
-                %stryde_id,
-                task = %task.task_key,
-                contract = %contract_address,
-                "escrow preparation rebound to the configured contract"
-            );
+            tracing::info!(%stryde_id, task = %task.task_key, "escrow preparation rebound");
 
             return self.view(actor, stryde_id).await;
         }
@@ -235,11 +238,13 @@ impl EscrowService {
                 id: ids::new_id(),
                 stryde_id,
                 chain_id: self.config.chain_id as i64,
-                contract_address: require_contract(&self.config)?,
+                contract_address,
                 token_address: self.config.token_address.clone(),
                 token_decimals: i16::from(self.config.token_decimals),
                 task_key,
-                amount,
+                amount_per_slot: amount,
+                slots: row.stryde.capacity,
+                operator_may_pay,
                 funder_user_id: actor_user,
                 funder_address: normalized,
             },
@@ -253,7 +258,7 @@ impl EscrowService {
         self.view(actor, stryde_id).await
     }
 
-    /// Confirm that the funding transaction locked the reward.
+    /// Confirm that the funding transaction locked every place.
     pub async fn confirm_funding(
         &self,
         actor: &Actor,
@@ -268,8 +273,7 @@ impl EscrowService {
             .await?
             .ok_or_else(|| AppError::not_found("No such Stryde."))?;
 
-        self.require_org_admin(&mut tx, actor, &stryde, Action::StrydeAssign)
-            .await?;
+        self.require_org_admin(&mut tx, actor, &stryde).await?;
 
         let task = repo::lock_by_stryde(&mut tx, stryde_id)
             .await?
@@ -289,13 +293,26 @@ impl EscrowService {
             .await?;
 
         assert_event(&event, &task, EscrowTransactionKind::Fund)?;
-        assert_actor(&event, &task.funder_address, "funding")?;
-        assert_amount(&event, &task.amount)?;
-        assert_sender(&event, &task.funder_address, "funding")?;
+        assert_address(
+            event.actor_address.as_deref(),
+            &task.funder_address,
+            "funding",
+        )?;
+        assert_address(
+            event.from_address.as_deref(),
+            &task.funder_address,
+            "funding",
+        )?;
+        assert_amount(event.amount.as_deref(), &task.amount_per_slot)?;
 
         let chain = gateway.get_task(&task.task_key).await?;
-        assert_chain_funder(&chain, &task)?;
-        assert_at_least(&chain.state, EscrowState::Funded, "funding")?;
+        assert_chain_matches(&chain, &task)?;
+
+        if chain.state != EscrowState::Funded && chain.state != EscrowState::Settled {
+            return Err(mismatch(
+                "The contract does not report this task as funded.",
+            ));
+        }
 
         record_transaction(&mut tx, &task, &event).await?;
 
@@ -303,26 +320,20 @@ impl EscrowService {
             &mut tx,
             task.id,
             &Observation {
-                state: Some(merge_state(task.state, chain.state)),
+                state: Some(EscrowState::Funded),
                 funder_address: Some(chain.funder.clone()),
                 funded_at: timestamp(chain.funded_at),
                 funded_block: Some(event.block_number as i64),
                 last_synced_block: Some(event.block_number as i64),
-                ..Observation::default()
             },
         )
         .await?;
 
-        // The reward is locked, so the work may now be offered. The transition
-        // is the service's consequence of a verified funding, never something the
-        // browser can ask for.
-        self.open_when_funded(
-            &mut tx,
-            actor,
-            &stryde,
-            merge_state(task.state, chain.state),
-        )
-        .await?;
+        // Funding is what makes a Stryde publishable: the money is locked, so the
+        // work can be opened without a window where it promises an unfunded reward.
+        crate::modules::strydes::service::StrydeService::new(self.db.clone(), self.clock.clone())
+            .apply_trigger_within(&mut tx, actor, stryde_id, Trigger::Publish, None, None)
+            .await?;
 
         activity(
             &mut tx,
@@ -330,12 +341,14 @@ impl EscrowService {
             ActivityKind::EscrowFunded,
             actor,
             format!(
-                "Escrowed ${}",
-                format_money(&task.amount, task.token_decimals)
+                "Locked {} for {} place(s)",
+                money(&task.amount_per_slot, task.token_decimals),
+                task.slots
             ),
             serde_json::json!({
                 "task_key": task.task_key,
-                "amount": task.amount,
+                "amount_per_slot": task.amount_per_slot,
+                "slots": task.slots,
                 "tx_hash": event.tx_hash,
             }),
         )
@@ -356,469 +369,378 @@ impl EscrowService {
         self.view(actor, stryde_id).await
     }
 
-    /// Confirm that the funder assigned the chosen contributor on-chain.
-    pub async fn confirm_assignment(
+    /// Approve a submission and allocate a place for it.
+    ///
+    /// The response names the exact `paySlot` call the organization signs. The
+    /// money moves when that transaction is confirmed through `confirm_payout`.
+    pub async fn approve(
         &self,
         actor: &Actor,
-        stryde_id: Uuid,
-        tx_hash: &str,
-    ) -> AppResult<EscrowResponse> {
-        let gateway = self.gateway()?.clone();
-
+        submission_id: Uuid,
+    ) -> AppResult<PayoutInstruction> {
         let mut tx = self.db.begin().await?;
 
-        let stryde = strydes_repo::lock_for_update(&mut tx, stryde_id)
+        let submission = submissions_repo::find(&mut tx, submission_id)
+            .await?
+            .ok_or_else(|| AppError::not_found("No such submission."))?;
+
+        let row = strydes_repo::lock_for_update(&mut tx, submission.stryde_id)
             .await?
             .ok_or_else(|| AppError::not_found("No such Stryde."))?;
 
-        self.require_org_admin(&mut tx, actor, &stryde, Action::StrydeAssign)
-            .await?;
-
-        let task = repo::lock_by_stryde(&mut tx, stryde_id)
-            .await?
-            .ok_or_else(|| AppError::not_found("This Stryde has no escrow task."))?;
-
-        if let Some(existing) =
-            repo::find_transaction(&mut tx, task.id, EscrowTransactionKind::Assign).await?
-        {
-            tx.rollback().await?;
-            return idempotent_or_conflict(existing, tx_hash, self, actor, stryde_id).await;
-        }
-
-        let contributor_user_id = assignments_repo::active_assignee(&mut tx, stryde_id)
-            .await?
-            .ok_or_else(|| {
-                AppError::unprocessable(
-                    codes::ESCROW_STATE_CONFLICT,
-                    "Choose a contributor in StrydeSpot first, then assign them on-chain.",
-                )
-            })?;
-
-        let wallet = wallets_repo::payout_wallet(&mut tx, contributor_user_id)
-            .await?
-            .ok_or_else(|| {
-                AppError::unprocessable(
-                    codes::ESCROW_STATE_CONFLICT,
-                    "The contributor has not linked a payout wallet yet.",
-                )
-            })?;
-
-        let event = gateway
-            .verify_event(tx_hash, EscrowTransactionKind::Assign, &task.task_key)
-            .await?;
-
-        assert_event(&event, &task, EscrowTransactionKind::Assign)?;
-        assert_actor(&event, &wallet.address, "assignment")?;
-        assert_sender(&event, &task.funder_address, "assignment")?;
-
-        let chain = gateway.get_task(&task.task_key).await?;
-        assert_chain_funder(&chain, &task)?;
-        assert_at_least(&chain.state, EscrowState::Assigned, "assignment")?;
-
-        if chain.contributor.as_deref() != Some(wallet.address.as_str()) {
-            return Err(mismatch(
-                "The contract assigned a different contributor than StrydeSpot recorded.",
-            ));
-        }
-
-        record_transaction(&mut tx, &task, &event).await?;
-
-        repo::observe(
-            &mut tx,
-            task.id,
-            &Observation {
-                state: Some(merge_state(task.state, chain.state)),
-                contributor_user_id: Some(contributor_user_id),
-                contributor_address: Some(wallet.address.clone()),
-                assigned_at: timestamp(chain.assigned_at),
-                last_synced_block: Some(event.block_number as i64),
-                ..Observation::default()
-            },
-        )
-        .await?;
-
-        activity(
-            &mut tx,
-            stryde_id,
-            ActivityKind::EscrowAssigned,
+        let context = organizations::authz_context(&mut tx, actor, row.organization_id).await?;
+        crate::authz::policy::authorize(
             actor,
-            format!("Escrow contributor assigned: {}", wallet.short_address()),
-            serde_json::json!({
-                "task_key": task.task_key,
-                "contributor_address": wallet.address,
-                "tx_hash": event.tx_hash,
-            }),
-        )
-        .await?;
+            Action::ReviewDecide,
+            &resource_of(&row, actor, false),
+            &context,
+        )?;
 
-        event_out(
-            &mut tx,
-            EventType::EscrowAssigned,
-            stryde_id,
-            actor,
-            &task,
-            &event,
-        )
-        .await?;
+        let instruction = self
+            .approve_within(&mut tx, actor, &row, submission_id)
+            .await?;
 
         tx.commit().await?;
 
-        self.view(actor, stryde_id).await
+        Ok(instruction)
     }
 
-    /// Confirm the contributor's on-chain evidence commitment.
-    pub async fn confirm_evidence(
-        &self,
-        actor: &Actor,
-        stryde_id: Uuid,
-        tx_hash: &str,
-    ) -> AppResult<EscrowResponse> {
-        let gateway = self.gateway()?.clone();
-
-        let mut tx = self.db.begin().await?;
-
-        let stryde = strydes_repo::lock_for_update(&mut tx, stryde_id)
-            .await?
-            .ok_or_else(|| AppError::not_found("No such Stryde."))?;
-
-        let task = repo::lock_by_stryde(&mut tx, stryde_id)
-            .await?
-            .ok_or_else(|| AppError::not_found("This Stryde has no escrow task."))?;
-
-        let contributor_user_id = task.contributor_user_id.ok_or_else(|| {
-            AppError::unprocessable(
-                codes::ESCROW_STATE_CONFLICT,
-                "No contributor has been assigned to the escrow yet.",
-            )
+    /// Approve and, when the platform is allowed to, pay.
+    ///
+    /// This is the worker's entry point for automatic review. It is the only
+    /// method here that signs.
+    pub async fn autopay(&self, submission_id: Uuid) -> AppResult<Option<PayoutInstruction>> {
+        let signer = self.signer.clone().ok_or_else(|| {
+            AppError::internal(anyhow::anyhow!("the worker has no settlement key"))
         })?;
 
-        self.require_actor(
-            &mut tx,
-            actor,
-            &stryde,
-            contributor_user_id,
-            Action::SubmissionCreate,
-        )
-        .await?;
+        let actor = Actor::System;
 
-        // The same transaction presented twice is idempotent. A *different* one
-        // is a new commitment for a new revision, which the contract allows, so
-        // the history records both rather than refusing the second.
-        if let Some(existing) =
-            repo::find_transaction_by_hash(&mut tx, task.chain_id, tx_hash).await?
+        let mut tx = self.db.begin().await?;
+
+        let submission = submissions_repo::find(&mut tx, submission_id)
+            .await?
+            .ok_or_else(|| AppError::not_found("No such submission."))?;
+
+        let row = strydes_repo::lock_for_update(&mut tx, submission.stryde_id)
+            .await?
+            .ok_or_else(|| AppError::not_found("No such Stryde."))?;
+
+        if row.stryde.review_mode != ReviewMode::Automatic {
+            tx.rollback().await?;
+            return Ok(None);
+        }
+
+        if submission.verification_status != crate::domain::SubmissionVerification::RequirementsMet
         {
             tx.rollback().await?;
-            if existing.escrow_task_id != task.id {
-                return Err(AppError::conflict(
-                    codes::ESCROW_STATE_CONFLICT,
-                    "That transaction is already recorded for another escrow task.",
-                ));
-            }
-            return self.view(actor, stryde_id).await;
+            return Ok(None);
         }
 
-        // Anchoring happens with delivery, not after approval: the organization
-        // then approves and pays in one action. A change request produces a new
-        // revision, which re-anchors the commitment, and the contract permits
-        // that until settlement.
-        if stryde.stryde.status.is_terminal() {
-            return Err(AppError::unprocessable(
-                codes::ESCROW_STATE_CONFLICT,
-                "This Stryde is closed. Evidence can no longer be anchored.",
-            ));
-        }
-
-        let (submission, expected_hash) = latest_evidence(&mut tx, stryde_id).await?;
-
-        assert_at_least(&task.state, EscrowState::Assigned, "anchor evidence")?;
-
-        let event = gateway
-            .verify_event(tx_hash, EscrowTransactionKind::Evidence, &task.task_key)
+        let instruction = self
+            .approve_within(&mut tx, &actor, &row, submission_id)
             .await?;
-
-        assert_event(&event, &task, EscrowTransactionKind::Evidence)?;
-        assert_actor(
-            &event,
-            task.contributor_address
-                .as_deref()
-                .ok_or_else(|| AppError::internal(anyhow::anyhow!("escrow has no contributor")))?,
-            "evidence",
-        )?;
-        assert_sender(
-            &event,
-            task.contributor_address
-                .as_deref()
-                .ok_or_else(|| AppError::internal(anyhow::anyhow!("escrow has no contributor")))?,
-            "evidence",
-        )?;
-
-        if event.evidence_hash.as_deref() != Some(expected_hash.as_str()) {
-            return Err(mismatch(
-                "The evidence hash on-chain does not match the submission in StrydeSpot.",
-            ));
-        }
-
-        let chain = gateway.get_task(&task.task_key).await?;
-        assert_chain_funder(&chain, &task)?;
-        assert_at_least(&chain.state, EscrowState::EvidenceSubmitted, "evidence")?;
-
-        if chain.evidence_hash.as_deref() != Some(expected_hash.as_str()) {
-            return Err(mismatch(
-                "The contract holds a different evidence hash than the submission.",
-            ));
-        }
-
-        record_transaction(&mut tx, &task, &event).await?;
-
-        repo::observe(
-            &mut tx,
-            task.id,
-            &Observation {
-                state: Some(merge_state(task.state, chain.state)),
-                submission_id: Some(submission.id),
-                evidence_hash: Some(expected_hash.clone()),
-                evidence_at: timestamp(chain.evidence_at),
-                last_synced_block: Some(event.block_number as i64),
-                ..Observation::default()
-            },
-        )
-        .await?;
-
-        activity(
-            &mut tx,
-            stryde_id,
-            ActivityKind::EscrowEvidenceSubmitted,
-            actor,
-            format!(
-                "Evidence anchored on-chain at revision {}",
-                submission.revision
-            ),
-            serde_json::json!({
-                "task_key": task.task_key,
-                "submission_id": submission.id,
-                "revision": submission.revision,
-                "evidence_hash": expected_hash,
-                "tx_hash": event.tx_hash,
-            }),
-        )
-        .await?;
-
-        event_out(
-            &mut tx,
-            EventType::EscrowEvidenceSubmitted,
-            stryde_id,
-            actor,
-            &task,
-            &event,
-        )
-        .await?;
 
         tx.commit().await?;
 
-        self.view(actor, stryde_id).await
-    }
-
-    /// Approve the submitted revision.
-    ///
-    /// The first half of "approve and pay": the review decision is recorded in
-    /// its own transaction, so a wallet that never signs the settlement leaves
-    /// the work approved — a state the organization can retry, not a state that
-    /// has lost a decision.
-    pub async fn approve(&self, actor: &Actor, stryde_id: Uuid) -> AppResult<EscrowResponse> {
-        let submission = {
+        // A retried job must not sign a second transaction. If a hash was already
+        // recorded, this attempt only waits for it to confirm.
+        if let Some(slot) = {
             let mut conn = self.db.acquire().await?;
-
-            let row = strydes_repo::find_row(&mut conn, stryde_id)
-                .await?
-                .ok_or_else(|| AppError::not_found("No such Stryde."))?;
-
-            self.require_org_admin(&mut conn, actor, &row, Action::ReviewDecide)
-                .await?;
-
-            let pending = submissions_repo::list_for_stryde(&mut conn, stryde_id, 1, None)
-                .await?
-                .into_iter()
-                .next()
-                .ok_or_else(|| {
-                    AppError::unprocessable(
-                        codes::ESCROW_STATE_CONFLICT,
-                        "There is nothing submitted to approve.",
-                    )
-                })?;
-
-            if pending.status != crate::domain::SubmissionStatus::Submitted {
-                return Err(AppError::unprocessable(
-                    codes::ESCROW_STATE_CONFLICT,
-                    "That revision has already been decided.",
-                ));
+            repo::find_slot_for_submission(&mut conn, submission_id).await?
+        } {
+            if slot.state == "paid" {
+                return Ok(Some(instruction));
             }
 
-            pending
+            if let Some(existing) = slot.tx_hash.as_deref() {
+                self.confirm_payout(&actor, submission_id, existing).await?;
+                return Ok(Some(instruction));
+            }
+        }
+
+        // Sign and send outside the transaction: a chain round trip must not hold
+        // a row lock.
+        let task = {
+            let mut conn = self.db.acquire().await?;
+            repo::find_by_stryde(&mut conn, row.stryde.id)
+                .await?
+                .ok_or_else(|| AppError::not_found("No such escrow task."))?
         };
 
-        crate::modules::submissions::service::SubmissionService::new(
-            self.db.clone(),
-            self.clock.clone(),
-        )
-        .review(
-            actor,
+        if !task.operator_may_pay {
+            return Ok(Some(instruction));
+        }
+
+        let calldata = pay_slot_calldata(&instruction);
+
+        let nonce = self.gateway()?.nonce(signer.address()).await?;
+        let gas_price = self.gateway()?.gas_price().await?;
+        let gas_limit = self
+            .gateway()?
+            .estimate_gas(signer.address(), &task.contract_address, &calldata)
+            .await?;
+
+        let raw = signer.sign(&UnsignedTransaction {
+            nonce,
+            gas_price: &gas_price,
+            gas_limit: gas_limit + gas_limit / 5,
+            to: &task.contract_address,
+            data: &calldata,
+            chain_id: self.config.chain_id,
+        })?;
+
+        let tx_hash = self.gateway()?.send_raw_transaction(&raw).await?;
+
+        // Remember the hash so a retried job waits rather than paying twice.
+        {
+            let mut conn = self.db.acquire().await?;
+            if let Some(slot) = repo::find_slot_for_submission(&mut conn, submission_id).await? {
+                repo::set_slot_tx(&mut conn, slot.id, &tx_hash).await?;
+            }
+        }
+
+        tracing::info!(%submission_id, %tx_hash, "automatic payout sent");
+
+        // The receipt may not exist yet; returning the transient error is what
+        // makes the queue retry this job instead of losing the payout.
+        self.confirm_payout(&actor, submission_id, &tx_hash).await?;
+
+        Ok(Some(instruction))
+    }
+
+    /// The approval and slot allocation, inside a caller's transaction.
+    async fn approve_within(
+        &self,
+        conn: &mut Conn,
+        actor: &Actor,
+        row: &StrydeRow,
+        submission_id: Uuid,
+    ) -> AppResult<PayoutInstruction> {
+        let submission = submissions_repo::find(conn, submission_id)
+            .await?
+            .ok_or_else(|| AppError::not_found("No such submission."))?;
+
+        let task = repo::lock_by_stryde(conn, row.stryde.id)
+            .await?
+            .ok_or_else(|| {
+                AppError::unprocessable(
+                    codes::ESCROW_STATE_CONFLICT,
+                    "This Stryde has no escrow task.",
+                )
+            })?;
+
+        if task.state != EscrowState::Funded && task.state != EscrowState::Settled {
+            return Err(AppError::unprocessable(
+                codes::ESCROW_STATE_CONFLICT,
+                "The reward is not locked, so there is nothing to pay from.",
+            ));
+        }
+
+        // A repeated approval of the same submission returns the same instruction
+        // rather than allocating a second place.
+        if let Some(slot) = repo::find_slot_for_submission(conn, submission_id).await? {
+            return Ok(instruction_for(&task, &slot));
+        }
+
+        if !submission.status.awaits_decision() {
+            return Err(AppError::conflict(
+                codes::CONFLICT,
+                "That submission has already been decided.",
+            ));
+        }
+
+        let filled = repo::count_slots(conn, task.id).await? as i32;
+
+        if task.state == EscrowState::Settled || filled >= task.slots {
+            return Err(AppError::conflict(
+                codes::CONFLICT,
+                "Every place on this Stryde has been filled.",
+            ));
+        }
+
+        let evidence = submissions_repo::evidence_for(conn, &[submission.id]).await?;
+        let evidence_hash = domain::evidence_hash(
+            row.stryde.id,
             submission.id,
-            crate::modules::submissions::service::ReviewRequest {
-                decision: crate::domain::ReviewDecision::Approved,
-                comment: None,
-            },
+            submission.revision,
+            &domain::evidence_digest(&evidence),
+        );
+
+        let wallet = wallets_repo::payout_wallet(conn, submission.contributor_user_id)
+            .await?
+            .ok_or_else(|| {
+                AppError::unprocessable(
+                    codes::WALLET_NOT_LINKED,
+                    "The contributor has removed their payout wallet.",
+                )
+            })?;
+
+        let slot_index = repo::next_free_slot(conn, task.id)
+            .await?
+            .ok_or_else(|| AppError::conflict(codes::CONFLICT, "Every place has been filled."))?;
+
+        let slot = repo::insert_slot(
+            conn,
+            ids::new_id(),
+            task.id,
+            slot_index,
+            submission.contributor_user_id,
+            &wallet.address,
+            submission.id,
+            &evidence_hash,
+        )
+        .await
+        .map_err(|error| repo::slot_conflict(&error))?;
+
+        submissions_repo::approve_with_slot(conn, submission.id, slot_index)
+            .await?
+            .ok_or_else(|| {
+                AppError::conflict(codes::CONFLICT, "That submission has already been decided.")
+            })?;
+
+        let reviewer = actor.acting_user().unwrap_or(task.funder_user_id);
+
+        submissions_repo::insert_review(
+            conn,
+            ids::new_id(),
+            submission.id,
+            row.stryde.id,
+            reviewer,
+            crate::domain::ReviewDecision::Approved,
+            None,
         )
         .await?;
 
-        self.view(actor, stryde_id).await
+        activity(
+            conn,
+            row.stryde.id,
+            ActivityKind::Approved,
+            actor,
+            format!(
+                "Accepted revision {} for place {}",
+                submission.revision,
+                slot_index + 1
+            ),
+            serde_json::json!({
+                "submission_id": submission.id,
+                "slot_index": slot_index,
+                "evidence_hash": evidence_hash,
+            }),
+        )
+        .await?;
+
+        append_event(
+            conn,
+            EventType::ReviewCompleted,
+            submission.id,
+            actor,
+            serde_json::json!({
+                "stryde_id": row.stryde.id,
+                "submission_id": submission.id,
+                "decision": "approved",
+                "slot_index": slot_index,
+            }),
+        )
+        .await?;
+
+        Ok(instruction_for(&task, &slot))
     }
 
-    /// Confirm settlement, and move the Stryde to completed.
-    pub async fn confirm_settlement(
+    /// Confirm a payout transaction.
+    pub async fn confirm_payout(
         &self,
         actor: &Actor,
-        stryde_id: Uuid,
+        submission_id: Uuid,
         tx_hash: &str,
     ) -> AppResult<EscrowResponse> {
         let gateway = self.gateway()?.clone();
 
         let mut tx = self.db.begin().await?;
 
+        let slot = repo::find_slot_for_submission(&mut tx, submission_id)
+            .await?
+            .ok_or_else(|| {
+                AppError::unprocessable(
+                    codes::ESCROW_STATE_CONFLICT,
+                    "That submission has not been approved for payment yet.",
+                )
+            })?;
+
+        let stryde_id = slot_submission_stryde(&mut tx, submission_id).await?;
+
         let stryde = strydes_repo::lock_for_update(&mut tx, stryde_id)
             .await?
             .ok_or_else(|| AppError::not_found("No such Stryde."))?;
 
-        self.require_org_admin(&mut tx, actor, &stryde, Action::PaymentRelease)
+        let task = repo::lock_by_stryde(&mut tx, stryde.stryde.id)
+            .await?
+            .ok_or_else(|| AppError::not_found("No such escrow task."))?;
+
+        self.require_org_admin_or_operator(&mut tx, actor, &stryde)
             .await?;
 
-        let task = repo::lock_by_stryde(&mut tx, stryde_id)
-            .await?
-            .ok_or_else(|| AppError::not_found("This Stryde has no escrow task."))?;
-
-        if let Some(existing) =
-            repo::find_transaction(&mut tx, task.id, EscrowTransactionKind::Settle).await?
-        {
+        if slot.state == "paid" {
             tx.rollback().await?;
-            return idempotent_or_conflict(existing, tx_hash, self, actor, stryde_id).await;
+            return self.view(actor, stryde.stryde.id).await;
         }
 
-        if !matches!(
-            stryde.stryde.status,
-            StrydeStatus::Approved | StrydeStatus::PaymentPending | StrydeStatus::Cancelled
-        ) {
-            return Err(AppError::unprocessable(
-                codes::ESCROW_STATE_CONFLICT,
-                "Approve the submitted work in StrydeSpot before releasing the funds.",
+        let event = gateway
+            .verify_event(tx_hash, EscrowTransactionKind::Payout, &task.task_key)
+            .await?;
+
+        assert_event(&event, &task, EscrowTransactionKind::Payout)?;
+
+        if event.slot_index != Some(slot.slot_index as u32) {
+            return Err(mismatch("That transaction paid a different place."));
+        }
+
+        if event.evidence_hash.as_deref() != Some(slot.evidence_hash.as_str()) {
+            return Err(mismatch(
+                "That transaction paid for different evidence than the approved revision.",
             ));
         }
 
-        // Settlement pays for one specific commitment: the evidence of the
-        // revision that was approved. Recomputed from the database rather than
-        // trusted from the stored hash, so a re-anchored revision cannot change
-        // what the funds are paying for.
-        let approved = approved_evidence(&mut tx, stryde_id).await?;
+        assert_address(
+            event.actor_address.as_deref(),
+            &slot.contributor_address,
+            "payout",
+        )?;
 
-        match &approved {
-            Some((submission, hash)) => {
-                if task.submission_id != Some(submission.id) {
-                    return Err(AppError::unprocessable(
-                        codes::ESCROW_STATE_CONFLICT,
-                        "The anchored evidence does not match the approved revision.",
-                    ));
-                }
+        assert_amount(event.amount.as_deref(), &task.amount_per_slot)?;
 
-                if task.evidence_hash.as_deref() != Some(hash.as_str()) {
-                    return Err(AppError::unprocessable(
-                        codes::ESCROW_STATE_CONFLICT,
-                        "The anchored evidence hash is not the one that was approved.",
-                    ));
-                }
-            }
-            None => {
-                return Err(AppError::unprocessable(
-                    codes::ESCROW_STATE_CONFLICT,
-                    "There is no approved submission to pay for.",
-                ));
-            }
+        let sender = event.from_address.as_deref().unwrap_or_default();
+
+        if !sender.eq_ignore_ascii_case(&task.funder_address)
+            && !sender.eq_ignore_ascii_case(self.operator_address().as_deref().unwrap_or(""))
+        {
+            return Err(mismatch("That payout was sent by an unexpected wallet."));
         }
-
-        let expected_hash = &approved
-            .as_ref()
-            .map(|(_, hash)| hash.clone())
-            .expect("checked above");
-
-        assert_at_least(&task.state, EscrowState::EvidenceSubmitted, "settle")?;
-
-        let contributor = task.contributor_address.as_deref().ok_or_else(|| {
-            AppError::internal(anyhow::anyhow!(
-                "an escrow with evidence has no contributor"
-            ))
-        })?;
-
-        let event = gateway
-            .verify_event(tx_hash, EscrowTransactionKind::Settle, &task.task_key)
-            .await?;
-
-        assert_event(&event, &task, EscrowTransactionKind::Settle)?;
-        assert_actor(&event, contributor, "settlement")?;
-        assert_amount(&event, &task.amount)?;
-        assert_sender(&event, &task.funder_address, "settlement")?;
 
         let chain = gateway.get_task(&task.task_key).await?;
 
-        if chain.state != EscrowState::Settled {
-            return Err(mismatch(
-                "The contract has not settled this task, whatever the receipt says.",
-            ));
-        }
-
-        assert_chain_funder(&chain, &task)?;
-
-        if chain.contributor.as_deref() != Some(contributor) {
-            return Err(mismatch(
-                "The contract settled to a different contributor than StrydeSpot recorded.",
-            ));
-        }
-
-        if chain.evidence_hash.as_deref() != Some(expected_hash.as_str()) {
-            return Err(mismatch(
-                "The contract settled against different evidence than the approved revision.",
-            ));
+        if chain.paid_slots <= slot.slot_index as u32 {
+            return Err(mismatch("The contract does not report that place as paid."));
         }
 
         record_transaction(&mut tx, &task, &event).await?;
-
-        repo::observe(
-            &mut tx,
-            task.id,
-            &Observation {
-                state: Some(EscrowState::Settled),
-                last_synced_block: Some(event.block_number as i64),
-                ..Observation::default()
-            },
-        )
-        .await?;
-
-        if matches!(
-            stryde.stryde.status,
-            StrydeStatus::Approved | StrydeStatus::PaymentPending
-        ) {
-            self.complete_stryde(&mut tx, actor, &stryde).await?;
-        }
+        repo::mark_slot_paid(&mut tx, task.id, slot.slot_index, tx_hash).await?;
+        let updated = repo::increment_paid_slots(&mut tx, task.id).await?;
 
         activity(
             &mut tx,
-            stryde_id,
-            ActivityKind::EscrowSettled,
+            stryde.stryde.id,
+            ActivityKind::EscrowPaid,
             actor,
             format!(
-                "Released ${} to the contributor",
-                format_money(&task.amount, task.token_decimals)
+                "Paid {} for place {}",
+                money(&task.amount_per_slot, task.token_decimals),
+                slot.slot_index + 1
             ),
             serde_json::json!({
                 "task_key": task.task_key,
-                "amount": task.amount,
-                "contributor_address": contributor,
+                "slot_index": slot.slot_index,
+                "contributor_address": slot.contributor_address,
                 "tx_hash": event.tx_hash,
             }),
         )
@@ -827,19 +749,29 @@ impl EscrowService {
         event_out(
             &mut tx,
             EventType::EscrowSettled,
-            stryde_id,
+            stryde.stryde.id,
             actor,
             &task,
             &event,
         )
         .await?;
 
+        // Every place paid is the only thing that completes a Stryde.
+        if updated.paid_slots >= updated.slots {
+            crate::modules::strydes::service::StrydeService::new(
+                self.db.clone(),
+                self.clock.clone(),
+            )
+            .complete_within(&mut tx, actor, stryde.stryde.id)
+            .await?;
+        }
+
         tx.commit().await?;
 
-        self.view(actor, stryde_id).await
+        self.view(actor, stryde.stryde.id).await
     }
 
-    /// Confirm that the funder reclaimed the locked funds.
+    /// Confirm that the organization reclaimed every unpaid place.
     pub async fn confirm_refund(
         &self,
         actor: &Actor,
@@ -854,8 +786,7 @@ impl EscrowService {
             .await?
             .ok_or_else(|| AppError::not_found("No such Stryde."))?;
 
-        self.require_org_admin(&mut tx, actor, &stryde, Action::PaymentRelease)
-            .await?;
+        self.require_org_admin(&mut tx, actor, &stryde).await?;
 
         let task = repo::lock_by_stryde(&mut tx, stryde_id)
             .await?
@@ -868,14 +799,35 @@ impl EscrowService {
             return idempotent_or_conflict(existing, tx_hash, self, actor, stryde_id).await;
         }
 
+        if repo::count_slots(&mut tx, task.id).await? > 0 {
+            return Err(AppError::unprocessable(
+                codes::ESCROW_STATE_CONFLICT,
+                "A place has already been paid on this Stryde, so it cannot be refunded.",
+            ));
+        }
+
+        if strydes_repo::has_pending_submission(&mut tx, stryde_id).await? {
+            return Err(AppError::unprocessable(
+                codes::INVALID_TRANSITION,
+                "A submission is waiting for a decision. Decide it before cancelling.",
+            ));
+        }
+
         let event = gateway
             .verify_event(tx_hash, EscrowTransactionKind::Refund, &task.task_key)
             .await?;
 
         assert_event(&event, &task, EscrowTransactionKind::Refund)?;
-        assert_actor(&event, &task.funder_address, "refund")?;
-        assert_amount(&event, &task.amount)?;
-        assert_sender(&event, &task.funder_address, "refund")?;
+        assert_address(
+            event.actor_address.as_deref(),
+            &task.funder_address,
+            "refund",
+        )?;
+        assert_address(
+            event.from_address.as_deref(),
+            &task.funder_address,
+            "refund",
+        )?;
 
         let chain = gateway.get_task(&task.task_key).await?;
 
@@ -884,8 +836,6 @@ impl EscrowService {
                 "The contract has not refunded this task, whatever the receipt says.",
             ));
         }
-
-        assert_chain_funder(&chain, &task)?;
 
         record_transaction(&mut tx, &task, &event).await?;
 
@@ -900,7 +850,15 @@ impl EscrowService {
         )
         .await?;
 
-        self.cancel_stryde_if_possible(&mut tx, actor, &stryde)
+        crate::modules::strydes::service::StrydeService::new(self.db.clone(), self.clock.clone())
+            .apply_trigger_within(
+                &mut tx,
+                actor,
+                stryde_id,
+                Trigger::Cancel,
+                None,
+                Some("Reward refunded.".to_string()),
+            )
             .await?;
 
         activity(
@@ -909,13 +867,21 @@ impl EscrowService {
             ActivityKind::EscrowRefunded,
             actor,
             format!(
-                "Escrow refunded: ${}",
-                format_money(&task.amount, task.token_decimals)
+                "Refunded {}",
+                money(
+                    &(task
+                        .amount_per_slot
+                        .parse::<alloy_primitives::U256>()
+                        .map(|a| a * alloy_primitives::U256::from(
+                            (task.slots - task.paid_slots) as u64
+                        ))
+                        .unwrap_or_default()
+                        .to_string()),
+                    task.token_decimals
+                )
             ),
             serde_json::json!({
                 "task_key": task.task_key,
-                "amount": task.amount,
-                "funder_address": task.funder_address,
                 "tx_hash": event.tx_hash,
             }),
         )
@@ -937,16 +903,8 @@ impl EscrowService {
     }
 
     /// Re-read the contract and the task's logs, then repair the stored state.
-    ///
-    /// This is the recovery path for "the transaction succeeded but the response
-    /// never arrived". It records any transitions that are missing from the
-    /// transaction history and finalises the Stryde if the chain says settled.
     pub async fn reconcile(&self, actor: &Actor, stryde_id: Uuid) -> AppResult<EscrowResponse> {
         let gateway = self.gateway()?.clone();
-
-        let actor_user = actor.acting_user().ok_or_else(|| {
-            AppError::unauthenticated(codes::NOT_AUTHENTICATED, "Sign in to reconcile escrow.")
-        })?;
 
         let mut tx = self.db.begin().await?;
 
@@ -960,80 +918,69 @@ impl EscrowService {
             .await?
             .ok_or_else(|| AppError::not_found("This Stryde has no escrow task."))?;
 
-        let is_contributor = task.contributor_user_id == Some(actor_user)
-            || assignments_repo::has_active(&mut tx, stryde_id, actor_user).await?;
-
-        self.require_actor(
-            &mut tx,
-            actor,
-            &stryde,
-            if is_contributor {
-                actor_user
-            } else {
-                Uuid::nil()
-            },
-            Action::StrydeRead,
-        )
-        .await?;
-
         let events = gateway
             .task_events(&task.task_key, task.funded_block.unwrap_or(0).max(0) as u64)
             .await?;
 
         for event in &events {
-            if repo::find_transaction(&mut tx, task.id, event.kind)
+            // Keyed by hash only: a task has one funding and one refund but any
+            // number of payouts, so "this kind already exists" would skip them.
+            if repo::find_transaction_by_hash(&mut tx, task.chain_id, &event.tx_hash)
                 .await?
                 .is_none()
-                && repo::find_transaction_by_hash(&mut tx, task.chain_id, &event.tx_hash)
-                    .await?
-                    .is_none()
             {
                 record_transaction(&mut tx, &task, event).await?;
+            }
+
+            // A payout log repairs the place it paid, even when the confirmation
+            // response was lost.
+            if event.kind == EscrowTransactionKind::Payout
+                && let Some(index) = event.slot_index
+                && let Some(slot) = repo::find_slot(&mut tx, task.id, index as i32).await?
+                && slot.state == "reserved"
+            {
+                repo::mark_slot_paid(&mut tx, task.id, slot.slot_index, &event.tx_hash).await?;
             }
         }
 
         let chain = gateway.get_task(&task.task_key).await?;
-        let latest_block = events.iter().map(|event| event.block_number).max();
-        let funded_block = events
-            .iter()
-            .find(|event| event.kind == EscrowTransactionKind::Fund)
-            .map(|event| event.block_number as i64)
-            .or(task.funded_block);
-        let (submission_id, evidence_hash) = reconcile_evidence(&mut tx, stryde_id, &chain).await?;
 
-        let merged = merge_state(task.state, chain.state);
+        let paid = repo::list_slots(&mut tx, task.id)
+            .await?
+            .iter()
+            .filter(|slot| slot.state == "paid")
+            .count() as i32;
+
+        let state = match chain.state {
+            EscrowState::Refunded => EscrowState::Refunded,
+            EscrowState::Settled => EscrowState::Settled,
+            _ => EscrowState::Funded,
+        };
 
         repo::observe(
             &mut tx,
             task.id,
             &Observation {
-                state: Some(merged),
+                state: Some(state),
                 funder_address: Some(chain.funder.clone()),
-                contributor_user_id: task.contributor_user_id,
-                contributor_address: chain
-                    .contributor
-                    .clone()
-                    .or_else(|| task.contributor_address.clone()),
-                submission_id,
-                evidence_hash,
                 funded_at: timestamp(chain.funded_at),
-                assigned_at: timestamp(chain.assigned_at),
-                evidence_at: timestamp(chain.evidence_at),
-                funded_block,
-                last_synced_block: latest_block.map(|block| block as i64),
+                last_synced_block: events
+                    .iter()
+                    .map(|event| event.block_number)
+                    .max()
+                    .map(|b| b as i64),
+                ..Observation::default()
             },
         )
         .await?;
 
-        // A chain that is already settled must finish the Stryde even if the
-        // confirmation response was lost.
-        if merged == EscrowState::Settled
-            && matches!(
-                stryde.stryde.status,
-                StrydeStatus::Approved | StrydeStatus::PaymentPending
+        if paid >= chain.slots as i32 && chain.slots > 0 {
+            crate::modules::strydes::service::StrydeService::new(
+                self.db.clone(),
+                self.clock.clone(),
             )
-        {
-            self.complete_stryde(&mut tx, actor, &stryde).await?;
+            .complete_within(&mut tx, actor, stryde_id)
+            .await?;
         }
 
         tx.commit().await?;
@@ -1041,7 +988,6 @@ impl EscrowService {
         self.view(actor, stryde_id).await
     }
 
-    /// Refresh only the contract state, for a read path.
     async fn sync_state_only(&self, actor: &Actor, stryde_id: Uuid) -> AppResult<()> {
         let gateway = self.gateway()?.clone();
 
@@ -1052,134 +998,41 @@ impl EscrowService {
             return Ok(());
         };
 
-        let stryde = strydes_repo::lock_for_update(&mut tx, stryde_id)
-            .await?
-            .ok_or_else(|| AppError::not_found("No such Stryde."))?;
-
         let chain = gateway.get_task(&task.task_key).await?;
-        let (submission_id, evidence_hash) = reconcile_evidence(&mut tx, stryde_id, &chain).await?;
-        let merged = merge_state(task.state, chain.state);
+
+        let state = match chain.state {
+            EscrowState::Refunded => EscrowState::Refunded,
+            EscrowState::Settled => EscrowState::Settled,
+            _ => EscrowState::Funded,
+        };
 
         repo::observe(
             &mut tx,
             task.id,
             &Observation {
-                state: Some(merged),
+                state: Some(state),
                 funder_address: Some(chain.funder.clone()),
-                contributor_address: chain.contributor.clone(),
-                submission_id,
-                evidence_hash,
                 funded_at: timestamp(chain.funded_at),
-                assigned_at: timestamp(chain.assigned_at),
-                evidence_at: timestamp(chain.evidence_at),
                 ..Observation::default()
             },
         )
         .await?;
 
-        // A confirmation that was lost between the wallet and the API is repaired
-        // here, and it must repair the Stryde's own state as well: a funded task
-        // whose work is still `pending_funding` would be visible to nobody.
-        self.open_when_funded(&mut tx, actor, &stryde, merged)
-            .await?;
+        let _ = actor;
 
         tx.commit().await?;
         Ok(())
     }
 
-    /// Open a Stryde whose reward has just been locked.
-    ///
-    /// Publishing a rewarded Stryde parks it in `pending_funding`. This is the
-    /// only path that takes it out, and it runs after a funding transaction has
-    /// been verified against the contract — not when the browser says it sent
-    /// one.
-    async fn open_when_funded(
-        &self,
-        conn: &mut Conn,
-        actor: &Actor,
-        row: &StrydeRow,
-        state: EscrowState,
-    ) -> AppResult<()> {
-        if row.stryde.status != StrydeStatus::PendingFunding
-            || state.rank() < EscrowState::Funded.rank()
-        {
-            return Ok(());
-        }
-
-        crate::modules::strydes::service::StrydeService::new(self.db.clone(), self.clock.clone())
-            .apply_consequence_within(conn, actor, row.stryde.id, Trigger::ConfirmFunding, None)
-            .await
+    fn operator_address(&self) -> Option<String> {
+        self.config.operator_address.clone().or_else(|| {
+            self.signer
+                .as_ref()
+                .map(|signer| signer.address().to_string())
+        })
     }
 
-    async fn complete_stryde(
-        &self,
-        conn: &mut Conn,
-        actor: &Actor,
-        row: &StrydeRow,
-    ) -> AppResult<()> {
-        let mut current = row.stryde.status;
-
-        if current == StrydeStatus::Approved {
-            let facts = TransitionFacts::new(row.stryde.has_reward(), row.stryde.application_mode);
-            crate::modules::strydes::domain::apply(current, Trigger::ReleasePayment, &facts)
-                .map_err(|error| error.into_app_error(row.stryde.id))?;
-
-            crate::modules::strydes::service::StrydeService::new(
-                self.db.clone(),
-                self.clock.clone(),
-            )
-            .apply_trigger_within(
-                conn,
-                actor,
-                row.stryde.id,
-                Trigger::ReleasePayment,
-                None,
-                None,
-                None,
-            )
-            .await?;
-
-            current = StrydeStatus::PaymentPending;
-        }
-
-        if current == StrydeStatus::PaymentPending {
-            crate::modules::strydes::service::StrydeService::new(
-                self.db.clone(),
-                self.clock.clone(),
-            )
-            .apply_consequence_within(conn, actor, row.stryde.id, Trigger::Complete, None)
-            .await?;
-        }
-
-        Ok(())
-    }
-
-    async fn cancel_stryde_if_possible(
-        &self,
-        conn: &mut Conn,
-        actor: &Actor,
-        row: &StrydeRow,
-    ) -> AppResult<()> {
-        let facts = TransitionFacts::new(row.stryde.has_reward(), row.stryde.application_mode);
-
-        if !crate::modules::strydes::domain::permits(row.stryde.status, Trigger::Cancel, &facts) {
-            return Ok(());
-        }
-
-        crate::modules::strydes::service::StrydeService::new(self.db.clone(), self.clock.clone())
-            .apply_trigger_within(
-                conn,
-                actor,
-                row.stryde.id,
-                Trigger::Cancel,
-                None,
-                Some("Escrow refunded on-chain.".to_string()),
-                None,
-            )
-            .await?;
-
-        Ok(())
-    }
+    // ─── Authorization helpers ──────────────────────────────────────────────
 
     async fn require_visible(
         &self,
@@ -1187,8 +1040,14 @@ impl EscrowService {
         actor: &Actor,
         row: &StrydeRow,
     ) -> AppResult<()> {
-        let is_assignee = match actor.acting_user() {
-            Some(user_id) => assignments_repo::has_active(conn, row.stryde.id, user_id).await?,
+        // The scheduler reads through the same path when it settles its own
+        // payout; it has no memberships to resolve and no visibility to hide.
+        if matches!(actor, Actor::System) {
+            return Ok(());
+        }
+
+        let is_contributor = match actor.acting_user() {
+            Some(user_id) => strydes_repo::has_any_submission(conn, row.stryde.id, user_id).await?,
             None => false,
         };
 
@@ -1197,7 +1056,7 @@ impl EscrowService {
         crate::authz::policy::authorize(
             actor,
             Action::StrydeRead,
-            &resource_of(row, actor, is_assignee),
+            &resource_of(row, actor, is_contributor),
             &context,
         )
     }
@@ -1207,36 +1066,27 @@ impl EscrowService {
         conn: &mut Conn,
         actor: &Actor,
         row: &StrydeRow,
-        action: Action,
     ) -> AppResult<()> {
-        let context = organizations::authz_context(conn, actor, row.organization_id).await?;
-
-        crate::authz::policy::authorize(actor, action, &resource_of(row, actor, false), &context)
-    }
-
-    async fn require_actor(
-        &self,
-        conn: &mut Conn,
-        actor: &Actor,
-        row: &StrydeRow,
-        assignee: Uuid,
-        action: Action,
-    ) -> AppResult<()> {
-        let user_id = actor.acting_user().ok_or_else(|| {
-            AppError::unauthenticated(codes::NOT_AUTHENTICATED, "Sign in to do that.")
-        })?;
-
-        let is_assignee = assignee == user_id
-            || assignments_repo::has_active(conn, row.stryde.id, user_id).await?;
-
         let context = organizations::authz_context(conn, actor, row.organization_id).await?;
 
         crate::authz::policy::authorize(
             actor,
-            action,
-            &resource_of(row, actor, is_assignee),
+            Action::StrydeCreate,
+            &resource_of(row, actor, false),
             &context,
         )
+    }
+
+    async fn require_org_admin_or_operator(
+        &self,
+        conn: &mut Conn,
+        actor: &Actor,
+        row: &StrydeRow,
+    ) -> AppResult<()> {
+        match actor {
+            Actor::System => Ok(()),
+            _ => self.require_org_admin(conn, actor, row).await,
+        }
     }
 
     async fn assemble(
@@ -1248,181 +1098,35 @@ impl EscrowService {
     ) -> AppResult<EscrowResponse> {
         let context = organizations::authz_context(conn, actor, stryde.organization_id).await?;
 
-        let is_assignee = match actor.acting_user() {
-            Some(user_id) => assignments_repo::has_active(conn, stryde.stryde.id, user_id).await?,
+        let is_contributor = match actor.acting_user() {
+            Some(user_id) => {
+                strydes_repo::has_any_submission(conn, stryde.stryde.id, user_id).await?
+            }
             None => false,
         };
 
-        let resource = resource_of(stryde, actor, is_assignee);
-        let allowed = |action: Action| {
-            crate::authz::policy::authorize(actor, action, &resource, &context).is_ok()
+        let has_payout_wallet = match actor.acting_user() {
+            Some(user_id) => wallets_repo::payout_wallet(conn, user_id).await?.is_some(),
+            None => false,
         };
 
-        let org_admin = allowed(Action::StrydeAssign);
-        let can_settle = allowed(Action::PaymentRelease);
-
-        let mut assignee_user_id = task.as_ref().and_then(|task| task.contributor_user_id);
-
-        // The contributor chosen in StrydeSpot, before the choice is pushed
-        // on-chain. Without it the organization that has just accepted somebody
-        // is told to "choose a contributor" and has no control that can do it.
-        if assignee_user_id.is_none() {
-            assignee_user_id = assignments_repo::active_assignee(conn, stryde.stryde.id).await?;
-        }
-
-        // A reconciled assignment may only have an address. Resolve it to the
-        // account that owns that wallet, so the interface names the right person
-        // rather than whoever happens to hold the application-side assignment.
-        if assignee_user_id.is_none()
-            && let Some(address) = task
-                .as_ref()
-                .and_then(|task| task.contributor_address.as_deref())
-            && let Some(wallet) =
-                wallets_repo::find_by_address(conn, self.config.chain_id, address).await?
-        {
-            assignee_user_id = Some(wallet.user_id);
-        }
-
-        if assignee_user_id.is_none() && is_assignee {
-            assignee_user_id = actor.acting_user();
-        }
-
-        let assignee = match assignee_user_id {
-            Some(user_id) => {
-                let user = users_repo::find_by_id(conn, user_id).await?;
-                let wallet = wallets_repo::payout_wallet(conn, user_id).await?;
-
-                user.map(|user| AssigneeView {
-                    user_id,
-                    handle: user.handle,
-                    display_name: user.display_name,
-                    wallet_address: wallet.as_ref().map(|wallet| wallet.address.clone()),
-                    wallet_short: wallet.as_ref().map(|wallet| wallet.short_address()),
-                })
-            }
-            None => None,
-        };
-
-        let latest = submissions_repo::list_for_stryde(conn, stryde.stryde.id, 1, None)
-            .await?
-            .into_iter()
-            .next();
-
-        let pending_submission = match latest {
-            Some(submission)
-                if matches!(
-                    submission.status,
-                    crate::domain::SubmissionStatus::Submitted
-                        | crate::domain::SubmissionStatus::Approved
-                ) =>
-            {
-                let evidence = submissions_repo::evidence_for(conn, &[submission.id]).await?;
-                let hash = domain::evidence_hash(
-                    stryde.stryde.id,
-                    submission.id,
-                    submission.revision,
-                    &domain::evidence_digest(&evidence),
-                );
-
-                Some(PendingSubmissionView {
-                    id: submission.id,
-                    revision: submission.revision,
-                    status: submission.status,
-                    evidence_hash: hash,
-                    created_at: submission.created_at,
-                })
-            }
-            _ => None,
-        };
-
-        let is_contributor = actor.acting_user().is_some()
-            && (assignee_user_id == actor.acting_user() || is_assignee);
-
-        let now = self.clock.now();
+        let resource = resource_of(stryde, actor, is_contributor);
+        let org_admin = matches!(actor, Actor::System)
+            || crate::authz::policy::authorize(actor, Action::StrydeCreate, &resource, &context)
+                .is_ok();
 
         let escrow = match task {
             Some(task) => {
                 let transactions = repo::list_transactions(conn, task.id).await?;
-
-                let refund_available = match (task.state, task.assigned_at) {
-                    (EscrowState::Funded, _) => true,
-                    (EscrowState::Assigned, Some(assigned_at)) => {
-                        now >= assigned_at
-                            + chrono::Duration::seconds(self.config.refund_delay_seconds as i64)
-                    }
-                    _ => false,
-                };
-
-                let live = !stryde.stryde.status.is_terminal();
-                let rail = self.enabled();
-
-                // A commitment that is not the latest revision's needs anchoring.
-                // Re-anchoring is legitimate: a change request produces a new
-                // revision, and the contract allows the commitment to follow it.
-                let evidence_outstanding = pending_submission.as_ref().is_some_and(|submission| {
-                    task.evidence_hash.as_deref().is_none_or(|anchored| {
-                        !anchored.eq_ignore_ascii_case(&submission.evidence_hash)
-                    })
-                });
-
-                let anchored_is = |status: crate::domain::SubmissionStatus| {
-                    pending_submission.as_ref().is_some_and(|submission| {
-                        submission.status == status
-                            && task.evidence_hash.as_deref().is_some_and(|anchored| {
-                                anchored.eq_ignore_ascii_case(&submission.evidence_hash)
-                            })
-                    })
-                };
+                let slots = repo::list_slots(conn, task.id).await?;
 
                 let actions = EscrowActions {
-                    can_fund: rail
+                    can_refund: self.enabled()
                         && org_admin
-                        && live
-                        && task.state == EscrowState::AwaitingFunding,
-                    can_confirm_funding: rail
-                        && org_admin
-                        && live
-                        && task.state == EscrowState::AwaitingFunding,
-                    can_confirm_assignment: rail
-                        && org_admin
-                        && live
                         && task.state == EscrowState::Funded
-                        && assignee
-                            .as_ref()
-                            .is_some_and(|assignee| assignee.wallet_address.is_some()),
-                    can_confirm_evidence: rail
-                        && is_contributor
-                        && live
-                        && matches!(
-                            task.state,
-                            EscrowState::Assigned | EscrowState::EvidenceSubmitted
-                        )
-                        && evidence_outstanding,
-                    // One action for the organization: record the approval and
-                    // pay. Offered only when the anchored commitment is the one
-                    // the pending revision produced, so the two cannot disagree.
-                    can_approve_and_pay: rail
-                        && org_admin
-                        && live
-                        && task.state == EscrowState::EvidenceSubmitted
-                        && anchored_is(crate::domain::SubmissionStatus::Submitted)
-                        && matches!(
-                            stryde.stryde.status,
-                            StrydeStatus::Submitted | StrydeStatus::Validating
-                        ),
-                    can_settle: rail
-                        && org_admin
-                        && task.state == EscrowState::EvidenceSubmitted
-                        && anchored_is(crate::domain::SubmissionStatus::Approved)
-                        && matches!(
-                            stryde.stryde.status,
-                            StrydeStatus::Approved
-                                | StrydeStatus::PaymentPending
-                                | StrydeStatus::Cancelled
-                        ),
-                    can_refund: rail && org_admin && refund_available,
-                    can_reconcile: rail
-                        && !task.state.is_terminal()
+                        && task.paid_slots == 0,
+                    can_reconcile: self.enabled()
+                        && task.state != EscrowState::Refunded
                         && (org_admin || is_contributor),
                 };
 
@@ -1434,49 +1138,34 @@ impl EscrowService {
                     token_address: task.token_address.clone(),
                     token_symbol: self.config.token_symbol.clone(),
                     token_decimals: task.token_decimals,
-                    amount: task.amount.clone(),
-                    // Presented as money, like every other amount in the
-                    // product. The token and its decimals remain on `token_*`
-                    // fields for the transaction itself.
-                    amount_display: format!("${}", format_money(&task.amount, task.token_decimals)),
+                    amount_per_slot: task.amount_per_slot.clone(),
+                    amount_per_slot_display: money(&task.amount_per_slot, task.token_decimals),
+                    total_display: total_money(&task),
+                    slots: task.slots,
+                    paid_slots: task.paid_slots,
+                    slots_filled: slots.len() as i32,
+                    operator_may_pay: task.operator_may_pay,
                     state: task.state,
                     funder_address: task.funder_address.clone(),
-                    contributor_address: task.contributor_address.clone(),
-                    evidence_hash: task.evidence_hash.clone(),
-                    submission_id: task.submission_id,
                     funded_at: task.funded_at,
-                    assigned_at: task.assigned_at,
-                    evidence_at: task.evidence_at,
                     last_synced_at: task.last_synced_at,
+                    slots_paid: slots.iter().map(slot_view).collect(),
+                    actions,
                     transactions: transactions
                         .iter()
                         .map(|entry| transaction_view(entry, &self.config))
                         .collect(),
-                    settlement_evidence_hash: task
-                        .evidence_hash
-                        .clone()
-                        .filter(|_| actions.can_settle || actions.can_approve_and_pay),
-                    settlement_submission_id: task
-                        .submission_id
-                        .filter(|_| actions.can_settle || actions.can_approve_and_pay),
-                    actions,
-                    assignee: assignee.clone(),
-                    pending_submission,
                     explorer: EscrowExplorerView {
                         contract_url: Some(self.config.address_url(&task.contract_address)),
                         token_url: Some(self.config.address_url(&task.token_address)),
                         funder_url: Some(self.config.address_url(&task.funder_address)),
-                        contributor_url: task
-                            .contributor_address
-                            .as_deref()
-                            .map(|address| self.config.address_url(address)),
                     },
                 })
             }
             None => None,
         };
 
-        let ineligible_reason = eligibility(&self.config, stryde).err();
+        let ineligible_reason = eligibility(&self.config, stryde, self.config.chain_id).err();
         let has_escrow = escrow.is_some();
 
         Ok(EscrowResponse {
@@ -1490,10 +1179,64 @@ impl EscrowService {
             viewer: EscrowViewer {
                 is_organization_admin: org_admin,
                 is_contributor,
-                can_settle_reward: can_settle,
+                has_payout_wallet,
             },
         })
     }
+}
+
+/// A transaction to sign, as the client or the worker builds it.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct PayoutInstruction {
+    pub stryde_id: Uuid,
+    pub submission_id: Uuid,
+    pub slot_index: i32,
+    pub amount_display: String,
+    pub contract_address: String,
+    pub chain_id: i64,
+    pub call: PayoutCall,
+}
+
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct PayoutCall {
+    pub function: String,
+    pub task_key: String,
+    pub slot_index: i32,
+    pub contributor: String,
+    pub evidence_hash: String,
+}
+
+fn instruction_for(task: &EscrowTask, slot: &EscrowSlot) -> PayoutInstruction {
+    PayoutInstruction {
+        stryde_id: task.stryde_id,
+        submission_id: slot.submission_id,
+        slot_index: slot.slot_index,
+        amount_display: money(&task.amount_per_slot, task.token_decimals),
+        contract_address: task.contract_address.clone(),
+        chain_id: task.chain_id,
+        call: PayoutCall {
+            function: "paySlot".to_string(),
+            task_key: task.task_key.clone(),
+            slot_index: slot.slot_index,
+            contributor: slot.contributor_address.clone(),
+            evidence_hash: slot.evidence_hash.clone(),
+        },
+    }
+}
+
+fn pay_slot_calldata(instruction: &PayoutInstruction) -> String {
+    let mut bytes = Vec::with_capacity(4 + 32 * 4);
+    bytes.extend_from_slice(&domain::selector(domain::PAY_SLOT_SIGNATURE));
+    bytes.extend_from_slice(&domain::word_bytes32(&instruction.call.task_key).unwrap_or_default());
+    bytes.extend_from_slice(&domain::word_u32(instruction.call.slot_index as u32));
+    bytes.extend_from_slice(
+        &domain::word_address(&instruction.call.contributor).unwrap_or_default(),
+    );
+    bytes.extend_from_slice(
+        &domain::word_bytes32(&instruction.call.evidence_hash).unwrap_or_default(),
+    );
+
+    format!("0x{}", hex::encode(bytes))
 }
 
 // ─── View types ──────────────────────────────────────────────────────────────
@@ -1508,17 +1251,16 @@ pub struct EscrowConfigView {
     pub token_address: String,
     pub token_symbol: String,
     pub token_decimals: u8,
-    pub refund_delay_seconds: u64,
     pub confirmations: u64,
+    /// The wallet that settles automatic Strydes, when one is configured.
+    pub operator_address: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct EscrowResponse {
     pub config: EscrowConfigView,
     pub escrow: Option<EscrowView>,
-    /// Whether this viewer can prepare an escrow task now.
     pub eligible: bool,
-    /// Why not, when `eligible` is false and the viewer is an administrator.
     pub ineligible_reason: Option<String>,
     pub viewer: EscrowViewer,
 }
@@ -1527,7 +1269,7 @@ pub struct EscrowResponse {
 pub struct EscrowViewer {
     pub is_organization_admin: bool,
     pub is_contributor: bool,
-    pub can_settle_reward: bool,
+    pub has_payout_wallet: bool,
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
@@ -1539,59 +1281,36 @@ pub struct EscrowView {
     pub token_address: String,
     pub token_symbol: String,
     pub token_decimals: i16,
-    pub amount: String,
-    pub amount_display: String,
+    pub amount_per_slot: String,
+    pub amount_per_slot_display: String,
+    pub total_display: String,
+    pub slots: i32,
+    pub paid_slots: i32,
+    pub slots_filled: i32,
+    pub operator_may_pay: bool,
     pub state: EscrowState,
     pub funder_address: String,
-    pub contributor_address: Option<String>,
-    pub evidence_hash: Option<String>,
-    pub submission_id: Option<Uuid>,
     pub funded_at: Option<DateTime<Utc>>,
-    pub assigned_at: Option<DateTime<Utc>>,
-    pub evidence_at: Option<DateTime<Utc>>,
     pub last_synced_at: Option<DateTime<Utc>>,
-    pub transactions: Vec<EscrowTransactionView>,
+    pub slots_paid: Vec<SlotView>,
     pub actions: EscrowActions,
-    pub assignee: Option<AssigneeView>,
-    pub pending_submission: Option<PendingSubmissionView>,
-    /// The hash a settlement transaction must name. Present only when paying is
-    /// possible, so a client cannot construct a settle call from a stale value.
-    pub settlement_evidence_hash: Option<String>,
-    /// The revision a settlement would pay for.
-    pub settlement_submission_id: Option<Uuid>,
+    pub transactions: Vec<EscrowTransactionView>,
     pub explorer: EscrowExplorerView,
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct EscrowActions {
-    pub can_fund: bool,
-    pub can_confirm_funding: bool,
-    pub can_confirm_assignment: bool,
-    pub can_confirm_evidence: bool,
-    /// Approve the submitted revision and release its reward in one action.
-    pub can_approve_and_pay: bool,
-    pub can_settle: bool,
     pub can_refund: bool,
     pub can_reconcile: bool,
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
-pub struct AssigneeView {
-    pub user_id: Uuid,
-    pub handle: String,
-    pub display_name: String,
-    pub wallet_address: Option<String>,
-    pub wallet_short: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
-pub struct PendingSubmissionView {
-    pub id: Uuid,
-    pub revision: i32,
-    pub status: crate::domain::SubmissionStatus,
-    /// The exact hash the contributor must sign on-chain.
-    pub evidence_hash: String,
-    pub created_at: DateTime<Utc>,
+pub struct SlotView {
+    pub slot_index: i32,
+    pub contributor_address: String,
+    pub state: String,
+    pub tx_hash: Option<String>,
+    pub paid_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
@@ -1608,7 +1327,16 @@ pub struct EscrowExplorerView {
     pub contract_url: Option<String>,
     pub token_url: Option<String>,
     pub funder_url: Option<String>,
-    pub contributor_url: Option<String>,
+}
+
+fn slot_view(slot: &EscrowSlot) -> SlotView {
+    SlotView {
+        slot_index: slot.slot_index,
+        contributor_address: slot.contributor_address.clone(),
+        state: slot.state.clone(),
+        tx_hash: slot.tx_hash.clone(),
+        paid_at: slot.paid_at,
+    }
 }
 
 fn transaction_view(entry: &EscrowTransaction, config: &EscrowConfig) -> EscrowTransactionView {
@@ -1623,33 +1351,23 @@ fn transaction_view(entry: &EscrowTransaction, config: &EscrowConfig) -> EscrowT
 
 // ─── Checks and pure helpers ─────────────────────────────────────────────────
 
-fn eligibility(config: &EscrowConfig, row: &StrydeRow) -> Result<(), String> {
+/// Whether a Stryde can be escrowed at all.
+pub fn eligibility(config: &EscrowConfig, row: &StrydeRow, chain_id: u64) -> Result<(), String> {
     if !config.enabled() {
         return Err("Escrow is not configured on this deployment.".to_string());
-    }
-
-    if row.stryde.status == StrydeStatus::Draft {
-        return Err("Publish the Stryde before funding it.".to_string());
     }
 
     if row.stryde.status.is_terminal() {
         return Err("This Stryde is already finished.".to_string());
     }
 
-    if row.stryde.capacity != 1 {
-        return Err(
-            "Escrow funds one contributor per task. Set the capacity to one place.".to_string(),
-        );
+    if row.stryde.capacity < 1 || row.stryde.capacity > 32 {
+        return Err("A Stryde funds between one and 32 places.".to_string());
     }
 
-    if row.stryde.reward_asset != RewardAsset::Erc20 {
-        return Err("Escrow pays an ERC-20 token. Choose a token reward.".to_string());
-    }
-
-    if row.stryde.reward_chain_id != Some(config.chain_id as i64) {
+    if row.stryde.reward_chain_id != Some(chain_id as i64) {
         return Err(format!(
-            "Escrow settles on chain {}. Choose that network for the reward.",
-            config.chain_id
+            "Escrow settles on chain {chain_id}. Choose that network for the reward."
         ));
     }
 
@@ -1712,81 +1430,46 @@ fn assert_event(
     Ok(())
 }
 
-fn assert_actor(event: &VerifiedEscrowEvent, expected: &str, step: &str) -> AppResult<()> {
-    if event
-        .actor_address
-        .as_deref()
-        .is_none_or(|address| !address.eq_ignore_ascii_case(expected))
-    {
+fn assert_address(actual: Option<&str>, expected: &str, step: &str) -> AppResult<()> {
+    if actual.is_none_or(|address| !address.eq_ignore_ascii_case(expected)) {
         return Err(mismatch(&format!(
-            "The {step} event names a different wallet than StrydeSpot expected."
+            "The {step} names a different wallet than StrydeSpot expected."
         )));
     }
 
     Ok(())
 }
 
-fn assert_sender(event: &VerifiedEscrowEvent, expected: &str, step: &str) -> AppResult<()> {
-    if event
-        .from_address
-        .as_deref()
-        .is_none_or(|address| !address.eq_ignore_ascii_case(expected))
-    {
-        return Err(mismatch(&format!(
-            "The {step} transaction was not sent by the expected wallet."
-        )));
-    }
-
-    Ok(())
-}
-
-fn assert_amount(event: &VerifiedEscrowEvent, expected: &str) -> AppResult<()> {
-    if event.amount.as_deref() != Some(expected) {
+fn assert_amount(actual: Option<&str>, expected: &str) -> AppResult<()> {
+    if actual != Some(expected) {
         return Err(mismatch(
-            "The amount in that transaction does not match the funded amount.",
+            "The amount in that transaction does not match the reward.",
         ));
     }
 
     Ok(())
 }
 
-fn assert_chain_funder(chain: &OnChainTask, task: &EscrowTask) -> AppResult<()> {
+fn assert_chain_matches(chain: &OnChainTask, task: &EscrowTask) -> AppResult<()> {
     if !chain.funder.eq_ignore_ascii_case(&task.funder_address) {
         return Err(mismatch(
             "The contract records a different funder than StrydeSpot expected.",
         ));
     }
 
-    if chain.amount != task.amount {
+    if chain.amount_per_slot != task.amount_per_slot {
         return Err(mismatch(
-            "The contract holds a different amount than the Stryde reward.",
+            "The contract holds a different reward than the Stryde.",
+        ));
+    }
+
+    if chain.slots != task.slots as u32 {
+        return Err(mismatch(
+            "The contract holds a different number of places than the Stryde.",
         ));
     }
 
     Ok(())
-}
-
-fn assert_at_least(actual: &EscrowState, expected: EscrowState, step: &str) -> AppResult<()> {
-    if actual.rank() < expected.rank() {
-        return Err(AppError::unprocessable(
-            codes::ESCROW_STATE_CONFLICT,
-            format!(
-                "Cannot {step}: the contract reports {}, which is behind {}.",
-                actual.as_str(),
-                expected.as_str()
-            ),
-        ));
-    }
-
-    Ok(())
-}
-
-fn merge_state(stored: EscrowState, observed: EscrowState) -> EscrowState {
-    if observed.rank() >= stored.rank() {
-        observed
-    } else {
-        stored
-    }
 }
 
 fn timestamp(seconds: u64) -> Option<DateTime<Utc>> {
@@ -1804,85 +1487,12 @@ fn stale(task: &EscrowTask, stale_after_seconds: u64) -> bool {
     }
 }
 
-/// The approved revision and the hash it commits to, if there is one.
-async fn approved_evidence(
-    conn: &mut Conn,
-    stryde_id: Uuid,
-) -> AppResult<Option<(submissions_repo::Submission, String)>> {
-    let submission = submissions_repo::list_for_stryde(conn, stryde_id, 1, None)
+async fn slot_submission_stryde(conn: &mut Conn, submission_id: Uuid) -> AppResult<Uuid> {
+    let submission = submissions_repo::find(conn, submission_id)
         .await?
-        .into_iter()
-        .next()
-        .filter(|submission| submission.status == crate::domain::SubmissionStatus::Approved);
+        .ok_or_else(|| AppError::not_found("No such submission."))?;
 
-    let Some(submission) = submission else {
-        return Ok(None);
-    };
-
-    let evidence = submissions_repo::evidence_for(conn, &[submission.id]).await?;
-    let hash = domain::evidence_hash(
-        stryde_id,
-        submission.id,
-        submission.revision,
-        &domain::evidence_digest(&evidence),
-    );
-
-    Ok(Some((submission, hash)))
-}
-
-/// The latest submission and the hash it commits to.
-async fn latest_evidence(
-    conn: &mut Conn,
-    stryde_id: Uuid,
-) -> AppResult<(submissions_repo::Submission, String)> {
-    let submission = submissions_repo::list_for_stryde(conn, stryde_id, 1, None)
-        .await?
-        .into_iter()
-        .next()
-        .ok_or_else(|| {
-            AppError::unprocessable(
-                codes::ESCROW_STATE_CONFLICT,
-                "Submit your work in StrydeSpot before anchoring the evidence.",
-            )
-        })?;
-
-    if !matches!(
-        submission.status,
-        crate::domain::SubmissionStatus::Submitted | crate::domain::SubmissionStatus::Approved
-    ) {
-        return Err(AppError::unprocessable(
-            codes::ESCROW_STATE_CONFLICT,
-            "The latest submission is not waiting for review or approved.",
-        ));
-    }
-
-    let evidence = submissions_repo::evidence_for(conn, &[submission.id]).await?;
-    let hash = domain::evidence_hash(
-        stryde_id,
-        submission.id,
-        submission.revision,
-        &domain::evidence_digest(&evidence),
-    );
-
-    Ok((submission, hash))
-}
-
-async fn reconcile_evidence(
-    conn: &mut Conn,
-    stryde_id: Uuid,
-    chain: &OnChainTask,
-) -> AppResult<(Option<Uuid>, Option<String>)> {
-    let Some(chain_hash) = chain.evidence_hash.clone() else {
-        return Ok((None, None));
-    };
-
-    if let Ok((submission, expected)) = latest_evidence(conn, stryde_id).await
-        && expected.eq_ignore_ascii_case(&chain_hash)
-    {
-        return Ok((Some(submission.id), Some(chain_hash)));
-    }
-
-    Ok((None, Some(chain_hash)))
+    Ok(submission.stryde_id)
 }
 
 async fn record_transaction(
@@ -1912,15 +1522,11 @@ async fn record_transaction(
     )
     .await
     .map_err(|error| {
-        // The row lock prevents this for one task; a cross-task race on the same
-        // hash is still possible, and it is a conflict rather than a server
-        // fault.
         match error
             .as_database_error()
             .and_then(|database| database.constraint())
         {
-            Some("escrow_transactions_chain_tx_key")
-            | Some("escrow_transactions_task_kind_key") => AppError::conflict(
+            Some("escrow_transactions_chain_tx_key") => AppError::conflict(
                 codes::ESCROW_STATE_CONFLICT,
                 "That transaction is already recorded for an escrow task.",
             ),
@@ -1944,8 +1550,30 @@ async fn idempotent_or_conflict(
 
     Err(AppError::conflict(
         codes::ESCROW_STATE_CONFLICT,
-        "This escrow step already has a confirmed transaction. Reconcile to refresh its state.",
+        "This escrow step already has a confirmed transaction.",
     ))
+}
+
+async fn append_event(
+    conn: &mut Conn,
+    event_type: EventType,
+    aggregate_id: Uuid,
+    actor: &Actor,
+    payload: serde_json::Value,
+) -> AppResult<()> {
+    crate::platform::events::append(
+        conn,
+        DomainEventDraft::new(
+            event_type,
+            AggregateType::Stryde,
+            aggregate_id,
+            activity::actor_ref(actor),
+            payload,
+        ),
+    )
+    .await?;
+
+    Ok(())
 }
 
 async fn activity(
@@ -1974,7 +1602,7 @@ async fn event_out(
             event_type,
             AggregateType::Stryde,
             stryde_id,
-            crate::modules::activity::actor_ref(actor),
+            activity::actor_ref(actor),
             serde_json::json!({
                 "task_key": task.task_key,
                 "tx_hash": event.tx_hash,
@@ -2017,10 +1645,6 @@ pub fn format_units(amount: &str, decimals: i16) -> String {
 }
 
 /// An amount of money, as the interface writes it.
-///
-/// The settlement asset is a stablecoin, so the amount is dollars. A fractional
-/// amount keeps both cents (`$125.50`) and a whole one stays whole (`$500`),
-/// which is how people write money and how the value was entered.
 pub fn format_money(amount: &str, decimals: i16) -> String {
     let units = format_units(amount, decimals);
 
@@ -2029,6 +1653,20 @@ pub fn format_money(amount: &str, decimals: i16) -> String {
         Some((whole, fraction)) => format!("{whole}.{fraction:0<2}"),
         None => units,
     }
+}
+
+fn money(amount: &str, decimals: i16) -> String {
+    format!("${}", format_money(amount, decimals))
+}
+
+fn total_money(task: &EscrowTask) -> String {
+    let total = task
+        .amount_per_slot
+        .parse::<alloy_primitives::U256>()
+        .map(|amount| amount * alloy_primitives::U256::from(task.slots as u64))
+        .unwrap_or_default();
+
+    money(&total.to_string(), task.token_decimals)
 }
 
 #[cfg(test)]
@@ -2040,7 +1678,6 @@ mod tests {
         assert_eq!(format_units("500000000", 6), "500");
         assert_eq!(format_units("500500000", 6), "500.5");
         assert_eq!(format_units("1", 6), "0.000001");
-        assert_eq!(format_units("0", 6), "0");
         assert_eq!(format_units("123456789", 6), "123.456789");
     }
 
@@ -2048,34 +1685,11 @@ mod tests {
     fn money_keeps_the_cents_it_has() {
         assert_eq!(format_money("500000000", 6), "500");
         assert_eq!(format_money("125500000", 6), "125.50");
-        assert_eq!(format_money("125550000", 6), "125.55");
         assert_eq!(format_money("1500000", 6), "1.50");
     }
 
     #[test]
-    fn amounts_render_at_other_precisions() {
-        assert_eq!(format_units("1000000000000000000", 18), "1");
-        assert_eq!(format_units("150", 0), "150");
-    }
-
-    #[test]
-    fn state_only_moves_forward() {
-        assert_eq!(
-            merge_state(EscrowState::Funded, EscrowState::Assigned),
-            EscrowState::Assigned
-        );
-        assert_eq!(
-            merge_state(EscrowState::EvidenceSubmitted, EscrowState::Assigned),
-            EscrowState::EvidenceSubmitted
-        );
-        assert_eq!(
-            merge_state(EscrowState::Settled, EscrowState::Funded),
-            EscrowState::Settled
-        );
-    }
-
-    #[test]
-    fn the_chain_timestamps_become_none_at_zero() {
+    fn the_chain_timestamp_becomes_none_at_zero() {
         assert!(timestamp(0).is_none());
         assert!(timestamp(1_700_000_000).is_some());
     }

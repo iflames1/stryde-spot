@@ -111,17 +111,8 @@ fn escrow_routes() -> Router<AppState> {
             post(escrow::confirm_funding),
         )
         .route(
-            "/strydes/{stryde_id}/escrow/assignment",
-            post(escrow::confirm_assignment),
-        )
-        .route(
-            "/strydes/{stryde_id}/escrow/evidence",
-            post(escrow::confirm_evidence),
-        )
-        .route("/strydes/{stryde_id}/escrow/approve", post(escrow::approve))
-        .route(
-            "/strydes/{stryde_id}/escrow/settlement",
-            post(escrow::confirm_settlement),
+            "/strydes/{stryde_id}/escrow/payout",
+            post(escrow::confirm_payout),
         )
         .route(
             "/strydes/{stryde_id}/escrow/refund",
@@ -142,7 +133,9 @@ fn stryde_routes() -> Router<AppState> {
         .route("/strydes", get(strydes::search))
         .route(
             "/strydes/{reference}",
-            get(strydes::get).patch(strydes::update),
+            get(strydes::get)
+                .patch(strydes::update)
+                .delete(strydes::discard),
         )
         .route(
             "/strydes/{stryde_id}/transitions",
@@ -153,21 +146,20 @@ fn stryde_routes() -> Router<AppState> {
             get(strydes::requirements),
         )
         .route("/strydes/{stryde_id}/timeline", get(strydes::timeline))
-        .route("/strydes/{stryde_id}/apply", post(strydes::apply))
-        .route("/strydes/{stryde_id}/claim", post(strydes::claim))
-        .route(
-            "/strydes/{stryde_id}/applications",
-            get(strydes::list_applications),
-        )
-        .route("/strydes/{stryde_id}/start", post(strydes::start_work))
-        .route("/strydes/{stryde_id}/abandon", post(strydes::abandon_work))
+        .route("/strydes/{stryde_id}/events", get(strydes::events))
+        .route("/strydes/{stryde_id}/cancel", post(strydes::cancel))
         .route(
             "/strydes/{stryde_id}/submissions",
             get(submissions::list).post(submissions::submit),
         )
+        .route("/submissions/{submission_id}", get(submissions::get))
         .route(
-            "/submissions/{submission_id}/review",
-            post(submissions::review),
+            "/submissions/{submission_id}/approve",
+            post(submissions::approve),
+        )
+        .route(
+            "/submissions/{submission_id}/reject",
+            post(submissions::reject),
         )
         .route(
             "/submissions/{submission_id}/verify",
@@ -181,20 +173,6 @@ fn stryde_routes() -> Router<AppState> {
             "/verification/preview",
             post(crate::modules::verification::http::preview),
         )
-        .route(
-            "/applications/{application_id}/accept",
-            post(strydes::accept_application),
-        )
-        .route(
-            "/applications/{application_id}/reject",
-            post(strydes::reject_application),
-        )
-        .route(
-            "/applications/{application_id}/withdraw",
-            post(strydes::withdraw_application),
-        )
-        .route("/me/applications", get(strydes::my_applications))
-        .route("/me/work", get(strydes::my_work))
         .route(
             "/me/dashboard",
             get(crate::modules::dashboard::http::overview),
@@ -419,9 +397,12 @@ async fn list_chains() -> impl IntoResponse {
         crate::modules::strydes::http::create,
         crate::modules::strydes::http::search,
         crate::modules::strydes::http::transition,
+        crate::modules::strydes::http::cancel,
+        crate::modules::strydes::http::events,
         crate::modules::submissions::http::submit,
         crate::modules::submissions::http::list,
-        crate::modules::submissions::http::review,
+        crate::modules::submissions::http::approve,
+        crate::modules::submissions::http::reject,
         crate::modules::verification::http::conditions,
         crate::modules::verification::http::preview,
         crate::modules::verification::http::reverify,
@@ -439,10 +420,7 @@ async fn list_chains() -> impl IntoResponse {
         crate::modules::escrow::http::view,
         crate::modules::escrow::http::prepare,
         crate::modules::escrow::http::confirm_funding,
-        crate::modules::escrow::http::confirm_assignment,
-        crate::modules::escrow::http::confirm_evidence,
-        crate::modules::escrow::http::approve,
-        crate::modules::escrow::http::confirm_settlement,
+        crate::modules::escrow::http::confirm_payout,
         crate::modules::escrow::http::confirm_refund,
         crate::modules::escrow::http::reconcile,
         crate::modules::dashboard::http::overview,
@@ -457,7 +435,7 @@ async fn list_chains() -> impl IntoResponse {
         crate::domain::StrydeKind,
         crate::domain::RewardAsset,
         crate::domain::Visibility,
-        crate::domain::ApplicationMode,
+        crate::domain::ReviewMode,
         crate::domain::VerificationProvider,
         crate::domain::RequirementMode,
         crate::domain::OrgRole,
@@ -472,7 +450,6 @@ async fn list_chains() -> impl IntoResponse {
         crate::modules::strydes::service::RequirementInput,
         crate::modules::strydes::service::TransitionRequest,
         crate::modules::strydes::domain::Trigger,
-        crate::modules::applications::AppliedWith,
         crate::modules::submissions::SubmissionView,
         crate::modules::submissions::SubmissionPage,
         crate::modules::submissions::EvidenceView,
@@ -503,11 +480,9 @@ async fn list_chains() -> impl IntoResponse {
         crate::domain::EvidenceKind,
         crate::domain::ReviewDecision,
         crate::domain::SubmissionStatus,
-        crate::modules::assignments::service::HeldWork,
         crate::modules::dashboard::service::DashboardView,
-        crate::modules::dashboard::service::ApplicationsSummary,
-        crate::modules::dashboard::service::DashboardApplication,
-        crate::modules::dashboard::service::AssignmentsSummary,
+        crate::modules::dashboard::service::SubmissionsSummary,
+        crate::modules::dashboard::service::DashboardSubmission,
         crate::modules::dashboard::service::ReviewsSummary,
         crate::modules::dashboard::service::DashboardReview,
         crate::modules::dashboard::service::EarningsSummary,
@@ -526,12 +501,14 @@ async fn list_chains() -> impl IntoResponse {
         crate::modules::escrow::service::EscrowView,
         crate::modules::escrow::service::EscrowViewer,
         crate::modules::escrow::service::EscrowActions,
-        crate::modules::escrow::service::AssigneeView,
-        crate::modules::escrow::service::PendingSubmissionView,
+        crate::modules::escrow::service::PayoutInstruction,
+        crate::modules::escrow::service::PayoutCall,
+        crate::modules::escrow::service::SlotView,
         crate::modules::escrow::service::EscrowTransactionView,
         crate::modules::escrow::service::EscrowExplorerView,
         crate::modules::escrow::http::PrepareRequest,
         crate::modules::escrow::http::TransactionRequest,
+        crate::modules::escrow::http::PayoutRequest,
     ))
 )]
 pub struct ApiDoc;

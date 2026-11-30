@@ -46,8 +46,12 @@ and which email sender is in use.
 
 The integration suites write into `DATABASE_URL`, which makes a development
 database a poor place to judge the interface. `scripts/seed-demo.sh` replaces
-that noise with two organizations, four projects and a handful of Strydes in
-different states.
+that noise with two organizations, four projects and five funded-ready Strydes.
+
+The Strydes are seeded as **drafts with a prepared escrow task**, because a
+reward has to be locked before work is offered. Open one and fund it to demo the
+real flow; a seeded Stryde that was not funded could not honestly appear on the
+discovery board.
 
 ```bash
 set -a; . ./.env; set +a
@@ -61,7 +65,8 @@ It refuses to reset anything that is not local. The accounts are
 
 Run the API with `RATE_LIMIT_ENABLED=false` while seeding repeatedly: the
 sign-in class allows ten attempts per fifteen minutes, which is correct for a
-deployment and inconvenient for a script.
+deployment and inconvenient for a script. The script waits and retries before
+giving up.
 
 ## Environment
 

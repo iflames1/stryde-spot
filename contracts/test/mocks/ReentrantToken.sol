@@ -4,17 +4,18 @@ pragma solidity 0.8.28;
 import {MockERC20} from "./MockERC20.sol";
 import {StrydeEscrow} from "../../src/StrydeEscrow.sol";
 
-/// @notice A token that calls back into the escrow during the settlement
-/// transfer, to prove the reentrancy guard holds.
+/// @notice A token that calls back into the escrow during the payout transfer,
+/// to prove the reentrancy guard holds.
 contract ReentrantToken is MockERC20 {
     StrydeEscrow public escrow;
     bytes32 public attackTask;
+    uint32 public attackSlot;
     bytes32 public attackHash;
     bool public armed;
 
-    function arm(StrydeEscrow escrow_, bytes32 taskId, bytes32 evidenceHash) external {
-        escrow = escrow_;
+    function arm(bytes32 taskId, uint32 slot, bytes32 evidenceHash) external {
         attackTask = taskId;
+        attackSlot = slot;
         attackHash = evidenceHash;
         armed = true;
     }
@@ -23,7 +24,7 @@ contract ReentrantToken is MockERC20 {
         if (armed) {
             armed = false;
             // The inner call must revert; the outer call then propagates it.
-            escrow.settle(attackTask, attackHash);
+            escrow.paySlot(attackTask, attackSlot, to, attackHash);
         }
 
         return super.transfer(to, amount);

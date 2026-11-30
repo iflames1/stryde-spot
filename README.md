@@ -3,28 +3,31 @@
 **Where opportunities get discovered, funded and completed.**
 
 StrydeSpot is a platform where organizations publish paid work (**Strydes**),
-contributors find and deliver it, and reviewers decide whether it is done. The
-reward is committed before work starts and released when the work is approved.
+contributors find and deliver it, and the reward is released per delivered
+place. The money is locked **before** the work is offered.
 
 ## Two journeys, one product
 
-**Organizations** create a project, publish a Stryde with clear requirements and
-a reward, review applications, assign a contributor, and approve the delivered
-work.
+**Organizations** create a project, post a Stryde with a reward for each place,
+fund it, and approve the submissions they accept.
 
-**Contributors** browse opportunities, apply, track the application, deliver work
-with evidence for each requirement, and get paid on approval.
+**Contributors** browse open Strydes, submit work with evidence for every
+requirement, and are paid to their linked wallet when a submission is accepted.
 
 Neither side needs to understand the payment rail to use the product. Amounts are
 shown in dollars; settlement detail appears only when a payment is authorized.
 
 ## How payment works
 
-The reward is held by `StrydeEscrow` on QDay Aevum Testnet and released to the
-contributor when the organization approves the work. The contract is
-authoritative for balances. The API verifies every transaction — receipt, event,
-sender, amount and contract state — before it records a payment; the browser
-never decides that a payment happened.
+Posting a Stryde locks `reward × places` in `StrydeEscrow` on QDay Aevum
+Testnet. Each place is paid once, to the wallet that delivered the submission it
+was approved for. The contract is authoritative for balances. The API verifies
+every transaction — receipt, event, sender, amount and contract state — before it
+records a payment; the browser never decides that a payment happened.
+
+The platform wallet can settle an **automatic-review** Stryde, and only because
+the funder opted in when funding it. It cannot touch a manual-review task, cannot
+refund, and cannot change an amount.
 
 > **QDay Aevum Builder Challenge submission** — one complete stablecoin payment
 > flow on QDay Aevum Testnet, built on the existing StrydeSpot product rather
@@ -39,17 +42,16 @@ never decides that a payment happened.
 
 ## The flow
 
-1. An organization creates a Stryde with a dollar reward.
-2. It funds the Stryde. The tokens move into `StrydeEscrow` and are locked.
-3. A contributor is chosen in StrydeSpot and assigned in the contract.
-4. The contributor delivers work and anchors the revision's **evidence hash**.
-5. The organization **approves and pays in one action**; the contract releases
-   the reward.
-6. The Stryde becomes **Completed** only after the settlement is verified.
-
-A change request produces a new revision, which re-anchors the commitment; the
-settlement names the commitment it pays for, so a superseded revision can never
-be paid.
+1. An organization posts a Stryde: `places`, `reward per place`, review mode,
+   and the conditions that must be met.
+2. It funds it in the same step. The tokens move into `StrydeEscrow` and the
+   Stryde opens to submissions.
+3. Contributors submit work with evidence for every requirement — and with a
+   payout wallet already linked.
+4. **Manual review:** the organization approves a submission, which allocates a
+   place and pays it. **Automatic review:** the first submission whose checks
+   pass is paid by the platform wallet.
+5. The Stryde becomes **Completed** when every place is paid.
 
 ```mermaid
 sequenceDiagram
@@ -58,19 +60,20 @@ sequenceDiagram
     participant Contract as StrydeEscrow (Aevum 44005)
     participant Contributor
 
-    Org->>App: create Stryde (reward in dollars)
-    Org->>Contract: fundTask(taskId, amount)
+    Org->>App: post Stryde (places, reward, conditions)
+    Org->>Contract: fundTask(taskId, reward, places, operatorMayPay)
     Contract-->>App: TaskFunded (receipt verified)
-    Org->>App: choose contributor
-    Org->>Contract: assignContributor(taskId, contributor)
-    Contract-->>App: ContributorAssigned (receipt verified)
-    Contributor->>Contract: submitEvidence(taskId, evidenceHash)
-    Contract-->>App: EvidenceSubmitted (hash matched to submission)
-    Org->>App: approve submission
-    Org->>Contract: settle(taskId, evidenceHash)
-    Contract-->>Contributor: tokens
-    Contract-->>App: TaskSettled (receipt + getTask verified)
-    App-->>Org: Stryde Completed
+    App-->>Org: Stryde open
+    Contributor->>App: submit work + evidence
+    alt manual review
+        Org->>App: approve
+        App-->>Org: paySlot(taskId, slot, contributor, evidence)
+    else automatic review
+        App->>Contract: paySlot(...) with the operator key
+    end
+    Contract-->>Contributor: reward
+    Contract-->>App: SlotPaid (receipt + getTask verified)
+    App-->>Org: place paid / Stryde completed
 ```
 
 ## Why this is a real payment flow
@@ -80,11 +83,12 @@ sequenceDiagram
 - **Evidence is committed, not described.** With delivery, the contributor signs
   a hash derived from that exact revision and its evidence. Settlement names that
   hash, so payment cannot be redirected to a revision nobody approved.
-- **The funder cannot take the money back after evidence exists.** A refund is
-  allowed before assignment, or after a timeout on an assigned task with no
-  evidence. Evidence closes that path.
-- **The app cannot pay itself.** There is no platform key and no custodial
-  wallet. The organization signs its own transactions.
+- **The funder cannot take the money back after a place is paid**, and the API
+  refuses cancellation while a submission is awaiting a decision. A refund
+  returns every unpaid place.
+- **The platform cannot pay itself.** A manual-review Stryde forbids the
+  operator on-chain; an automatic one lets it release the fixed amount per
+  place, and nothing else.
 - **Lost responses are recoverable.** Every confirmation is idempotent and a
   reconcile endpoint replays on-chain events into the database.
 
@@ -182,7 +186,8 @@ set -a; . ./.env; set +a
 | `GET /ready` | Readiness (database + cache) |
 | `GET /api/v1/chains` | The settlement network |
 | `GET /api/v1/escrow/config` | Escrow contract, token and decimals |
-| `GET /api/v1/strydes/{id}/escrow` | Escrow state and transaction history |
+| `GET /api/v1/strydes/{id}/escrow` | Escrow state, places and transaction history |
+| `GET /api/v1/strydes/{id}/events` | Live change stream (server-sent events) |
 | `GET /api/v1/openapi.json` | Generated OpenAPI 3.1 document |
 | `GET /docs` | Interactive reference (development only) |
 
@@ -192,8 +197,8 @@ at the free ports.
 
 ## Deploy the escrow contract
 
-The token and the refund delay are fixed at deployment, so the terms cannot
-change after money is locked. There is no owner, no admin and no upgrade path:
+The token and the operator are fixed at deployment, so the terms cannot change
+after money is locked. The contract has no owner, no admin and no upgrade path;
 the deployer has no role afterwards. The deployer needs tQDAY for gas, not
 tokens.
 
@@ -203,29 +208,29 @@ forge install foundry-rs/forge-std --no-git   # first time only
 
 forge test
 
-# 1. Import the deployer key into an encrypted keystore.
-cast wallet import aevum-deployer --interactive
-
-# 2. Check the network and the wallet before spending gas.
+# 1. Check the network and the wallet before spending gas.
 ./script/preflight.sh <deployer-address>
 
-# 3. Deploy.
-REFUND_DELAY_SECONDS=1209600 \
+# 2. Deploy. The key comes from PRIVATE_KEY_EVM (operator defaults to deployer).
+set -a; . ../.env; set +a
 forge script script/Deploy.s.sol:Deploy \
-  --rpc-url https://rpc-test.qday.info \
-  --account aevum-deployer \
-  --broadcast
+  --rpc-url "$ESCROW_RPC_URL" \
+  --broadcast --silent
 ```
 
 Then set the printed address in the API environment and restart it:
 
 ```dotenv
 ESCROW_CONTRACT_ADDRESS=0x...
+ESCROW_OPERATOR_PRIVATE_KEY=0x...   # aliases PRIVATE_KEY_EVM; worker only
+ESCROW_AUTOPAY_ENABLED=true
 ```
 
 `cargo run -- check-config` should report
 `escrow: configured (chain 44005)`, and
 `curl localhost:8080/api/v1/escrow/config` should return `"enabled": true`.
+The same response names the operator address, so a misconfigured key is visible
+before a payout is attempted.
 
 > **The build targets Shanghai.** QDay Aevum supports `PUSH0` but not Cancun's
 > `MCOPY`. A default 0.8.28 build deploys fine and then reverts with
@@ -272,10 +277,11 @@ idempotency and state merges are exercised without depending on a public node.
 
 ## Scope and limitations
 
-- Escrow supports **one contributor per Stryde** (`capacity = 1`). Multi-slot
-  escrow is deliberately out of scope for the challenge.
-- Refunds are pre-assignment, or post-assignment after the contract's delay with
-  **no evidence**. There is no dispute system.
+- Escrow supports up to **32 places** per Stryde, each paid independently.
+- A reward is mandatory; unpaid, native and fiat Strydes are not part of the
+  product.
+- A refund returns every unpaid place and is refused once one has been paid.
+  There is no dispute system.
 - The contract is deployed per environment, not upgradeable, with no owner and no
   rescue function.
 - Media uploads in submissions are disabled; the body is Markdown and evidence

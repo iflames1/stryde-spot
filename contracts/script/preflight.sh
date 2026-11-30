@@ -75,9 +75,12 @@ else
     pass "wallet holds $((TOKEN_BALANCE / 1000000)).$((TOKEN_BALANCE % 1000000 / 100000)) tUSD8"
 fi
 
+# The operator is the wallet that may settle automatic Strydes. It defaults to
+# the deployer; a separate one is the better production shape, so name it here.
+echo "  . operator defaults to the deployer ($WALLET); set OPERATOR_ADDRESS to split them."
+
 echo
 echo "Ready. Deploy with:"
 echo "  forge script script/Deploy.s.sol:Deploy \\"
 echo "    --rpc-url $RPC \\"
-echo "    --account <keystore-name> \\"
-echo "    --broadcast"
+echo "    --non-interactive --broadcast --silent"

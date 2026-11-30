@@ -1,18 +1,13 @@
 export * from "./client"
 export * from "./types"
 export { escrow } from "./escrow"
-export {
-    strydes,
-    applications,
-    myWork,
-    submissions,
-    connections,
-    verification,
-} from "./strydes"
+export { strydes, submissions, connections, verification } from "./strydes"
 export type {
     StrydeSearch,
     CreateStrydeInput,
     UpdateStrydeInput,
+    CreatedStryde,
+    CancelResult,
     EvidenceInput,
     SubmitWorkInput,
     ReviewInput,

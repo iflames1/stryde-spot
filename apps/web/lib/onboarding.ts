@@ -16,7 +16,7 @@
 
 import { useSyncExternalStore } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { applications, myWork } from "@/lib/api"
+import { dashboard } from "@/lib/api"
 import { useMyOrganizations } from "@/lib/queries/organizations"
 import { useAuthToken, useIsSignedIn } from "@/stores/auth-store"
 
@@ -115,24 +115,19 @@ export function useAccountActivity() {
 
     const organizations = useMyOrganizations()
 
-    const applied = useQuery({
-        queryKey: ["applications", "mine"],
-        queryFn: () => applications.mine(token ?? ""),
-        enabled,
-    })
-
+    // Delivery is the only measure of "has started": applications and claims are
+    // gone, and a submission is a fact about this account either way.
     const work = useQuery({
-        queryKey: ["work", "mine"],
-        queryFn: () => myWork(token ?? ""),
+        queryKey: ["dashboard", token],
+        queryFn: () => dashboard.overview(token ?? ""),
         enabled,
     })
 
-    const isPending =
-        organizations.isPending || applied.isPending || work.isPending
+    const isPending = organizations.isPending || work.isPending
 
     const organizationCount = organizations.data?.length ?? 0
-    const applicationCount = applied.data?.data.length ?? 0
-    const workCount = work.data?.data.length ?? 0
+    const workCount = work.data?.submissions.total ?? 0
+    const applicationCount = work.data?.submissions.open ?? 0
 
     return {
         isPending,

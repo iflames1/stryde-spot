@@ -2,12 +2,7 @@
 //!
 //! The resource carries the ownership facts the policy needs, resolved by the
 //! caller from the row it just read — inside the transaction, so a concurrent
-//! reassignment cannot be raced past the check.
-//!
-//! The Stryde view holds derived flags (`editable`, `claimable`) rather than the
-//! status enum, because those flags *are* the rules, and the transition table
-//! that defines them lives in the Strydes module. Duplicating the status rules
-//! here would mean two places could disagree about whether work is claimable.
+//! change cannot be raced past the check.
 
 use uuid::Uuid;
 
@@ -48,9 +43,6 @@ impl Resource {
     }
 
     /// The organization accountable for this resource, when there is one.
-    ///
-    /// Every ownership decision walks to this, which is why it is one function
-    /// rather than a match at each call site.
     pub fn organization_id(&self) -> Option<Uuid> {
         match self {
             Resource::Organization { id } => Some(*id),
@@ -79,36 +71,26 @@ pub struct StrydeView {
     /// The user who created it. An owner keeps access to their own draft even
     /// after leaving the organization, so that work is not orphaned.
     pub created_by: Uuid,
-    pub assignee_user_id: Option<Uuid>,
     pub visibility: Visibility,
     /// Whether the work has been published.
     ///
-    /// Distinct from `visibility`, and the distinction is the point: visibility
-    /// decides whether a Stryde appears in a *listing*, while publication decides
-    /// whether it may be *read at all*. A draft is private; an unlisted Stryde is
-    /// reachable by anyone holding the link, which is what "unlisted" means.
+    /// Distinct from `visibility`: visibility decides whether a Stryde appears
+    /// in a listing, while publication decides whether it may be read at all.
+    /// A draft is private; an unlisted Stryde is reachable by link.
     pub published: bool,
-    /// True while the definition may still be edited.
+    /// True while the definition may still be edited. Only a draft.
     pub editable: bool,
-    /// True while a contributor may take the work on themselves. False in
-    /// approval-required and invited modes, where intent has to be reviewed.
-    pub claimable: bool,
-    /// True while a contributor may express interest. Wider than `claimable`:
-    /// every published Stryde accepts applications, only an open one accepts a
-    /// claim.
-    pub applicable: bool,
-    /// True once a reward is owed. Gates `PaymentRelease`.
-    pub reward_owed: bool,
+    /// True while contributors may submit work.
+    pub accepts_submissions: bool,
+    /// Whether the acting user has delivered work here. Lets a contributor read
+    /// their own submission without granting them review authority.
+    pub viewer_is_contributor: bool,
 }
 
 impl StrydeView {
     /// Whether this appears in a public listing.
     pub fn is_listed(&self) -> bool {
         matches!(self.visibility, Visibility::Public)
-    }
-
-    pub fn is_assigned_to(&self, user_id: Uuid) -> bool {
-        self.assignee_user_id == Some(user_id)
     }
 }
 
@@ -122,13 +104,11 @@ mod tests {
             project_id: Uuid::now_v7(),
             organization_id: Uuid::now_v7(),
             created_by: Uuid::now_v7(),
-            assignee_user_id: None,
             visibility: Visibility::Public,
             published: false,
             editable: true,
-            claimable: false,
-            applicable: false,
-            reward_owed: false,
+            accepts_submissions: false,
+            viewer_is_contributor: false,
         }
     }
 
@@ -169,31 +149,6 @@ mod tests {
     }
 
     #[test]
-    fn a_stryde_can_be_applicable_without_being_claimable() {
-        let mut stryde = a_stryde();
-        stryde.claimable = false;
-        stryde.applicable = true;
-
-        assert!(
-            !stryde.claimable,
-            "approval-required work is not self-claimable"
-        );
-        assert!(stryde.applicable, "but it still accepts applications");
-    }
-
-    #[test]
-    fn an_assignment_is_recognised_by_user() {
-        let assignee = Uuid::now_v7();
-        let stryde = StrydeView {
-            assignee_user_id: Some(assignee),
-            ..a_stryde()
-        };
-
-        assert!(stryde.is_assigned_to(assignee));
-        assert!(!stryde.is_assigned_to(Uuid::now_v7()));
-    }
-
-    #[test]
     fn listing_and_publication_are_different_questions() {
         let mut stryde = a_stryde();
         assert!(stryde.is_listed());
@@ -204,7 +159,6 @@ mod tests {
             "unlisted work does not appear in a listing"
         );
 
-        // But an unlisted Stryde that is published is still readable by link.
         stryde.published = true;
         assert!(stryde.published);
     }

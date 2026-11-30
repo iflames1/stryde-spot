@@ -9,22 +9,7 @@
  */
 
 export type StrydeStatus =
-    | "draft"
-    | "pending_funding"
-    | "open"
-    | "paused"
-    | "assigned"
-    | "in_progress"
-    | "submitted"
-    | "validating"
-    | "changes_requested"
-    | "approved"
-    | "rejected"
-    | "payment_pending"
-    | "completed"
-    | "cancelled"
-    | "expired"
-    | "disputed"
+    "draft" | "open" | "paused" | "completed" | "cancelled"
 
 export type StrydeKind =
     | "task"
@@ -39,10 +24,8 @@ export type StrydeKind =
 
 export type RewardAsset = "none" | "native" | "erc20" | "fiat"
 export type Visibility = "public" | "unlisted"
-export type ApplicationMode = "open" | "approval_required" | "invited"
-export type ApplicationStatus =
-    "pending" | "accepted" | "rejected" | "withdrawn"
-export type AssignmentStatus = "active" | "completed" | "abandoned"
+/** How a delivered submission is decided. */
+export type ReviewMode = "manual" | "automatic"
 export type OrgRole = "owner" | "admin" | "member"
 export type PlatformRole = "user" | "admin"
 export type VerificationProvider =
@@ -50,31 +33,7 @@ export type VerificationProvider =
 export type RequirementMode = "automatic" | "manual" | "hybrid"
 
 /** What a client may ask a Stryde to do. */
-export type Trigger =
-    | "publish"
-    | "cancel"
-    | "assign"
-    | "claim"
-    | "unassign"
-    | "pause"
-    | "resume"
-    | "start"
-    | "submit"
-    | "begin_validation"
-    | "request_changes"
-    | "approve"
-    | "reject"
-    | "resubmit"
-    | "relist"
-    | "expire"
-    | "raise_dispute"
-    | "resolve_for_contributor"
-    | "resolve_against"
-    | "reopen"
-    | "release_payment"
-    | "confirm_funding"
-    | "complete"
-    | "fail_settlement"
+export type Trigger = "publish" | "pause" | "resume" | "cancel" | "complete"
 
 export type RewardView = {
     asset: RewardAsset
@@ -84,15 +43,20 @@ export type RewardView = {
     token_address: string | null
     currency: string | null
     display: string | null
+    /** Every place together, e.g. `$1,500`. */
+    total_display: string | null
 }
 
 export type ViewerState = {
     can_edit: boolean
     can_publish: boolean
-    is_assignee: boolean
-    has_applied: boolean
-    /** Whether this viewer may decide the work delivered against this Stryde. */
+    can_pause: boolean
     can_review: boolean
+    can_cancel: boolean
+    is_contributor: boolean
+    has_live_submission: boolean
+    signed_in: boolean
+    has_payout_wallet: boolean
 }
 
 export type StrydeView = {
@@ -111,15 +75,16 @@ export type StrydeView = {
     kind: StrydeKind
     status: StrydeStatus
     visibility: Visibility
-    application_mode: ApplicationMode
+    review_mode: ReviewMode
     capacity: number
+    slots_filled: number
+    slots_remaining: number
     reward: RewardView
     deadline_at: string | null
     published_at: string | null
     completed_at: string | null
     version: number
     created_at: string
-    slots_remaining: number
     viewer: ViewerState
     available_triggers: Trigger[]
 }
@@ -136,11 +101,11 @@ export type StrydeSummary = {
     summary: string | null
     kind: StrydeKind
     status: StrydeStatus
-    application_mode: ApplicationMode
+    review_mode: ReviewMode
+    capacity: number
     reward: RewardView
     deadline_at: string | null
     published_at: string | null
-    slots_remaining: number
 }
 
 export type Page = {
@@ -268,33 +233,6 @@ export type ProjectView = {
     created_at: string
 }
 
-export type ApplicationView = {
-    id: string
-    stryde_id: string
-    applicant_user_id: string
-    applicant_handle: string
-    applicant_display_name: string
-    applicant_avatar_url: string | null
-    message: string | null
-    status: ApplicationStatus
-    decision_note: string | null
-    created_at: string
-    decided_at: string | null
-}
-
-export type HeldWork = {
-    stryde_id: string
-    /** The short public path. `/strydes/{path}` is the only address it has. */
-    path: string
-    title: string
-    project_slug: string
-    organization_name: string
-    status: StrydeStatus
-    assignment_status: AssignmentStatus
-    reward_display: string | null
-    created_at: string
-}
-
 export type SessionResponse = {
     access_token: string
     expires_at: string
@@ -328,9 +266,9 @@ export type ProblemDetails = {
 // ─── Delivery and review ──────────────────────────────────────────────────────
 
 export type SubmissionStatus =
-    "submitted" | "changes_requested" | "approved" | "rejected" | "superseded"
+    "submitted" | "verified" | "approved" | "rejected" | "superseded"
 
-export type ReviewDecision = "approved" | "rejected" | "changes_requested"
+export type ReviewDecision = "approved" | "rejected"
 
 /**
  * What shape a piece of evidence is.
@@ -367,11 +305,12 @@ export type SubmissionView = {
     id: string
     stryde_id: string
     revision: number
-    submitted_by: string
-    submitted_by_handle: string | null
+    contributor_user_id: string
+    contributor_handle: string | null
     summary: string
     content: string | null
     status: SubmissionStatus
+    slot_index: number | null
     created_at: string
     evidence: EvidenceView[]
     review: ReviewView | null
@@ -501,16 +440,9 @@ export type PreviewedCondition = {
 
 // ─── Escrow ───────────────────────────────────────────────────────────────────
 
-export type EscrowState =
-    | "awaiting_funding"
-    | "funded"
-    | "assigned"
-    | "evidence_submitted"
-    | "settled"
-    | "refunded"
+export type EscrowState = "awaiting_funding" | "funded" | "settled" | "refunded"
 
-export type EscrowTransactionKind =
-    "fund" | "assign" | "evidence" | "settle" | "refund"
+export type EscrowTransactionKind = "fund" | "payout" | "refund"
 
 /** What the escrow rail is, and whether it is available on this deployment. */
 export type EscrowConfig = {
@@ -522,37 +454,14 @@ export type EscrowConfig = {
     token_address: string
     token_symbol: string
     token_decimals: number
-    refund_delay_seconds: number
     confirmations: number
+    /** The wallet that settles automatic Strydes, when one is configured. */
+    operator_address: string | null
 }
 
 export type EscrowActions = {
-    can_fund: boolean
-    can_confirm_funding: boolean
-    can_confirm_assignment: boolean
-    can_confirm_evidence: boolean
-    /** Approve the submitted revision and release its reward in one action. */
-    can_approve_and_pay: boolean
-    can_settle: boolean
     can_refund: boolean
     can_reconcile: boolean
-}
-
-export type EscrowAssignee = {
-    user_id: string
-    handle: string
-    display_name: string
-    wallet_address: string | null
-    wallet_short: string | null
-}
-
-export type EscrowPendingSubmission = {
-    id: string
-    revision: number
-    status: SubmissionStatus
-    /** The exact bytes32 the contributor must anchor on-chain. */
-    evidence_hash: string
-    created_at: string
 }
 
 export type EscrowTransaction = {
@@ -567,7 +476,14 @@ export type EscrowExplorer = {
     contract_url: string | null
     token_url: string | null
     funder_url: string | null
-    contributor_url: string | null
+}
+
+export type EscrowSlot = {
+    slot_index: number
+    contributor_address: string
+    state: "reserved" | "paid"
+    tx_hash: string | null
+    paid_at: string | null
 }
 
 export type EscrowView = {
@@ -578,33 +494,27 @@ export type EscrowView = {
     token_address: string
     token_symbol: string
     token_decimals: number
-    /** Smallest unit, as a decimal string. */
-    amount: string
-    amount_display: string
+    amount_per_slot: string
+    amount_per_slot_display: string
+    total_display: string
+    slots: number
+    paid_slots: number
+    slots_filled: number
+    operator_may_pay: boolean
     state: EscrowState
     funder_address: string
-    contributor_address: string | null
-    evidence_hash: string | null
-    submission_id: string | null
     funded_at: string | null
-    assigned_at: string | null
-    evidence_at: string | null
     last_synced_at: string | null
-    transactions: EscrowTransaction[]
+    slots_paid: EscrowSlot[]
     actions: EscrowActions
-    assignee: EscrowAssignee | null
-    pending_submission: EscrowPendingSubmission | null
-    /** The commitment a settlement must name. Null unless paying is possible. */
-    settlement_evidence_hash: string | null
-    /** The revision a settlement would pay for. */
-    settlement_submission_id: string | null
+    transactions: EscrowTransaction[]
     explorer: EscrowExplorer
 }
 
 export type EscrowViewer = {
     is_organization_admin: boolean
     is_contributor: boolean
-    can_settle_reward: boolean
+    has_payout_wallet: boolean
 }
 
 export type EscrowResponse = {
@@ -615,15 +525,36 @@ export type EscrowResponse = {
     viewer: EscrowViewer
 }
 
+/** The transaction that pays one place. */
+export type PayoutInstruction = {
+    stryde_id: string
+    submission_id: string
+    slot_index: number
+    amount_display: string
+    contract_address: string
+    chain_id: number
+    call: {
+        function: string
+        task_key: string
+        slot_index: number
+        contributor: string
+        evidence_hash: string
+    }
+}
+
 // ─── Dashboard ────────────────────────────────────────────────────────────────
 
-/** One application, as the overview shows it. */
-export type DashboardApplication = {
+export type DashboardSubmission = {
     id: string
+    revision: number
+    stryde_id: string
     stryde_path: string
     title: string
     organization_name: string
-    status: ApplicationStatus
+    status: SubmissionStatus
+    reward_display: string | null
+    slots_filled: number
+    capacity: number
     created_at: string
 }
 
@@ -639,7 +570,7 @@ export type DashboardReview = {
     submitted_at: string
 }
 
-/** A settlement fact about the caller's own work. */
+/** A payout fact about the caller's own work. */
 export type DashboardEarning = {
     stryde_id: string
     stryde_path: string
@@ -664,30 +595,19 @@ export type DashboardActivity = {
     created_at: string
 }
 
-/**
- * Everything the signed-in home shows.
- *
- * Derived server-side from the same facts the rest of the product writes, so
- * the counts and the rows beside them cannot disagree.
- */
+/** Everything the signed-in home shows. */
 export type Dashboard = {
-    applications: {
+    submissions: {
         total: number
-        awaiting_decision: number
-        recent: DashboardApplication[]
-    }
-    assignments: {
-        active: number
-        /** Held work whose latest submission is waiting on a decision. */
-        awaiting_review: number
-        recent: HeldWork[]
+        open: number
+        approved: number
+        recent: DashboardSubmission[]
     }
     reviews: {
         pending: number
         recent: DashboardReview[]
     }
     earnings: {
-        /** Minor units, as a decimal string. Never parse the display form. */
         paid_amount: string
         paid_display: string
         pending_amount: string
