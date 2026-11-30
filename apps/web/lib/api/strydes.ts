@@ -50,7 +50,6 @@ export type CreateStrydeInput = {
     description?: string
     kind: string
     visibility?: string
-    review_mode: ReviewMode
     capacity: number
     /** The reward for one place, as a whole number in the smallest unit. */
     reward_amount: string

@@ -345,7 +345,7 @@ impl Fixture {
         SubmissionService::new(self.pool.clone(), Arc::new(SystemClock))
     }
 
-    async fn create_stryde(&self, capacity: i32, review_mode: ReviewMode) -> Uuid {
+    async fn create_stryde(&self, capacity: i32, _review_mode: ReviewMode) -> Uuid {
         let strydes = self.strydes();
 
         let draft = strydes
@@ -358,7 +358,6 @@ impl Fixture {
                     description: None,
                     kind: StrydeKind::Task,
                     visibility: Visibility::Public,
-                    review_mode,
                     capacity,
                     reward_amount: AMOUNT.to_string(),
                     reward_chain_id: Some(CHAIN as i64),

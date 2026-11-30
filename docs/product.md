@@ -42,8 +42,10 @@ It has:
 - **A reward** — optional. Amounts are stored as integers in the smallest unit;
   the interface presents them as dollars.
 - **Places** — how many contributors are paid (1–32).
-- **A review mode** — `manual` (the organization decides every submission) or
-  `automatic` (the first submission whose checks pass is paid).
+- **A decision that follows from its conditions.** If any required condition is
+  manual, the organization decides every submission. If all of them are automatic,
+  the first submission whose checks pass is paid. It is derived, never chosen, so
+  it cannot disagree with the checks a contributor is shown.
 - **A reward per place**, mandatory and always settled in the escrowed stablecoin.
 - A deadline and a visibility.
 

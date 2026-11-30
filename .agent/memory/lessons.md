@@ -50,6 +50,14 @@
   `AppError::from(error)` with the original error instead.
 - SSE (`/strydes/{id}/events`) sends a fingerprint string; the client invalidates
   the `["stryde"]` and `["submissions", id]` queries. Keep the payload tiny.
+- **Review mode is derived, never chosen.** A required manual or hybrid condition
+  makes a Stryde manual; all-automatic required conditions make it automatic
+  (`derived_review_mode` in `strydes/service.rs`, the same rule as `decide` in
+  the verification engine). It is not in `CreateStrydeRequest`, and the create
+  form has no selector for it. It decides one thing outside the module: whether
+  `fundTask` lets the platform wallet settle the task.
+- The composer groups conditions as `manual`, `github`, `x`, in that order: manual
+  review is the floor, automatic checks are additions.
 - `PRIVATE_KEY_EVM` is a **private key**, not an address. Derive the address with
   `cast wallet address` before writing a `wallets` row (the column is 40 hex).
 - `forge script` cannot parse a `uint256` env var that lacks `0x`; read

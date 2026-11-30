@@ -35,7 +35,9 @@ import {
     type DraftCondition,
 } from "@/stores/stryde-form-store"
 
-const GROUP_ORDER = ["github", "x", "custom"] as const
+// Manual review first: it is the floor every Stryde has, and the automatic
+// checks are additions to it rather than a replacement.
+const GROUP_ORDER = ["manual", "github", "x"] as const
 
 let nextKey = 0
 function blankKey(): string {
@@ -119,11 +121,12 @@ export function VerificationComposer({
         <section className="space-y-5">
             <div className="space-y-1.5">
                 <h2 className="text-lg font-semibold tracking-[-0.01em]">
-                    How should submission to this Stryde be verified?
+                    How should submissions be checked?
                 </h2>
                 <p className="max-w-[65ch] text-sm text-muted-foreground">
-                    Anything StrydeSpot can check itself is checked when work is
-                    submitted. What it cannot check, you decide yourself.
+                    Every required condition has to be met before work counts as
+                    done. A manual condition is yours to decide; automatic ones
+                    run the moment somebody submits.
                 </p>
             </div>
 
@@ -143,8 +146,8 @@ export function VerificationComposer({
                         Nothing is checked yet
                     </p>
                     <p className="mx-auto mt-1 max-w-[46ch] text-sm text-muted-foreground">
-                        A Stryde needs at least one, so it is clear what
-                        finishing it means.
+                        Start with manual review, so somebody decides, then add
+                        automatic checks if they apply.
                     </p>
                 </div>
             ) : null}
@@ -165,12 +168,37 @@ export function VerificationComposer({
             ) : null}
 
             {!isPending && !error ? (
-                <Button type="button" variant="outline" onClick={openForNew}>
-                    <Plus aria-hidden className="size-4" />
-                    {conditions.length === 0
-                        ? "Add a condition"
-                        : "Add another condition"}
-                </Button>
+                <div className="flex flex-wrap items-center gap-3">
+                    <Button
+                        type="button"
+                        variant="outline"
+                        onClick={openForNew}
+                    >
+                        <Plus aria-hidden className="size-4" />
+                        {conditions.length === 0
+                            ? "Add a condition"
+                            : "Add another condition"}
+                    </Button>
+
+                    {conditions.length > 0 ? (
+                        <p className="text-xs text-muted-foreground">
+                            Add as many as you need. A manual condition sits
+                            alongside automatic ones rather than replacing them.
+                        </p>
+                    ) : null}
+                </div>
+            ) : null}
+
+            {/* Automatic-only is a consequential choice: the money leaves without
+                the creator reading the work. Saying so here is the moment they can
+                still add a manual condition. */}
+            {conditions.length > 0 &&
+            !conditions.some((condition) => condition.provider === "human") ? (
+                <p className="rounded-lg border border-tone-attention/40 bg-tone-attention/10 px-4 py-3 text-sm">
+                    With no manual condition, the first submission that passes
+                    every check is paid automatically. Add manual review if you
+                    want to look at the work first.
+                </p>
             ) : null}
 
             {conditions.length > 1 ? (
