@@ -3,14 +3,16 @@
 import { api, buildQuery, type Query } from "./client"
 import type {
     ActivityEntry,
-    ApplicationView,
     ConditionCatalog,
     PreviewedCondition,
     ConnectionProvider,
     ConnectionsResponse,
+    EscrowResponse,
     EvidenceKind,
+    PayoutInstruction,
     RequirementView,
     ReviewDecision,
+    ReviewMode,
     StrydePage,
     StrydeView,
     SubmissionPage,
@@ -23,7 +25,7 @@ export type StrydeSearch = {
     organization_id?: string
     kind?: string
     status?: string
-    application_mode?: string
+    review_mode?: ReviewMode
     has_reward?: boolean
     reward_asset?: string
     deadline_after?: string
@@ -48,15 +50,14 @@ export type CreateStrydeInput = {
     description?: string
     kind: string
     visibility?: string
-    application_mode?: string
-    capacity?: number
-    reward_asset?: string
-    reward_amount?: string
-    reward_chain_id?: number
-    reward_token_address?: string
-    reward_currency?: string
-    deadline_at?: string
-    /** How the conditions combine. Defaults to requiring all of them. */
+    review_mode: ReviewMode
+    capacity: number
+    /** The reward for one place, as a whole number in the smallest unit. */
+    reward_amount: string
+    reward_chain_id: number
+    reward_token_address: string
+    /** The wallet the organization funds from. Must be linked to the account. */
+    funder_address: string
     requirement_policy?: "all" | "any"
     requirements?: RequirementInput[]
 }
@@ -64,6 +65,18 @@ export type CreateStrydeInput = {
 export type UpdateStrydeInput = Partial<CreateStrydeInput> & {
     clear_deadline?: boolean
     requirements?: RequirementInput[]
+}
+
+/** A created Stryde and the escrow task that funds it. */
+export type CreatedStryde = {
+    stryde: StrydeView
+    escrow: EscrowResponse
+}
+
+export type CancelResult = {
+    stryde: StrydeView
+    /** Sign `refundTask` and confirm it when true. */
+    refund_required: boolean
 }
 
 export const strydes = {
@@ -98,17 +111,17 @@ export const strydes = {
         ),
 
     /**
-     * Create a draft against a project.
+     * Create a draft and prepare its escrow task.
      *
-     * The address is the organization and the project together, because a
-     * project's slug is unique only inside its organization.
+     * The response carries the task key and total the client signs for. The
+     * Stryde is not opened until that funding is confirmed.
      */
     create: (
         reference: { organization: string; project: string },
         input: CreateStrydeInput,
         token: string
     ) =>
-        api.post<StrydeView>(
+        api.post<CreatedStryde>(
             `/api/v1/organizations/${encodeURIComponent(reference.organization)}/projects/${encodeURIComponent(reference.project)}/strydes`,
             input,
             { token }
@@ -131,80 +144,21 @@ export const strydes = {
             { token }
         ),
 
-    apply: (id: string, message: string | undefined, token: string) =>
-        api.post<{ id: string; status: string; created_at: string }>(
-            `/api/v1/strydes/${id}/apply`,
-            { message },
+    /**
+     * Cancel. A funded Stryde answers `refund_required`, and the caller then
+     * signs a refund and confirms it through the escrow endpoint.
+     */
+    cancel: (id: string, version: number, token: string) =>
+        api.post<CancelResult>(
+            `/api/v1/strydes/${id}/cancel`,
+            { version },
             { token }
         ),
 
-    claim: (id: string, version: number, token: string, message?: string) =>
-        api.post<StrydeView>(
-            `/api/v1/strydes/${id}/claim`,
-            { version, message },
-            { token }
-        ),
-
-    start: (id: string, token: string) =>
-        api.post<StrydeView>(`/api/v1/strydes/${id}/start`, {}, { token }),
-
-    abandon: (id: string, token: string) =>
-        api.post<StrydeView>(`/api/v1/strydes/${id}/abandon`, {}, { token }),
-
-    /** Applications on a Stryde. Its owners only. */
-    applications: (id: string, token: string) =>
-        api.get<{ data: ApplicationView[]; page: unknown }>(
-            `/api/v1/strydes/${id}/applications`,
-            { token }
-        ),
+    /** Discard an unfunded draft. */
+    discard: (id: string, token: string) =>
+        api.delete<void>(`/api/v1/strydes/${id}`, { token }),
 }
-
-export const applications = {
-    accept: (applicationId: string, token: string, note?: string) =>
-        api.post<{ id: string; status: string }>(
-            `/api/v1/applications/${applicationId}/accept`,
-            { note },
-            { token }
-        ),
-
-    reject: (applicationId: string, token: string, note?: string) =>
-        api.post<{ id: string; status: string }>(
-            `/api/v1/applications/${applicationId}/reject`,
-            { note },
-            { token }
-        ),
-
-    withdraw: (applicationId: string, token: string) =>
-        api.post<void>(
-            `/api/v1/applications/${applicationId}/withdraw`,
-            {},
-            { token }
-        ),
-
-    mine: (token: string) =>
-        api.get<{ data: MyApplication[] }>("/api/v1/me/applications", {
-            token,
-        }),
-}
-
-/** One of the caller's own applications, with the work it refers to. */
-export type MyApplication = {
-    id: string
-    stryde_id: string
-    /** Null when the Stryde was removed. */
-    stryde_path: string | null
-    title: string | null
-    organization_name: string | null
-    reward_display: string | null
-    status: string
-    message: string | null
-    created_at: string
-}
-
-export const myWork = (token: string) =>
-    api.get<{ data: import("./types").HeldWork[] }>("/api/v1/me/work", {
-        token,
-    })
 
 // ─── Delivery and review ──────────────────────────────────────────────────────
 
@@ -227,20 +181,8 @@ export type ReviewInput = {
     comment?: string | null
 }
 
-/**
- * Delivering work, and deciding it.
- *
- * Not under `strydes` because the review path is addressed by submission rather
- * than by Stryde: a decision is about one revision, and the Stryde's status is a
- * consequence of it rather than the thing being changed.
- */
 export const submissions = {
-    /**
-     * Deliver work against a Stryde.
-     *
-     * The same call serves a first submission and a resubmission. Which one it is
-     * follows from the Stryde's status, so nothing here asks the caller to know.
-     */
+    /** Deliver work. A linked payout wallet is required. */
     submit: (strydeId: string, input: SubmitWorkInput, token: string) =>
         api.post<SubmissionView>(
             `/api/v1/strydes/${strydeId}/submissions`,
@@ -248,12 +190,7 @@ export const submissions = {
             { token }
         ),
 
-    /**
-     * Every revision delivered against a Stryde, newest first.
-     *
-     * Refused for anyone who is neither the contributor nor a reviewer, so the
-     * caller has to have decided to show this before asking.
-     */
+    /** Every submission the viewer may read. */
     list: (
         strydeId: string,
         options?: {
@@ -269,38 +206,32 @@ export const submissions = {
             options
         ),
 
-    /** Record a decision on one revision. */
-    review: (submissionId: string, input: ReviewInput, token: string) =>
+    /**
+     * Approve a submission. The response names the exact `paySlot` call to
+     * sign; the place is paid when that transaction is confirmed.
+     */
+    approve: (submissionId: string, token: string) =>
+        api.post<PayoutInstruction>(
+            `/api/v1/submissions/${submissionId}/approve`,
+            {},
+            { token }
+        ),
+
+    /** Decline a submission. The reason is required. */
+    reject: (submissionId: string, comment: string, token: string) =>
         api.post<SubmissionView>(
-            `/api/v1/submissions/${submissionId}/review`,
-            input,
+            `/api/v1/submissions/${submissionId}/reject`,
+            { decision: "rejected", comment },
             { token }
         ),
 }
 
 // ─── Connected accounts ───────────────────────────────────────────────────────
 
-/**
- * Accounts connected for verification.
- *
- * Not under `auth`, and that separation is the point: `auth.identities` are ways
- * of signing in, these are permissions to read. A person may have one without the
- * other, and revoking one must not revoke the other.
- */
 export const connections = {
     list: (token: string) =>
         api.get<ConnectionsResponse>("/api/v1/me/connections", { token }),
 
-    /**
-     * Begin connecting an account.
-     *
-     * Returns where to send the browser rather than redirecting, so the caller can
-     * open a popup and keep the reader where they were.
-     *
-     * `scopes` requests permissions beyond the defaults, which is how a Stryde
-     * that needs to read a private repository asks for exactly that and nothing
-     * more.
-     */
     start: (provider: ConnectionProvider, token: string, scopes?: string[]) =>
         api.post<{ authorize_url: string; state: string }>(
             `/api/v1/me/connections/${provider}/start${buildQuery({
@@ -317,25 +248,9 @@ export const connections = {
 // ─── Verification ─────────────────────────────────────────────────────────────
 
 export const verification = {
-    /**
-     * Every condition a creator can configure.
-     *
-     * Public, because a contributor deciding whether to take work on needs to
-     * understand what will be asked of them and that should not need an account.
-     * Fetched rather than hard-coded: the catalog is the same table creation
-     * validates against, so the form can only offer what can be checked.
-     */
     conditions: (options?: { signal?: AbortSignal }) =>
         api.get<ConditionCatalog>("/api/v1/verification/conditions", options),
 
-    /**
-     * What the conditions being configured will ask a contributor.
-     *
-     * The API's own wording, so the creator reads the sentence the contributor
-     * will read rather than a paraphrase kept in step by hand. It validates at
-     * the same time, so a condition that cannot be stored is reported while it is
-     * being written.
-     */
     preview: (
         conditions: {
             provider: string
@@ -350,13 +265,6 @@ export const verification = {
             }
         ),
 
-    /**
-     * Run a submission's checks again.
-     *
-     * For a condition that was `inconclusive` because a provider was briefly
-     * unavailable. A failed condition is not re-run into a pass: the work itself
-     * has to change, which means a new revision.
-     */
     reverify: (submissionId: string, token: string) =>
         api.post<SubmissionView>(
             `/api/v1/submissions/${submissionId}/verify`,

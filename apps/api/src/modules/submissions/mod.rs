@@ -39,12 +39,14 @@ pub struct SubmissionView {
     pub id: Uuid,
     pub stryde_id: Uuid,
     pub revision: i32,
-    pub submitted_by: Uuid,
+    pub contributor_user_id: Uuid,
     /// The contributor's handle, so the history reads without a second request.
-    pub submitted_by_handle: Option<String>,
+    pub contributor_handle: Option<String>,
     pub summary: String,
     pub content: Option<String>,
     pub status: SubmissionStatus,
+    /// The place this submission was paid from, once approved.
+    pub slot_index: Option<i32>,
     pub created_at: DateTime<Utc>,
     pub evidence: Vec<EvidenceView>,
     /// The decision on this revision, once there is one.

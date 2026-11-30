@@ -15,7 +15,7 @@ export type DiscoveryFilters = {
     q: string
     kind: string
     status: string
-    applicationMode: string
+    reviewMode: string
     hasReward: boolean
     sort: "newest" | "deadline"
 }
@@ -31,7 +31,7 @@ export const EMPTY_FILTERS: DiscoveryFilters = {
     q: "",
     kind: "",
     status: "open",
-    applicationMode: "",
+    reviewMode: "",
     hasReward: false,
     sort: "newest",
 }
@@ -65,7 +65,7 @@ export function hasActiveFilters(filters: DiscoveryFilters): boolean {
         filters.q !== "" ||
         filters.kind !== "" ||
         filters.status !== EMPTY_FILTERS.status ||
-        filters.applicationMode !== "" ||
+        filters.reviewMode !== "" ||
         filters.hasReward ||
         filters.sort !== EMPTY_FILTERS.sort
     )

@@ -121,7 +121,7 @@ export function WalletSignIn({
             setIntent(false)
             setOpen(false)
             toast.success("Signed in with your wallet.")
-            router.push("/me")
+            router.push("/dashboard")
         } catch (error) {
             // Let the same wallet be tried again without reconnecting it.
             attempted.current = null

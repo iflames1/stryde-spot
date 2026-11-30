@@ -29,7 +29,7 @@ export function SignInForm() {
     const [password, setPassword] = useState("")
     const [error, setError] = useState<string | null>(null)
 
-    const returnTo = params.get("from") ?? "/me"
+    const returnTo = params.get("from") ?? "/dashboard"
 
     const signIn = useMutation({
         mutationFn: () => auth.login(email, password),

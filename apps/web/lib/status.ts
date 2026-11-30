@@ -12,7 +12,6 @@
  */
 
 import type {
-    ApplicationStatus,
     ConnectionStatus,
     ReviewDecision,
     StrydeStatus,
@@ -69,25 +68,12 @@ export function strydeTone(status: StrydeStatus): Tone {
     switch (status) {
         case "open":
             return "live"
-        case "assigned":
-        case "in_progress":
-            return "attention"
-        case "submitted":
-        case "validating":
-            return "attention"
-        case "changes_requested":
-            return "warn"
-        case "approved":
-        case "payment_pending":
         case "completed":
             return "good"
-        case "rejected":
-        case "disputed":
-            return "bad"
         case "paused":
+            return "warn"
         case "draft":
         case "cancelled":
-        case "expired":
             return "neutral"
     }
 }
@@ -100,9 +86,8 @@ export function strydeIsLive(status: StrydeStatus): boolean {
 export function submissionTone(status: SubmissionStatus): Tone {
     switch (status) {
         case "submitted":
+        case "verified":
             return "attention"
-        case "changes_requested":
-            return "warn"
         case "approved":
             return "good"
         case "rejected":
@@ -132,19 +117,6 @@ export function verificationTone(status: VerificationStatus): Tone {
     }
 }
 
-export function applicationTone(status: ApplicationStatus): Tone {
-    switch (status) {
-        case "pending":
-            return "attention"
-        case "accepted":
-            return "good"
-        case "rejected":
-            return "bad"
-        case "withdrawn":
-            return "neutral"
-    }
-}
-
 export function connectionTone(status: ConnectionStatus): Tone {
     switch (status) {
         case "active":
@@ -162,7 +134,5 @@ export function decisionTone(decision: ReviewDecision): Tone {
             return "good"
         case "rejected":
             return "bad"
-        case "changes_requested":
-            return "warn"
     }
 }

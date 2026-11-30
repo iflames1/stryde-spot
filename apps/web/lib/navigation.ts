@@ -3,14 +3,17 @@
  *
  * Two levels, and keeping them separate is the whole design:
  *
- * - **Primary** is the same everywhere, and signing in only ever *adds* to it.
- *   Losing "Find Strydes" and "Projects" the moment you sign in was the bug: the
- *   destinations you browse as a visitor are the ones you keep needing as a
- *   contributor, and hiding them made the product feel like it had changed into
- *   something else.
+ * - **Primary** is short. It holds the two things a person does repeatedly: check
+ *   where they stand, and look for something to take on. Everything else is
+ *   reachable, but not from here — a navigation bar that lists every surface makes
+ *   the two that matter compete with the six that do not.
  * - **Context** appears only where it applies — inside an organization — and
  *   describes the place, not the product. That is what stops organization
- *   settings from competing with "Find Strydes" for attention.
+ *   settings from competing with "Strydes" for attention.
+ *
+ * The destinations that left the primary list did not disappear. Projects, Your
+ * Strydes and Organizations live in the account menu, which is the toggle a
+ * signed-in reader opens when they want the rest.
  */
 
 export type NavItem = {
@@ -20,23 +23,34 @@ export type NavItem = {
 }
 
 /**
- * The product's destinations.
+ * The product's primary destinations.
  *
- * A visitor sees the two that need no account; a signed-in reader sees those and
- * two more, in the same order and the same position. Nothing moves.
+ * A visitor gets the one that needs no account. Signing in adds the dashboard,
+ * which is the answer to "what is waiting on me" and the reason to open the
+ * product at all. Nothing moves position.
  */
 export function primaryNavigation(signedIn: boolean): NavItem[] {
-    const base: NavItem[] = [
-        { href: "/strydes", label: "Find Strydes" },
-        { href: "/projects", label: "Projects" },
-    ]
-
-    if (!signedIn) return base
+    if (!signedIn) {
+        return [{ href: "/strydes", label: "Strydes" }]
+    }
 
     return [
-        ...base,
+        { href: "/dashboard", label: "Dashboard", exact: true },
+        { href: "/strydes", label: "Strydes" },
+    ]
+}
+
+/**
+ * The destinations that are useful but not primary.
+ *
+ * Rendered in the account menu rather than the header. Kept here so the menu and
+ * any future surface agree about where they point.
+ */
+export function secondaryNavigation(): NavItem[] {
+    return [
         { href: "/me", label: "Your Strydes" },
         { href: "/organizations", label: "Organizations" },
+        { href: "/projects", label: "Projects" },
     ]
 }
 
@@ -53,8 +67,16 @@ export function projectSegment(pathname: string): string {
     // /o/{org}/{project}/…
     if (parts[0] !== "o" || parts.length < 3) return ""
 
+    // `members` and `settings` are the organization's own pages. Read as a
+    // project slug they put a project's breadcrumb and tabs on the organization's
+    // screen, pointing at "Overview" of a project that does not exist.
+    if (ORGANIZATION_SEGMENTS.has(parts[2])) return ""
+
     return parts[2]
 }
+
+/** The segment names that belong to an organization rather than a project. */
+const ORGANIZATION_SEGMENTS = new Set(["members", "settings"])
 
 /**
  * The pages of one organization.
@@ -105,24 +127,23 @@ export function projectNavigation(
 /**
  * The navigation bar on a phone.
  *
- * The same four destinations as the header on desktop, in the same order, so a
- * reader who moves between phone and laptop does not have to relearn the map. A
- * visitor gets three; signing in adds the fourth.
+ * The same destinations as the header on desktop, in the same order, so a reader
+ * who moves between phone and laptop does not have to relearn the map. A visitor
+ * gets the listings and a way in; signing in swaps the way in for the dashboard.
+ * Everything else is a tap away in the account menu, which the header shows at
+ * every width.
  */
 export function bottomNavigation(signedIn: boolean): NavItem[] {
     if (!signedIn) {
         return [
-            { href: "/strydes", label: "Find Strydes" },
-            { href: "/projects", label: "Projects" },
+            { href: "/strydes", label: "Strydes" },
             { href: "/auth/sign-in", label: "Sign in" },
         ]
     }
 
     return [
-        { href: "/strydes", label: "Find Strydes" },
-        { href: "/projects", label: "Projects" },
-        { href: "/me", label: "Your Strydes" },
-        { href: "/organizations", label: "Organizations" },
+        { href: "/dashboard", label: "Dashboard", exact: true },
+        { href: "/strydes", label: "Strydes" },
     ]
 }
 

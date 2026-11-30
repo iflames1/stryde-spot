@@ -13,7 +13,7 @@ contracts/StrydeEscrow.sol (Foundry) on QDay Aevum Testnet (44005)
 Three responsibilities, kept apart:
 
 - **PostgreSQL** is authoritative for application data: accounts, membership,
-  projects, Strydes, applications, submissions, evidence, verification results.
+  projects, Strydes, submissions, evidence, verification results.
 - **The escrow contract** is authoritative for balances and settlement.
 - **The API** is the only writer of application state. It verifies the chain
   before recording anything the chain can contradict.
@@ -48,9 +48,8 @@ Cross-cutting code lives outside the modules:
 | `platform/` | database, cache, clock, crypto, ids, events, jobs, email |
 | `workers/` | the outbox and job loops |
 
-Modules: `auth`, `users`, `wallets`, `organizations`, `strydes`, `applications`,
-`assignments`, `submissions`, `verification`, `connections`, `escrow`,
-`activity`.
+Modules: `auth`, `users`, `wallets`, `organizations`, `strydes`, `submissions`,
+`verification`, `connections`, `escrow`, `activity`, `dashboard`.
 
 A handler does not make a decision. It authenticates, calls one service method,
 and renders the result. Authorization is a single function over
@@ -90,11 +89,12 @@ shows `detail` verbatim; the API writes messages for a person.
 | **Evidence** | A link, hash or payload attached to a submission, optionally tied to a requirement. |
 | **Verification run** | The result of evaluating one condition against one submission. |
 | **Review** | The organization's decision on a revision. |
-| **Escrow task** | The contract-side counterpart of a funded Stryde. |
+| **Place** | One paid contributor slot on a Stryde; the unit escrow settles. |
+| **Escrow task** | The contract-side counterpart of a Stryde: a per-place amount and a slot count. |
 
-Ownership is explicit: an organization owns projects, a project owns Strydes, an
-assignment names the contributor, and a submission belongs to the contributor who
-delivered it. An actor never gains a right by being able to *see* a row.
+Ownership is explicit: an organization owns projects, a project owns Strydes, and
+a submission belongs to the contributor who delivered it. An actor never gains a
+right by being able to *see* a row.
 
 ## Authorization
 
@@ -104,10 +104,11 @@ Every action goes through one decision function over
 - An **actor** is anonymous, a user, an agent with scopes, or a platform admin.
 - An **agent** can never exceed the user who created it; its scopes and its
   owner's rights are both required.
-- **Membership is not ownership.** A member can browse and claim open work; only
-  an admin publishes.
-- **Assigned work is personal.** Starting, submitting and abandoning are granted
-  by the assignment row, not by the organization.
+- **Membership is not ownership.** A member can browse open work; only an admin
+  posts, funds or decides.
+- **Submitting is open, deciding is not.** Any signed-in contributor may submit
+  to an open Stryde; only an organization admin may approve or reject, and never
+  their own submission.
 - **Platform admin** is the only unrestricted actor, and every action it takes is
   audited.
 
@@ -130,13 +131,13 @@ by `cargo run -- migrate`. They are append-only: a schema change is a new file.
 | `projects` | Grouping inside an organization; slug unique per organization |
 | `strydes` | Work: title, description, kind, state, capacity, reward, deadline |
 | `stryde_requirements` | Provider, method, params, mode, position |
-| `applications` | Applicant, message, status, decision |
-| `assignments` | Assignee, origin (claim or application), status |
-| `submissions` | Revision, summary, Markdown content, status |
+| `submissions` | Contributor, revision, summary, Markdown content, status, paid place |
 | `submission_evidence` | Kind, uri, payload, content hash, requirement |
 | `reviews` | Decision, comment, reviewer |
 | `verification_runs` | Condition, result, reason, attempt |
-| `escrow_tasks`, `escrow_transactions` | Contract-side state and confirmed transactions |
+| `escrow_tasks` | One task per Stryde: per-place amount, places, operator permission |
+| `escrow_slots` | One row per allocated place: contributor, revision, evidence, tx |
+| `escrow_transactions` | Confirmed funding, payout and refund transactions |
 | `stryde_activities` | The timeline a reader sees |
 | `domain_events` | Transactional outbox |
 | `background_jobs` | Leased work for the worker |
@@ -170,23 +171,21 @@ Policies that matter:
 │                     verify-email, google start/callback,
 │                     wallet challenge/verify
 ├── /me               profile, identities, wallets, sessions, connections,
-│                     /me/work, /me/applications
+│                     /me/dashboard
 ├── /users/{handle}   public profile and its Strydes
 ├── /organizations    CRUD, members, roles
 │   └── /{org}/projects/{project}/strydes   create and list per project
 ├── /projects         list, read, update, and its Strydes
 ├── /strydes          search (public)
-│   └── /{reference}  read (public), update (draft only)
-│       ├── /transitions   the only way state changes
+│   └── /{reference}  read (public), update or discard (draft only)
+│       ├── /transitions   publish, pause, resume
+│       ├── /cancel        cancel, and refund when funded
 │       ├── /requirements
 │       ├── /timeline
-│       ├── /apply  /claim  /start  /abandon
-│       ├── /applications
+│       ├── /events        server-sent events, for a live page
 │       ├── /submissions   list / deliver
-│       └── /escrow…       prepare, fund, assign, evidence, approve, settle,
-│                          refund, reconcile
-├── /applications/{id}/accept | reject | withdraw
-├── /submissions/{id}/review | verify
+│       └── /escrow…       prepare, funding, payout, refund, reconcile
+├── /submissions/{id} /approve | /reject | /verify
 ├── /verification/conditions | preview
 ├── /chains           the settlement network
 ├── /escrow/config    whether escrow is configured
@@ -243,5 +242,12 @@ it cannot be created.
 - UI primitives are shadcn-style components on Base UI, styled with Tailwind v4
   tokens from `app/globals.css`. Status wording lives in `lib/vocabulary.ts` and
   `lib/format.ts`, never inline in a component.
-- Navigation is described once in `lib/navigation.ts` and shared by the public
-  header, the workspace header and the mobile bar.
+- Navigation is described once in `lib/navigation.ts` and shared by the header,
+  the mobile bar and the account menu. The primary list is deliberately short:
+  **Strydes** for everybody, plus **Dashboard** once signed in. Projects, Your
+  Strydes and Organizations live in the account menu (the toggle), so the header
+  stays readable instead of turning into a directory.
+- The signed-in home is `/dashboard`, backed by one read model
+  (`modules/dashboard`) that projects submissions, the review queue, escrow
+  earnings and organization activity in a single consistent pass. `/me` keeps
+  the full lists.

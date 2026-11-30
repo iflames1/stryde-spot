@@ -33,35 +33,16 @@ export const escrow = {
             { token }
         ),
 
-    confirmAssignment: (strydeId: string, txHash: string, token: string) =>
+    /** Confirm the transaction that paid one place. */
+    confirmPayout: (
+        strydeId: string,
+        submissionId: string,
+        txHash: string,
+        token: string
+    ) =>
         api.post<EscrowResponse>(
-            `/api/v1/strydes/${strydeId}/escrow/assignment`,
-            { tx_hash: txHash },
-            { token }
-        ),
-
-    confirmEvidence: (strydeId: string, txHash: string, token: string) =>
-        api.post<EscrowResponse>(
-            `/api/v1/strydes/${strydeId}/escrow/evidence`,
-            { tx_hash: txHash },
-            { token }
-        ),
-
-    /**
-     * Record the approval. The caller then signs settlement, because a wallet
-     * transaction cannot be sent from the API.
-     */
-    approve: (strydeId: string, token: string) =>
-        api.post<EscrowResponse>(
-            `/api/v1/strydes/${strydeId}/escrow/approve`,
-            {},
-            { token }
-        ),
-
-    confirmSettlement: (strydeId: string, txHash: string, token: string) =>
-        api.post<EscrowResponse>(
-            `/api/v1/strydes/${strydeId}/escrow/settlement`,
-            { tx_hash: txHash },
+            `/api/v1/strydes/${strydeId}/escrow/payout`,
+            { submission_id: submissionId, tx_hash: txHash },
             { token }
         ),
 

@@ -33,7 +33,8 @@ export function DiscoveryView() {
             q: filters.q.trim() || undefined,
             kind: filters.kind || undefined,
             status: filters.status || undefined,
-            application_mode: filters.applicationMode || undefined,
+            review_mode: (filters.reviewMode || undefined) as
+                "manual" | "automatic" | undefined,
             has_reward: filters.hasReward || undefined,
             sort: filters.sort,
             limit: 24,

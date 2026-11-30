@@ -1,14 +1,16 @@
-//! Stryde Escrow: the on-chain conditional payment rail.
+//! Conditional payment for a Stryde.
 //!
-//! The contract holds the money and is the authority on balances and settlement.
-//! This module verifies what the contract says and records it beside the
-//! application facts — who funded, which submission the evidence commits to, and
-//! which contributor account owns the payout address.
+//! The contract is authoritative for balances; this module is the bridge that
+//! refuses to record a state the chain does not support.
 
 pub mod domain;
 pub mod gateway;
 pub mod http;
 pub mod repo;
 pub mod service;
+pub mod signer;
 
-pub use service::EscrowService;
+pub use service::{EscrowConfigView, EscrowResponse, EscrowService, PayoutInstruction};
+
+/// The stablecoin escrow settles in on the testnet.
+pub const AEVUM_TUSD8: &str = service::AEVUM_TUSD8;

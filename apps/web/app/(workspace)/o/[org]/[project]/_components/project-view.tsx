@@ -2,6 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query"
 import { useOrganization } from "@/lib/queries/organizations"
+import { useAuthToken } from "@/stores/auth-store"
 import { Plus } from "lucide-react"
 import { projects } from "@/lib/api"
 import { StrydeCard } from "@/components/strydes/stryde-card"
@@ -31,6 +32,7 @@ export function ProjectView({
     projectSlug: string
 }) {
     const organization = useOrganization(organizationSlug)
+    const token = useAuthToken()
 
     const project = useQuery({
         queryKey: ["project", organizationSlug, projectSlug],
@@ -42,12 +44,21 @@ export function ProjectView({
     })
 
     const strydes = useQuery({
-        queryKey: ["project", organizationSlug, projectSlug, "strydes"],
+        queryKey: [
+            "project",
+            organizationSlug,
+            projectSlug,
+            "strydes",
+            token ? "member" : "visitor",
+        ],
         queryFn: () =>
-            projects.strydes({
-                organization: organizationSlug,
-                project: projectSlug,
-            }),
+            projects.strydes(
+                {
+                    organization: organizationSlug,
+                    project: projectSlug,
+                },
+                { token }
+            ),
         enabled: project.isSuccess,
     })
 
@@ -76,6 +87,10 @@ export function ProjectView({
         organization.data?.viewer_role === "admin"
 
     const open = strydes.data?.data ?? []
+
+    // A member sees the drafts and the Strydes waiting to be funded too, so the
+    // heading promises what the list actually holds.
+    const heading = canAdminister ? "Strydes" : "Open Strydes"
 
     return (
         <div className="space-y-10">
@@ -124,7 +139,7 @@ export function ProjectView({
             <section className="space-y-4">
                 <div className="flex items-baseline gap-2">
                     <h2 className="text-base font-semibold tracking-[-0.01em]">
-                        Open Strydes
+                        {heading}
                     </h2>
                     {open.length > 0 ? (
                         <span
@@ -147,7 +162,7 @@ export function ProjectView({
                         title="Nothing open right now"
                         description={
                             canAdminister
-                                ? "Publish a Stryde and it will appear here for contributors to find."
+                                ? "Post a Stryde and it will appear here. A rewarded one opens to contributors once its reward is funded."
                                 : "This project has no Strydes accepting contributors at the moment."
                         }
                         action={

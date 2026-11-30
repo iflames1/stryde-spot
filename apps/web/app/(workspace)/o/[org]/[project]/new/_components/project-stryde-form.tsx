@@ -5,7 +5,23 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
-import { ApiError, projects, strydes, type CreateStrydeInput } from "@/lib/api"
+import {
+    useAccount,
+    useChainId,
+    useConnect,
+    usePublicClient,
+    useSignMessage,
+    useSwitchChain,
+    useWriteContract,
+} from "wagmi"
+import { erc20Abi, type Address, type Hex } from "viem"
+import {
+    ApiError,
+    auth,
+    projects,
+    strydes,
+    type CreateStrydeInput,
+} from "@/lib/api"
 import { dollarsToMinorUnits } from "@/lib/format"
 import { useAuthToken } from "@/stores/auth-store"
 import {
@@ -15,6 +31,13 @@ import {
 } from "@/stores/stryde-form-store"
 import { useOrganization } from "@/lib/queries/organizations"
 import { AEVUM_TESTNET, TUSD8_ADDRESS, TUSD8_DECIMALS } from "@/lib/chains"
+import { strydeEscrowAbi } from "@/lib/escrow/abi"
+import { openWalletModal } from "@/lib/wallet/config"
+import {
+    completeSignature,
+    normaliseAddress,
+    requestChallenge,
+} from "@/lib/wallet/siwe"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -26,24 +49,16 @@ import {
     SelectTrigger,
     SelectValue,
 } from "@/components/ui/select"
-import { APPLICATION_MODES, STRYDE_KINDS, labelFor } from "@/lib/vocabulary"
+import { REVIEW_MODES, STRYDE_KINDS, labelFor } from "@/lib/vocabulary"
 import { VerificationComposer, toRequirements } from "./verification-composer"
 
 /**
- * Publishing a Stryde into a known project.
+ * Posting a Stryde into a known project.
  *
- * The project comes from the path rather than from a picker. There is nothing to
- * choose, so there is no way to publish into the wrong project, no list of every
- * project across every organization to page through, and no project identifier in
- * the form at all.
- *
- * The reward is a single dollar amount, and an empty amount means the
- * opportunity is unpaid. Settlement happens in a stablecoin, but that is an
- * implementation detail: asking a creator to choose a network and paste a token
- * address would describe our plumbing, not their opportunity.
- *
- * A Stryde is created as a draft, so nothing here is a commitment until it is
- * published.
+ * The reward is decided here and locked here. There is no separate funding step:
+ * the form creates the draft, asks the wallet to fund every place, and the API
+ * opens the Stryde only after that transaction is verified. A Stryde that is not
+ * funded does not exist as an offer.
  */
 export function ProjectStrydeForm({
     organizationSlug,
@@ -57,14 +72,9 @@ export function ProjectStrydeForm({
     const queryClient = useQueryClient()
     const { reset } = useStrydeActions()
 
-    // Every field reads its own draft key, so a keystroke re-renders the field
-    // it was typed in and not the form around it. The form reads the whole draft
-    // once, at submit.
-
     const [errors, setErrors] = useState<Record<string, string>>({})
+    const [busy, setBusy] = useState<string | null>(null)
 
-    // Read for the heading, so the creator can see which project they are
-    // publishing into without being able to change it by accident.
     const organization = useOrganization(organizationSlug)
 
     const project = useQuery({
@@ -76,32 +86,276 @@ export function ProjectStrydeForm({
             }),
     })
 
+    // ─── Wallet ──────────────────────────────────────────────────────────────
+
+    const { address, isConnected } = useAccount()
+    const chainId = useChainId()
+    const { connectors, connect } = useConnect()
+    const { switchChainAsync } = useSwitchChain()
+    const { writeContractAsync } = useWriteContract()
+    const { signMessageAsync } = useSignMessage()
+    const publicClient = usePublicClient({ chainId: AEVUM_TESTNET.chainId })
+
+    const wallets = useQuery({
+        queryKey: ["wallets"],
+        queryFn: () => auth.wallets(token ?? ""),
+        enabled: token !== null,
+    })
+
+    const linked = wallets.data ?? []
+
+    const linkRequired =
+        isConnected &&
+        token !== null &&
+        wallets.data !== undefined &&
+        !linked.some(
+            (wallet) =>
+                address !== undefined &&
+                wallet.address.toLowerCase() === address.toLowerCase()
+        )
+
+    const funder =
+        linked.find((wallet) => wallet.is_primary) ?? linked[0] ?? null
+
+    const rewardAmount = useStrydeField("rewardAmount")
+    const capacity = useStrydeField("capacity")
+
+    const parsedReward = rewardAmount.trim()
+        ? dollarsToMinorUnits(rewardAmount, TUSD8_DECIMALS)
+        : null
+
+    const totalDisplay =
+        parsedReward !== null && Number.isFinite(capacity)
+            ? `$${((Number(parsedReward) / 10 ** TUSD8_DECIMALS) * capacity).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`
+            : null
+
+    function connectWallet() {
+        if (openWalletModal()) return
+
+        const injected =
+            connectors.find((connector) => connector.id === "injected") ??
+            connectors[0]
+
+        if (injected) {
+            connect({ connector: injected })
+        } else {
+            toast.error("No browser wallet was found.")
+        }
+    }
+
+    async function linkWallet() {
+        setBusy("link")
+        try {
+            if (!token) throw new Error("Sign in to link a wallet.")
+            if (!isConnected || !address) {
+                throw new Error("Connect the wallet you want to fund from.")
+            }
+
+            if (chainId !== AEVUM_TESTNET.chainId) {
+                await switchChainAsync({ chainId: AEVUM_TESTNET.chainId })
+            }
+
+            const challenge = await requestChallenge(
+                normaliseAddress(address),
+                AEVUM_TESTNET.chainId,
+                "link_wallet",
+                token
+            )
+            const signature = await signMessageAsync({
+                message: challenge.message,
+            })
+            await completeSignature(challenge, signature, "link_wallet", token)
+
+            const refreshed = await auth.wallets(token)
+            const entry = refreshed.find(
+                (wallet) =>
+                    wallet.address.toLowerCase() === address.toLowerCase()
+            )
+
+            if (entry && !entry.is_primary) {
+                await auth.setPrimaryWallet(token, entry.id)
+            }
+
+            await wallets.refetch()
+            toast.success(
+                "Wallet linked. It is now your funding and payout wallet."
+            )
+        } catch (error) {
+            toast.error(
+                error instanceof ApiError ? error.message : String(error)
+            )
+        } finally {
+            setBusy(null)
+        }
+    }
+
+    // ─── Create and fund ─────────────────────────────────────────────────────
+
     const create = useMutation({
-        mutationFn: (input: CreateStrydeInput) =>
-            strydes.create(
+        mutationFn: async (input: CreateStrydeInput) => {
+            if (!funder) {
+                throw new Error("Link the wallet you want to fund from first.")
+            }
+            if (!publicClient) {
+                throw new Error("The QDay Aevum network is unavailable.")
+            }
+
+            const created = await strydes.create(
                 { organization: organizationSlug, project: projectSlug },
-                input,
+                { ...input, funder_address: funder.address },
                 token ?? ""
-            ),
+            )
+
+            const task = created.escrow.escrow
+            if (!task) {
+                throw new Error("The escrow task was not prepared.")
+            }
+
+            setBusy("approve")
+
+            const total = BigInt(task.amount_per_slot) * BigInt(task.slots)
+            const contract = task.contract_address as Address
+            const tokenAddress = task.token_address as Address
+
+            const allowance = await publicClient.readContract({
+                address: tokenAddress,
+                abi: erc20Abi,
+                functionName: "allowance",
+                args: [funder.address as Address, contract],
+            })
+
+            if (allowance < total) {
+                const approval = await writeContractAsync({
+                    address: tokenAddress,
+                    abi: erc20Abi,
+                    functionName: "approve",
+                    args: [contract, total],
+                    chainId: AEVUM_TESTNET.chainId,
+                })
+                await publicClient.waitForTransactionReceipt({ hash: approval })
+            }
+
+            setBusy("fund")
+
+            const hash = await writeContractAsync({
+                address: contract,
+                abi: strydeEscrowAbi,
+                functionName: "fundTask",
+                args: [
+                    task.task_key as Hex,
+                    BigInt(task.amount_per_slot),
+                    task.slots,
+                    task.operator_may_pay,
+                ],
+                chainId: AEVUM_TESTNET.chainId,
+            })
+
+            const receipt = await publicClient.waitForTransactionReceipt({
+                hash,
+            })
+            if (receipt.status !== "success") {
+                throw new Error("The funding transaction reverted on-chain.")
+            }
+
+            setBusy("confirm")
+
+            for (let attempt = 0; attempt < 4; attempt += 1) {
+                try {
+                    await (
+                        await import("@/lib/api")
+                    ).escrow.confirmFunding(
+                        created.stryde.id,
+                        hash,
+                        token ?? ""
+                    )
+                    break
+                } catch (error) {
+                    if (!(error instanceof ApiError) || error.status !== 503) {
+                        throw error
+                    }
+                    await new Promise((resolve) =>
+                        setTimeout(resolve, 1500 * (attempt + 1))
+                    )
+                }
+            }
+
+            return created.stryde
+        },
         onSuccess: async (stryde) => {
             await queryClient.invalidateQueries({ queryKey: ["strydes"] })
             await queryClient.invalidateQueries({ queryKey: ["project"] })
-            // The draft is a Stryde now. Leaving it in the store would open the
-            // next one holding a copy of the last.
             reset()
-            toast.success("Draft created. Publish it when it is ready.")
+            toast.success("Funded and open. Contributors can submit now.")
             router.push(`/strydes/${stryde.path}`)
         },
         onError: (error) => {
+            setBusy(null)
             if (error instanceof ApiError) {
                 setErrors(error.fieldErrors())
                 if (error.fields.length === 0)
                     setErrors({ form: error.message })
                 return
             }
-            setErrors({ form: "Could not create the draft." })
+            setErrors({ form: String(error) })
         },
+        onSettled: () => setBusy(null),
     })
+
+    function submit() {
+        setErrors({})
+
+        const draft = readStrydeDraft()
+
+        if (!funder) {
+            setErrors({
+                form: "Link a wallet before posting. The reward is locked from it.",
+            })
+            return
+        }
+
+        const reward = draft.rewardAmount.trim()
+        const rewardAmount =
+            reward === "" ? null : dollarsToMinorUnits(reward, TUSD8_DECIMALS)
+
+        if (rewardAmount === null) {
+            setErrors({
+                reward_amount:
+                    "Enter an amount like 500 or 500.00, with up to two decimal places.",
+            })
+            return
+        }
+
+        if (rewardAmount === "0") {
+            setErrors({
+                reward_amount: "A reward has to be greater than zero.",
+            })
+            return
+        }
+
+        if (draft.conditions.length === 0) {
+            setErrors({
+                requirements:
+                    "Add at least one requirement, so it is clear what finishing this means.",
+            })
+            return
+        }
+
+        create.mutate({
+            title: draft.title,
+            summary: draft.summary.trim() || undefined,
+            description: draft.description.trim() || undefined,
+            kind: draft.kind,
+            review_mode:
+                draft.reviewMode === "automatic" ? "automatic" : "manual",
+            capacity: draft.capacity,
+            reward_amount: rewardAmount,
+            reward_chain_id: AEVUM_TESTNET.chainId,
+            reward_token_address: TUSD8_ADDRESS,
+            funder_address: funder.address,
+            requirement_policy: draft.policy,
+            requirements: toRequirements(draft.conditions),
+        })
+    }
 
     return (
         <div className="space-y-8">
@@ -126,80 +380,57 @@ export function ProjectStrydeForm({
                     Post a Stryde
                 </h1>
                 <p className="max-w-[65ch] text-sm text-muted-foreground">
-                    It starts as a draft. Publish it when the requirements read
-                    the way you want.
+                    The reward is locked when you post. Contributors can start
+                    submitting as soon as the funding confirms.
                 </p>
             </header>
+
+            <section className="space-y-3 rounded-lg border border-border p-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                        <h2 className="text-sm font-semibold">
+                            Funding wallet
+                        </h2>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                            {funder
+                                ? `Funding from ${funder.short_address}. The reward is paid back here if you cancel.`
+                                : "Link the wallet the reward will be locked from."}
+                        </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                        {!isConnected ? (
+                            <Button size="sm" onClick={connectWallet}>
+                                Connect wallet
+                            </Button>
+                        ) : null}
+
+                        {linkRequired ? (
+                            <Button
+                                size="sm"
+                                onClick={() => void linkWallet()}
+                                disabled={busy !== null}
+                            >
+                                {busy === "link"
+                                    ? "Linking…"
+                                    : "Link this wallet"}
+                            </Button>
+                        ) : null}
+                    </div>
+                </div>
+
+                {funder ? (
+                    <p className="font-mono text-xs text-muted-foreground">
+                        {funder.address}
+                    </p>
+                ) : null}
+            </section>
 
             <form
                 className="space-y-6"
                 onSubmit={(event) => {
                     event.preventDefault()
-                    setErrors({})
-
-                    const draft = readStrydeDraft()
-
-                    // Empty means unpaid. Anything else has to be an amount we
-                    // can represent exactly, so a malformed value is refused
-                    // here rather than turned into a guessed one.
-                    const reward = draft.rewardAmount.trim()
-                    const rewardAmount =
-                        reward === ""
-                            ? null
-                            : dollarsToMinorUnits(reward, TUSD8_DECIMALS)
-
-                    if (reward !== "" && rewardAmount === null) {
-                        setErrors({
-                            reward_amount:
-                                "Enter an amount like 500 or 500.00, with up to two decimal places.",
-                        })
-                        return
-                    }
-
-                    if (rewardAmount === "0") {
-                        setErrors({
-                            reward_amount:
-                                "Enter an amount greater than zero, or leave it blank for unpaid work.",
-                        })
-                        return
-                    }
-
-                    const input: CreateStrydeInput = {
-                        title: draft.title,
-                        summary: draft.summary.trim() || undefined,
-                        description: draft.description.trim() || undefined,
-                        kind: draft.kind,
-                        application_mode: draft.applicationMode,
-                        capacity: draft.capacity,
-                        reward_asset: rewardAmount === null ? "none" : "erc20",
-                    }
-
-                    if (rewardAmount !== null) {
-                        input.reward_amount = rewardAmount
-                        input.reward_chain_id = AEVUM_TESTNET.chainId
-                        input.reward_token_address = TUSD8_ADDRESS
-                    }
-
-                    // Whatever the composer assembled. The API validates it
-                    // against the same catalog the form was built from, so a
-                    // misconfigured condition is refused while creating the Stryde
-                    // rather than at submission, when somebody has already done the
-                    // work.
-                    // A draft with no requirements cannot be published, and
-                    // there is no editor on the draft page. Refusing here is the
-                    // difference between a message and a dead end.
-                    if (draft.conditions.length === 0) {
-                        setErrors({
-                            requirements:
-                                "Add at least one requirement. A Stryde cannot be published without one, and an unpublished Stryde cannot be funded.",
-                        })
-                        return
-                    }
-
-                    input.requirements = toRequirements(draft.conditions)
-                    input.requirement_policy = draft.policy
-
-                    create.mutate(input)
+                    submit()
                 }}
             >
                 <DraftText
@@ -241,42 +472,60 @@ export function ProjectStrydeForm({
                     />
 
                     <DraftSelect
-                        name="applicationMode"
-                        label="How contributors join"
-                        error={errors.application_mode}
-                        options={APPLICATION_MODES}
-                        fallback="open"
+                        name="reviewMode"
+                        label="How submissions are decided"
+                        error={errors.review_mode}
+                        options={REVIEW_MODES}
+                        fallback="manual"
                         triggerClassName="w-full"
                         valueLabel={(value) =>
-                            labelFor(APPLICATION_MODES, value as never)
+                            labelFor(REVIEW_MODES, value as never)
                         }
                     />
                 </div>
 
-                <DraftNumber
-                    name="capacity"
-                    label="Places"
-                    hint="How many people can hold this at once."
-                    error={errors.capacity}
-                    min={1}
-                    max={1000}
-                    className="w-32"
-                />
-
-                <fieldset className="space-y-2">
-                    <legend className="text-sm font-medium">Reward</legend>
-
-                    <DraftText
-                        name="rewardAmount"
-                        label="Amount"
-                        hint="Leave blank if this Stryde is unpaid. Rewards are released when you approve the work."
-                        error={errors.reward_amount}
-                        placeholder="500"
-                        inputMode="decimal"
-                        prefix="$"
-                        className="w-40"
+                <div className="grid gap-4 sm:grid-cols-2">
+                    <DraftNumber
+                        name="capacity"
+                        label="Places"
+                        hint="How many people are paid."
+                        error={errors.capacity}
+                        min={1}
+                        max={32}
+                        className="w-32"
                     />
-                </fieldset>
+
+                    <fieldset className="space-y-2">
+                        <legend className="text-sm font-medium">
+                            Reward per place
+                        </legend>
+
+                        <DraftText
+                            name="rewardAmount"
+                            label=""
+                            hint=""
+                            error={errors.reward_amount}
+                            placeholder="500"
+                            inputMode="decimal"
+                            prefix="$"
+                            className="w-40"
+                        />
+                    </fieldset>
+                </div>
+
+                {totalDisplay ? (
+                    <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-sm">
+                        <span className="font-medium">{totalDisplay}</span>{" "}
+                        <span className="text-muted-foreground">
+                            will be locked in escrow ({capacity}{" "}
+                            {capacity === 1 ? "place" : "places"} ×{" "}
+                            {rewardAmount.trim()
+                                ? `$${rewardAmount.trim()}`
+                                : ""}
+                            ).
+                        </span>
+                    </p>
+                ) : null}
 
                 <VerificationComposer errors={errors} />
 
@@ -286,9 +535,20 @@ export function ProjectStrydeForm({
                     </p>
                 ) : null}
 
-                <div className="flex gap-2">
-                    <Button type="submit" disabled={create.isPending}>
-                        {create.isPending ? "Creating…" : "Create draft"}
+                <div className="flex flex-wrap gap-2">
+                    <Button
+                        type="submit"
+                        disabled={create.isPending || !funder}
+                    >
+                        {busy === "approve"
+                            ? "Approving payment…"
+                            : busy === "fund"
+                              ? "Locking reward…"
+                              : busy === "confirm"
+                                ? "Confirming…"
+                                : totalDisplay
+                                  ? `Post and lock ${totalDisplay}`
+                                  : "Post and lock reward"}
                     </Button>
                     <Button
                         type="button"
@@ -316,7 +576,7 @@ function Field({
 }) {
     return (
         <div className="space-y-1.5">
-            <Label>{label}</Label>
+            {label ? <Label>{label}</Label> : null}
             {children}
             {error ? (
                 <p className="text-xs text-destructive">{error}</p>
@@ -327,14 +587,6 @@ function Field({
     )
 }
 
-/**
- * A text field bound to one key of the draft.
- *
- * Each field reads and writes its own key rather than being handed a value, so a
- * keystroke re-renders the field it was typed in and nothing else. `required` and
- * `rows` choose between an input and a textarea, because title, summary and
- * amount want one and the description wants the other.
- */
 function DraftText({
     name,
     label,
@@ -344,10 +596,8 @@ function DraftText({
     rows,
     required,
     inputMode,
-    maxLength,
     prefix,
     className,
-    transform,
 }: {
     name: "title" | "summary" | "description" | "rewardAmount"
     label: string
@@ -357,26 +607,18 @@ function DraftText({
     rows?: number
     required?: boolean
     inputMode?: "numeric" | "decimal"
-    maxLength?: number
-    /** A symbol shown before the input, for money. */
     prefix?: string
     className?: string
-    /** Applied to what was typed, before it reaches the draft. */
-    transform?: (value: string) => string
 }) {
     const value = useStrydeField(name)
     const { set } = useStrydeActions()
-
-    function change(raw: string) {
-        set(name, transform ? transform(raw) : raw)
-    }
 
     return (
         <Field label={label} hint={hint} error={error}>
             {rows ? (
                 <Textarea
                     value={value}
-                    onChange={(event) => change(event.target.value)}
+                    onChange={(event) => set(name, event.target.value)}
                     rows={rows}
                 />
             ) : prefix ? (
@@ -386,10 +628,9 @@ function DraftText({
                     </span>
                     <Input
                         value={value}
-                        onChange={(event) => change(event.target.value)}
+                        onChange={(event) => set(name, event.target.value)}
                         placeholder={placeholder}
                         inputMode={inputMode}
-                        maxLength={maxLength}
                         required={required}
                         className={className}
                     />
@@ -397,10 +638,9 @@ function DraftText({
             ) : (
                 <Input
                     value={value}
-                    onChange={(event) => change(event.target.value)}
+                    onChange={(event) => set(name, event.target.value)}
                     placeholder={placeholder}
                     inputMode={inputMode}
-                    maxLength={maxLength}
                     required={required}
                     className={className}
                 />
@@ -409,7 +649,6 @@ function DraftText({
     )
 }
 
-/** A number field bound to one key of the draft. */
 function DraftNumber({
     name,
     label,
@@ -444,7 +683,6 @@ function DraftNumber({
     )
 }
 
-/** A select bound to one key of the draft. */
 function DraftSelect({
     name,
     label,
@@ -454,11 +692,10 @@ function DraftSelect({
     triggerClassName,
     valueLabel,
 }: {
-    name: "kind" | "applicationMode"
+    name: "kind" | "reviewMode"
     label: string
     error?: string
     options: { value: string; label: string }[]
-    /** Used when the select reports no value. The draft's own is kept without one. */
     fallback?: string
     triggerClassName?: string
     valueLabel?: (value: string) => React.ReactNode

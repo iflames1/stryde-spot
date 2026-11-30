@@ -1,5 +1,6 @@
 import type { Metadata } from "next"
 import { notFound } from "next/navigation"
+import { PageContainer } from "@/components/layout/page-container"
 import { StrydeDetail } from "./_components/stryde-detail"
 
 type Params = { params: Promise<{ path: string }> }
@@ -38,12 +39,12 @@ export default async function StrydePage({ params }: Params) {
     if (!/^[0-9a-z]{8}$/.test(path)) notFound()
 
     return (
-        <div className="mx-auto max-w-6xl px-4 py-10">
+        <PageContainer className="py-10">
             {/* Keyed by the path so moving to another Stryde starts a fresh
                 page: the detail component holds the "submit work" dialog's open
                 state, and a cached render of one Stryde must never be reused for
                 another. */}
             <StrydeDetail key={path} reference={path} />
-        </div>
+        </PageContainer>
     )
 }

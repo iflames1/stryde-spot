@@ -15,7 +15,7 @@ import {
 import {
     STRYDE_KINDS,
     BROWSABLE_STATUSES,
-    APPLICATION_MODES,
+    REVIEW_MODES,
     labelFor,
 } from "@/lib/vocabulary"
 import { cn } from "@/lib/utils"
@@ -51,7 +51,7 @@ export function FilterBar() {
         filters.q !== "" ||
         filters.kind !== "" ||
         filters.status !== "open" ||
-        filters.applicationMode !== "" ||
+        filters.reviewMode !== "" ||
         filters.hasReward ||
         filters.sort !== "newest"
 
@@ -105,33 +105,27 @@ export function FilterBar() {
                 </Select>
 
                 <Select
-                    value={filters.applicationMode || ANY}
+                    value={filters.reviewMode || ANY}
                     onValueChange={(value) =>
-                        set(
-                            "applicationMode",
-                            !value || value === ANY ? "" : value
-                        )
+                        set("reviewMode", !value || value === ANY ? "" : value)
                     }
                 >
                     <SelectTrigger
                         size="sm"
                         className="h-9 w-[10.5rem]"
-                        aria-label="How to join"
+                        aria-label="How submissions are decided"
                     >
                         <SelectValue>
                             {(value) =>
                                 !value || value === ANY
-                                    ? "Any way to join"
-                                    : labelFor(
-                                          APPLICATION_MODES,
-                                          value as never
-                                      )
+                                    ? "Any review"
+                                    : labelFor(REVIEW_MODES, value as never)
                             }
                         </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                         <SelectItem value={ANY}>Any way to join</SelectItem>
-                        {APPLICATION_MODES.map((mode) => (
+                        {REVIEW_MODES.map((mode) => (
                             <SelectItem key={mode.value} value={mode.value}>
                                 {mode.label}
                             </SelectItem>

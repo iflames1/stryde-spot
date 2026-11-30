@@ -30,12 +30,11 @@ pub struct Services {
     pub wallets: Arc<WalletService>,
     pub organizations: Arc<OrganizationService>,
     pub strydes: Arc<crate::modules::strydes::service::StrydeService>,
-    pub applications: Arc<crate::modules::applications::ApplicationService>,
-    pub assignments: Arc<crate::modules::assignments::AssignmentService>,
     pub submissions: Arc<crate::modules::submissions::service::SubmissionService>,
     pub connections: Arc<crate::modules::connections::ConnectionService>,
     pub verification: Arc<crate::modules::verification::VerificationEngine>,
     pub escrow: Arc<crate::modules::escrow::EscrowService>,
+    pub dashboard: Arc<crate::modules::dashboard::DashboardService>,
 }
 
 #[derive(Clone)]
@@ -55,12 +54,11 @@ pub struct AppState {
     pub wallets: Arc<WalletService>,
     pub organizations: Arc<OrganizationService>,
     pub strydes: Arc<crate::modules::strydes::service::StrydeService>,
-    pub applications: Arc<crate::modules::applications::ApplicationService>,
-    pub assignments: Arc<crate::modules::assignments::AssignmentService>,
     pub submissions: Arc<crate::modules::submissions::service::SubmissionService>,
     pub connections: Arc<crate::modules::connections::ConnectionService>,
     pub verification: Arc<crate::modules::verification::VerificationEngine>,
     pub escrow: Arc<crate::modules::escrow::EscrowService>,
+    pub dashboard: Arc<crate::modules::dashboard::DashboardService>,
 }
 
 impl AppState {
@@ -89,12 +87,11 @@ impl AppState {
             wallets: services.wallets,
             organizations: services.organizations,
             strydes: services.strydes,
-            applications: services.applications,
-            assignments: services.assignments,
             submissions: services.submissions,
             connections: services.connections,
             verification: services.verification,
             escrow: services.escrow,
+            dashboard: services.dashboard,
         }
     }
 

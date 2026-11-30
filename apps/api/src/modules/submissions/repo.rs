@@ -1,6 +1,7 @@
 //! Submission, evidence and review persistence.
 
 use std::collections::HashMap;
+use std::str::FromStr;
 
 use chrono::{DateTime, Utc};
 use sqlx::Row;
@@ -12,25 +13,24 @@ use crate::platform::pagination::Cursor;
 
 macro_rules! submission_columns {
     () => {
-        "id, stryde_id, assignment_id, submitted_by, revision, summary, content, status, \
-         verification_status, created_at"
+        "id, stryde_id, submitted_by, contributor_user_id, revision, summary, content, status, \
+         slot_index, verification_status, created_at"
     };
 }
 
-/// One revision of delivered work.
+/// One submission, from one contributor.
 #[derive(Debug, Clone)]
 pub struct Submission {
     pub id: Uuid,
     pub stryde_id: Uuid,
-    pub assignment_id: Uuid,
-    pub submitted_by: Uuid,
+    pub contributor_user_id: Uuid,
     pub revision: i32,
     pub summary: String,
     pub content: Option<String>,
     pub status: SubmissionStatus,
-    /// The engine's verdict, read from the column rather than recomputed. It is
-    /// written by the same transaction that writes the runs, so it is the
-    /// authority on "has this been checked", including while nothing has run yet.
+    /// The place this submission was paid from, once approved.
+    pub slot_index: Option<i32>,
+    /// The engine's verdict, read from the column rather than recomputed.
     pub verification_status: crate::domain::SubmissionVerification,
     pub created_at: DateTime<Utc>,
 }
@@ -61,7 +61,7 @@ macro_rules! review_columns {
     };
 }
 
-/// A decision on one submission revision.
+/// A decision on one submission.
 #[derive(Debug, Clone)]
 pub struct Review {
     pub id: Uuid,
@@ -73,8 +73,7 @@ pub struct Review {
     pub created_at: DateTime<Utc>,
 }
 
-/// A review joined with its reviewer, so a decision can name who made it
-/// without a second query per row.
+/// A review joined with its reviewer.
 #[derive(Debug, Clone)]
 pub struct ReviewRow {
     pub review: Review,
@@ -94,12 +93,12 @@ fn map_submission(row: &sqlx::postgres::PgRow) -> Result<Submission, sqlx::Error
     Ok(Submission {
         id: row.try_get("id")?,
         stryde_id: row.try_get("stryde_id")?,
-        assignment_id: row.try_get("assignment_id")?,
-        submitted_by: row.try_get("submitted_by")?,
+        contributor_user_id: row.try_get("contributor_user_id")?,
         revision: row.try_get("revision")?,
         summary: row.try_get("summary")?,
         content: row.try_get("content")?,
         status: decode_status(&status)?,
+        slot_index: row.try_get("slot_index")?,
         verification_status: crate::domain::SubmissionVerification::from_str(&verification)
             .map_err(|_| {
                 sqlx::Error::Decode(format!("unknown verification status `{verification}`").into())
@@ -143,16 +142,18 @@ fn map_review(row: &sqlx::postgres::PgRow) -> Result<Review, sqlx::Error> {
 
 // ─── Submissions ──────────────────────────────────────────────────────────────
 
-/// The revision number the next submission on this assignment takes.
-///
-/// Read inside the transaction that inserts it, under the Stryde's row lock, so
-/// two concurrent submissions cannot both be told they are revision 3. The
-/// `submissions_assignment_revision` unique index is the backstop if they are.
-pub async fn next_revision(conn: &mut Conn, assignment_id: Uuid) -> sqlx::Result<i32> {
+/// The revision number the next submission from this contributor takes.
+pub async fn next_revision(
+    conn: &mut Conn,
+    stryde_id: Uuid,
+    contributor_user_id: Uuid,
+) -> sqlx::Result<i32> {
     sqlx::query_scalar(
-        "SELECT COALESCE(MAX(revision), 0) + 1 FROM submissions WHERE assignment_id = $1",
+        "SELECT COALESCE(MAX(revision), 0) + 1 FROM submissions
+         WHERE stryde_id = $1 AND contributor_user_id = $2",
     )
-    .bind(assignment_id)
+    .bind(stryde_id)
+    .bind(contributor_user_id)
     .fetch_one(&mut *conn)
     .await
 }
@@ -162,23 +163,21 @@ pub async fn insert(
     conn: &mut Conn,
     id: Uuid,
     stryde_id: Uuid,
-    assignment_id: Uuid,
-    submitted_by: Uuid,
+    contributor_user_id: Uuid,
     revision: i32,
     summary: &str,
     content: Option<&str>,
 ) -> sqlx::Result<Submission> {
     let row = sqlx::query(concat!(
         "INSERT INTO submissions
-             (id, stryde_id, assignment_id, submitted_by, revision, summary, content)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
+             (id, stryde_id, submitted_by, contributor_user_id, revision, summary, content)
+         VALUES ($1, $2, $3, $3, $4, $5, $6)
          RETURNING ",
         submission_columns!()
     ))
     .bind(id)
     .bind(stryde_id)
-    .bind(assignment_id)
-    .bind(submitted_by)
+    .bind(contributor_user_id)
     .bind(revision)
     .bind(summary)
     .bind(content)
@@ -201,27 +200,28 @@ pub async fn find(conn: &mut Conn, id: Uuid) -> sqlx::Result<Option<Submission>>
     row.as_ref().map(map_submission).transpose()
 }
 
-/// The revision on this assignment still awaiting a decision, if any.
-pub async fn find_pending(
+/// This contributor's open attempt on this Stryde, if any.
+pub async fn find_live(
     conn: &mut Conn,
-    assignment_id: Uuid,
+    stryde_id: Uuid,
+    contributor_user_id: Uuid,
 ) -> sqlx::Result<Option<Submission>> {
     let row = sqlx::query(concat!(
         "SELECT ",
         submission_columns!(),
-        " FROM submissions WHERE assignment_id = $1 AND status = 'submitted'"
+        " FROM submissions
+          WHERE stryde_id = $1 AND contributor_user_id = $2
+            AND status IN ('submitted', 'verified')"
     ))
-    .bind(assignment_id)
+    .bind(stryde_id)
+    .bind(contributor_user_id)
     .fetch_optional(&mut *conn)
     .await?;
 
     row.as_ref().map(map_submission).transpose()
 }
 
-/// Every revision on a Stryde, newest first.
-///
-/// The whole history, not just the current revision: a request for changes is
-/// only actionable next to the revision it was made against.
+/// Every submission on a Stryde, newest first.
 pub async fn list_for_stryde(
     conn: &mut Conn,
     stryde_id: Uuid,
@@ -247,11 +247,53 @@ pub async fn list_for_stryde(
     rows.iter().map(map_submission).collect()
 }
 
-/// Move a revision out of `submitted`.
+/// Every submission from one contributor on one Stryde, newest first.
+pub async fn list_for_contributor(
+    conn: &mut Conn,
+    stryde_id: Uuid,
+    contributor_user_id: Uuid,
+) -> sqlx::Result<Vec<Submission>> {
+    let rows = sqlx::query(concat!(
+        "SELECT ",
+        submission_columns!(),
+        " FROM submissions
+          WHERE stryde_id = $1 AND contributor_user_id = $2
+          ORDER BY revision DESC"
+    ))
+    .bind(stryde_id)
+    .bind(contributor_user_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    rows.iter().map(map_submission).collect()
+}
+
+/// The pending submissions for a Stryde, oldest first: the review queue.
+pub async fn list_pending(
+    conn: &mut Conn,
+    stryde_id: Uuid,
+    limit: i64,
+) -> sqlx::Result<Vec<Submission>> {
+    let rows = sqlx::query(concat!(
+        "SELECT ",
+        submission_columns!(),
+        " FROM submissions
+          WHERE stryde_id = $1 AND status IN ('submitted', 'verified')
+          ORDER BY created_at, id
+          LIMIT $2"
+    ))
+    .bind(stryde_id)
+    .bind(limit)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    rows.iter().map(map_submission).collect()
+}
+
+/// Move a revision out of its open state.
 ///
-/// The `status = 'submitted'` predicate is the guard: two reviewers deciding at
-/// once both see a pending revision, but only one update matches, so a revision
-/// cannot be approved and rejected in the same breath.
+/// The predicate is the guard: two reviewers deciding at once both see a pending
+/// revision, but only one update matches.
 pub async fn decide_status(
     conn: &mut Conn,
     id: Uuid,
@@ -259,7 +301,7 @@ pub async fn decide_status(
 ) -> sqlx::Result<Option<Submission>> {
     let row = sqlx::query(concat!(
         "UPDATE submissions SET status = $2
-         WHERE id = $1 AND status = 'submitted'
+         WHERE id = $1 AND status IN ('submitted', 'verified')
          RETURNING ",
         submission_columns!()
     ))
@@ -271,31 +313,26 @@ pub async fn decide_status(
     row.as_ref().map(map_submission).transpose()
 }
 
-/// Close a pending revision the contributor withdrew before a decision.
-pub async fn supersede(
+/// Accept a submission, recording the place it was paid from.
+pub async fn approve_with_slot(
     conn: &mut Conn,
     id: Uuid,
-    submitted_by: Uuid,
+    slot_index: i32,
 ) -> sqlx::Result<Option<Submission>> {
     let row = sqlx::query(concat!(
-        "UPDATE submissions SET status = 'superseded'
-         WHERE id = $1 AND submitted_by = $2 AND status = 'submitted'
+        "UPDATE submissions SET status = 'approved', slot_index = $2
+         WHERE id = $1 AND status IN ('submitted', 'verified')
          RETURNING ",
         submission_columns!()
     ))
     .bind(id)
-    .bind(submitted_by)
+    .bind(slot_index)
     .fetch_optional(&mut *conn)
     .await?;
 
     row.as_ref().map(map_submission).transpose()
 }
 
-/// The verification verdict recorded on a revision.
-///
-/// Read from the column rather than recomputed from the runs, because the
-/// reviewer's queue and the contributor's own view both read it and neither
-/// should have to aggregate to do so.
 pub async fn verification_status(
     conn: &mut Conn,
     submission_id: Uuid,
@@ -310,9 +347,7 @@ pub async fn verification_status(
         .map_err(|_| sqlx::Error::Decode(format!("unknown verification status `{raw}`").into()))
 }
 
-/// The handles of the contributors who delivered a set of revisions.
-///
-/// A history reads as names, and one join beats one query per revision.
+/// The handles of the contributors who delivered a set of submissions.
 pub async fn contributor_handles(
     conn: &mut Conn,
     submission_ids: &[Uuid],
@@ -322,8 +357,8 @@ pub async fn contributor_handles(
     }
 
     let rows = sqlx::query(
-        "SELECT DISTINCT s.submitted_by, u.handle
-         FROM submissions s JOIN users u ON u.id = s.submitted_by
+        "SELECT DISTINCT s.contributor_user_id, u.handle
+         FROM submissions s JOIN users u ON u.id = s.contributor_user_id
          WHERE s.id = ANY($1)",
     )
     .bind(submission_ids)
@@ -331,7 +366,7 @@ pub async fn contributor_handles(
     .await?;
 
     rows.iter()
-        .map(|row| Ok((row.try_get("submitted_by")?, row.try_get("handle")?)))
+        .map(|row| Ok((row.try_get("contributor_user_id")?, row.try_get("handle")?)))
         .collect()
 }
 
@@ -368,10 +403,6 @@ pub async fn insert_evidence(
     map_evidence(&row)
 }
 
-/// Evidence for a set of submissions, in the order it was offered.
-///
-/// One query for the whole page rather than one per revision, because a history
-/// is exactly the place a per-row query turns into an N+1.
 pub async fn evidence_for(conn: &mut Conn, submission_ids: &[Uuid]) -> sqlx::Result<Vec<Evidence>> {
     if submission_ids.is_empty() {
         return Ok(Vec::new());
@@ -391,10 +422,7 @@ pub async fn evidence_for(conn: &mut Conn, submission_ids: &[Uuid]) -> sqlx::Res
     rows.iter().map(map_evidence).collect()
 }
 
-/// Which Stryde requirements the given submissions have evidence against.
-///
-/// Drives the "covered / not covered" reading of a requirement list, which is
-/// the reviewer's first question.
+/// Which requirements a set of submissions has evidence against.
 pub async fn covered_requirements(
     conn: &mut Conn,
     submission_ids: &[Uuid],
@@ -442,7 +470,6 @@ pub async fn insert_review(
     map_review(&row)
 }
 
-/// The decisions on a set of submissions, with the reviewer named.
 pub async fn reviews_for(conn: &mut Conn, submission_ids: &[Uuid]) -> sqlx::Result<Vec<ReviewRow>> {
     if submission_ids.is_empty() {
         return Ok(Vec::new());
@@ -471,5 +498,3 @@ pub async fn reviews_for(conn: &mut Conn, submission_ids: &[Uuid]) -> sqlx::Resu
         })
         .collect()
 }
-
-use std::str::FromStr;

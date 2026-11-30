@@ -4,7 +4,7 @@ import { Reward } from "@/components/strydes/reward"
 import { cn } from "@/lib/utils"
 import { formatDate, hasReward } from "@/lib/format"
 import { Separator } from "@/components/ui/separator"
-import { APPLICATION_MODES, labelFor } from "@/lib/vocabulary"
+import { REVIEW_MODES, labelFor } from "@/lib/vocabulary"
 
 /**
  * The facts column.
@@ -56,7 +56,7 @@ export function StrydeAside({
                     </Fact>
 
                     <Fact label="How to join">
-                        {labelFor(APPLICATION_MODES, stryde.application_mode)}
+                        {labelFor(REVIEW_MODES, stryde.review_mode)}
                     </Fact>
 
                     <Fact label="Project">

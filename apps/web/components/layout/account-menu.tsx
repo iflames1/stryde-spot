@@ -7,6 +7,7 @@ import { toast } from "sonner"
 import { auth, type OwnProfile } from "@/lib/api"
 import { useAuthActions } from "@/stores/auth-store"
 import { announceSessionEvent } from "@/lib/session-channel"
+import { secondaryNavigation } from "@/lib/navigation"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
 import {
@@ -19,7 +20,14 @@ import {
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 
-/** The signed-in controls. */
+/**
+ * The signed-in controls.
+ *
+ * This is also the toggle for everything that is not a primary destination: Your
+ * Strydes, Organizations and Projects moved here when the header was reduced to
+ * the two surfaces a person uses every day. Keeping the list in
+ * `lib/navigation.ts` means the menu cannot drift from wherever else it is shown.
+ */
 export function AccountMenu({ user }: { user: OwnProfile }) {
     const router = useRouter()
     const queryClient = useQueryClient()
@@ -94,15 +102,20 @@ export function AccountMenu({ user }: { user: OwnProfile }) {
                 <DropdownMenuItem render={<Link href="/strydes/new" />}>
                     Post a Stryde
                 </DropdownMenuItem>
-                <DropdownMenuItem render={<Link href="/me" />}>
-                    Your Strydes
-                </DropdownMenuItem>
                 <DropdownMenuItem render={<Link href={`/u/${user.handle}`} />}>
                     Your profile
                 </DropdownMenuItem>
-                <DropdownMenuItem render={<Link href="/organizations" />}>
-                    Organizations
-                </DropdownMenuItem>
+
+                <DropdownMenuSeparator />
+
+                {secondaryNavigation().map((item) => (
+                    <DropdownMenuItem
+                        key={item.href}
+                        render={<Link href={item.href} />}
+                    >
+                        {item.label}
+                    </DropdownMenuItem>
+                ))}
                 <DropdownMenuItem render={<Link href="/me/settings" />}>
                     Settings
                 </DropdownMenuItem>

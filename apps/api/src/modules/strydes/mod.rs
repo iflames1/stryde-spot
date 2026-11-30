@@ -13,6 +13,5 @@ pub mod repo;
 pub mod service;
 
 pub use domain::{
-    Applied, TransitionError, TransitionFacts, Trigger, apply, available_triggers, permits,
-    transition,
+    Applied, TransitionError, Trigger, apply, available_triggers, permits, transition,
 };

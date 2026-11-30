@@ -26,6 +26,13 @@ pub struct TransactionRequest {
     pub tx_hash: String,
 }
 
+#[derive(Debug, serde::Deserialize, utoipa::ToSchema)]
+pub struct PayoutRequest {
+    /// The submission the payout is for.
+    pub submission_id: Uuid,
+    pub tx_hash: String,
+}
+
 /// What the escrow rail is, and whether it is available.
 #[utoipa::path(
     get,
@@ -67,7 +74,6 @@ pub async fn view(
         (status = 200, description = "Prepared escrow", body = EscrowResponse),
         (status = 403, description = "Not an organization administrator", body = crate::error::ProblemDetails),
         (status = 422, description = "The Stryde cannot be escrowed", body = crate::error::ProblemDetails),
-        (status = 503, description = "Escrow is not configured", body = crate::error::ProblemDetails),
     ),
 )]
 pub async fn prepare(
@@ -111,107 +117,33 @@ pub async fn confirm_funding(
     ))
 }
 
-/// Confirm the contributor assignment transaction.
+/// Confirm a payout transaction.
 #[utoipa::path(
     post,
-    path = "/api/v1/strydes/{stryde_id}/escrow/assignment",
+    path = "/api/v1/strydes/{stryde_id}/escrow/payout",
     tag = "escrow",
     params(("stryde_id" = Uuid, Path, description = "The Stryde's id")),
-    request_body = TransactionRequest,
+    request_body = PayoutRequest,
     responses(
-        (status = 200, description = "Assignment verified", body = EscrowResponse),
-        (status = 422, description = "The transaction or state is not what was expected", body = crate::error::ProblemDetails),
+        (status = 200, description = "Payout verified", body = EscrowResponse),
+        (status = 422, description = "The transaction is not the expected payout", body = crate::error::ProblemDetails),
     ),
 )]
-pub async fn confirm_assignment(
+pub async fn confirm_payout(
     State(state): State<AppState>,
     authorized: Authorized,
-    Path(stryde_id): Path<Uuid>,
-    Json(request): Json<TransactionRequest>,
+    Path(_stryde_id): Path<Uuid>,
+    Json(request): Json<PayoutRequest>,
 ) -> AppResult<Json<EscrowResponse>> {
     Ok(Json(
         state
             .escrow
-            .confirm_assignment(&authorized.actor, stryde_id, &request.tx_hash)
+            .confirm_payout(&authorized.actor, request.submission_id, &request.tx_hash)
             .await?,
     ))
 }
 
-/// Confirm that the contributor anchored the evidence hash.
-#[utoipa::path(
-    post,
-    path = "/api/v1/strydes/{stryde_id}/escrow/evidence",
-    tag = "escrow",
-    params(("stryde_id" = Uuid, Path, description = "The Stryde's id")),
-    request_body = TransactionRequest,
-    responses(
-        (status = 200, description = "Evidence verified", body = EscrowResponse),
-        (status = 422, description = "The hash does not match the submission", body = crate::error::ProblemDetails),
-    ),
-)]
-pub async fn confirm_evidence(
-    State(state): State<AppState>,
-    authorized: Authorized,
-    Path(stryde_id): Path<Uuid>,
-    Json(request): Json<TransactionRequest>,
-) -> AppResult<Json<EscrowResponse>> {
-    Ok(Json(
-        state
-            .escrow
-            .confirm_evidence(&authorized.actor, stryde_id, &request.tx_hash)
-            .await?,
-    ))
-}
-
-/// Approve the submitted revision. The first half of approve-and-pay.
-#[utoipa::path(
-    post,
-    path = "/api/v1/strydes/{stryde_id}/escrow/approve",
-    tag = "escrow",
-    params(("stryde_id" = Uuid, Path, description = "The Stryde's id")),
-    responses(
-        (status = 200, description = "Review recorded; settlement is next", body = EscrowResponse),
-        (status = 403, description = "Not an organization administrator", body = crate::error::ProblemDetails),
-        (status = 422, description = "Nothing to approve, or already decided", body = crate::error::ProblemDetails),
-    ),
-)]
-pub async fn approve(
-    State(state): State<AppState>,
-    authorized: Authorized,
-    Path(stryde_id): Path<Uuid>,
-) -> AppResult<Json<EscrowResponse>> {
-    Ok(Json(
-        state.escrow.approve(&authorized.actor, stryde_id).await?,
-    ))
-}
-
-/// Confirm that the funder released the funds.
-#[utoipa::path(
-    post,
-    path = "/api/v1/strydes/{stryde_id}/escrow/settlement",
-    tag = "escrow",
-    params(("stryde_id" = Uuid, Path, description = "The Stryde's id")),
-    request_body = TransactionRequest,
-    responses(
-        (status = 200, description = "Settlement verified", body = EscrowResponse),
-        (status = 422, description = "The work was not approved or the transaction is wrong", body = crate::error::ProblemDetails),
-    ),
-)]
-pub async fn confirm_settlement(
-    State(state): State<AppState>,
-    authorized: Authorized,
-    Path(stryde_id): Path<Uuid>,
-    Json(request): Json<TransactionRequest>,
-) -> AppResult<Json<EscrowResponse>> {
-    Ok(Json(
-        state
-            .escrow
-            .confirm_settlement(&authorized.actor, stryde_id, &request.tx_hash)
-            .await?,
-    ))
-}
-
-/// Confirm that the funder reclaimed the funds.
+/// Confirm that the funder reclaimed the unpaid places.
 #[utoipa::path(
     post,
     path = "/api/v1/strydes/{stryde_id}/escrow/refund",
@@ -246,7 +178,6 @@ pub async fn confirm_refund(
     responses(
         (status = 200, description = "Reconciled escrow", body = EscrowResponse),
         (status = 404, description = "No escrow task", body = crate::error::ProblemDetails),
-        (status = 503, description = "The escrow network is unavailable", body = crate::error::ProblemDetails),
     ),
 )]
 pub async fn reconcile(

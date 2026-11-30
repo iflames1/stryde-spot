@@ -5,7 +5,7 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use crate::domain::{
-    ApplicationMode, RewardAsset, StrydeKind, StrydeStatus, VerificationProvider, Visibility,
+    ReviewMode, RewardAsset, StrydeKind, StrydeStatus, VerificationProvider, Visibility,
 };
 use crate::platform::db::Conn;
 use crate::platform::pagination::Cursor;
@@ -13,7 +13,7 @@ use crate::platform::pagination::Cursor;
 macro_rules! stryde_columns {
     () => {
         "id, path, project_id, created_by, title, summary, description, kind, status, visibility, \
-         application_mode, capacity, reward_asset, reward_amount::text AS reward_amount, \
+         review_mode, capacity, reward_asset, reward_amount::text AS reward_amount, \
          reward_chain_id, reward_token_address, reward_currency, deadline_at, published_at, \
          assigned_at, submitted_at, completed_at, cancelled_at, version, created_at, updated_at"
     };
@@ -39,7 +39,8 @@ pub struct Stryde {
     pub kind: StrydeKind,
     pub status: StrydeStatus,
     pub visibility: Visibility,
-    pub application_mode: ApplicationMode,
+    /// Whether a submission is decided by a person or by its checks.
+    pub review_mode: ReviewMode,
     pub capacity: i32,
     pub reward_asset: RewardAsset,
     /// A decimal string, never a float. A token amount is an integer in the
@@ -67,14 +68,14 @@ impl Stryde {
         self.reward_asset != RewardAsset::None
     }
 
-    /// Whether a contributor may take this on directly.
-    pub fn is_claimable(&self) -> bool {
-        self.status.accepts_new_work() && self.application_mode == ApplicationMode::Open
+    /// Whether a contributor may submit work right now.
+    pub fn accepts_submissions(&self) -> bool {
+        self.status.accepts_submissions()
     }
 
-    /// Whether a contributor may express interest.
-    pub fn is_applicable(&self) -> bool {
-        self.status.accepts_new_work()
+    /// Whether a decision is made by a person rather than by the checks.
+    pub fn is_manual_review(&self) -> bool {
+        self.review_mode == ReviewMode::Manual
     }
 }
 
@@ -113,7 +114,7 @@ pub struct NewStryde {
     pub description: Option<String>,
     pub kind: StrydeKind,
     pub visibility: Visibility,
-    pub application_mode: ApplicationMode,
+    pub review_mode: ReviewMode,
     pub capacity: i32,
     pub reward_asset: RewardAsset,
     pub reward_amount: Option<String>,
@@ -147,7 +148,7 @@ pub struct StrydeUpdate {
     pub description: Option<Option<String>>,
     pub kind: Option<StrydeKind>,
     pub visibility: Option<Visibility>,
-    pub application_mode: Option<ApplicationMode>,
+    pub review_mode: Option<ReviewMode>,
     pub capacity: Option<i32>,
     pub reward_asset: Option<RewardAsset>,
     pub reward_amount: Option<Option<String>>,
@@ -166,7 +167,7 @@ fn map_stryde(row: &sqlx::postgres::PgRow) -> Result<Stryde, sqlx::Error> {
     let kind: String = row.try_get("kind")?;
     let status: String = row.try_get("status")?;
     let visibility: String = row.try_get("visibility")?;
-    let application_mode: String = row.try_get("application_mode")?;
+    let review_mode: String = row.try_get("review_mode")?;
     let reward_asset: String = row.try_get("reward_asset")?;
 
     Ok(Stryde {
@@ -181,8 +182,8 @@ fn map_stryde(row: &sqlx::postgres::PgRow) -> Result<Stryde, sqlx::Error> {
         status: StrydeStatus::from_db(&status).map_err(|_| closed(&status, "stryde status"))?,
         visibility: Visibility::from_str(&visibility)
             .map_err(|_| closed(&visibility, "visibility"))?,
-        application_mode: ApplicationMode::from_str(&application_mode)
-            .map_err(|_| closed(&application_mode, "application mode"))?,
+        review_mode: ReviewMode::from_str(&review_mode)
+            .map_err(|_| closed(&review_mode, "review mode"))?,
         capacity: row.try_get("capacity")?,
         reward_asset: RewardAsset::from_str(&reward_asset)
             .map_err(|_| closed(&reward_asset, "reward asset"))?,
@@ -235,7 +236,7 @@ fn map_requirement(row: &sqlx::postgres::PgRow) -> Result<Requirement, sqlx::Err
 macro_rules! owner_columns {
     () => {
         "s.id, s.path, s.project_id, s.created_by, s.title, s.summary, s.description, s.kind, s.status, \
-         s.visibility, s.application_mode, s.capacity, s.reward_asset, \
+         s.visibility, s.review_mode, s.capacity, s.reward_asset, \
          s.reward_amount::text AS reward_amount, s.reward_chain_id, s.reward_token_address, \
          s.reward_currency, s.deadline_at, s.published_at, s.assigned_at, s.submitted_at, \
          s.completed_at, s.cancelled_at, s.version, s.created_at, s.updated_at, \
@@ -255,7 +256,7 @@ pub async fn insert(conn: &mut Conn, id: Uuid, new: &NewStryde) -> sqlx::Result<
     let row = sqlx::query(concat!(
         "INSERT INTO strydes
              (id, path, project_id, created_by, title, summary, description, kind, visibility,
-              application_mode, capacity, reward_asset, reward_amount, reward_chain_id,
+              review_mode, capacity, reward_asset, reward_amount, reward_chain_id,
               reward_token_address, reward_currency, deadline_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::numeric, $14, $15, $16, $17)
          RETURNING ",
@@ -270,7 +271,7 @@ pub async fn insert(conn: &mut Conn, id: Uuid, new: &NewStryde) -> sqlx::Result<
     .bind(new.description.as_deref())
     .bind(new.kind.as_str())
     .bind(new.visibility.as_str())
-    .bind(new.application_mode.as_str())
+    .bind(new.review_mode.as_str())
     .bind(new.capacity)
     .bind(new.reward_asset.as_str())
     .bind(new.reward_amount.as_deref())
@@ -353,7 +354,7 @@ pub async fn apply_update(
              description = CASE WHEN $6 THEN $7 ELSE description END,
              kind = COALESCE($8, kind),
              visibility = COALESCE($9, visibility),
-             application_mode = COALESCE($10, application_mode),
+             review_mode = COALESCE($10, review_mode),
              capacity = COALESCE($11, capacity),
              reward_asset = COALESCE($12, reward_asset),
              reward_amount = CASE WHEN $13 THEN $14::numeric ELSE reward_amount END,
@@ -375,7 +376,7 @@ pub async fn apply_update(
     .bind(update.description.clone().flatten())
     .bind(update.kind.map(|value| value.as_str()))
     .bind(update.visibility.map(|value| value.as_str()))
-    .bind(update.application_mode.map(|value| value.as_str()))
+    .bind(update.review_mode.map(|value| value.as_str()))
     .bind(update.capacity)
     .bind(update.reward_asset.map(|value| value.as_str()))
     .bind(update.reward_amount.is_some())
@@ -624,7 +625,6 @@ pub struct Filter {
     /// Empty means "any published state". Never empty from the API, which
     /// resolves an omitted status to the published states.
     pub statuses: Vec<StrydeStatus>,
-    pub application_mode: Option<ApplicationMode>,
     /// Restrict to work with a reward, or to work without one.
     pub has_reward: Option<bool>,
     pub reward_asset: Option<RewardAsset>,
@@ -642,16 +642,13 @@ pub struct Filter {
 
 /// The published states a public listing shows.
 ///
-/// `draft` is excluded because it is not finished, and the terminal states are
-/// excluded because work that is done is not work to be discovered.
+/// A draft is excluded because it is not finished, and cancelled work because it
+/// is not work to be discovered. Everything about an individual contributor's
+/// progress lives on their submission, so there is no state to hide for it.
 pub const BROWSABLE: &[StrydeStatus] = &[
     StrydeStatus::Open,
     StrydeStatus::Paused,
-    StrydeStatus::Assigned,
-    StrydeStatus::InProgress,
-    StrydeStatus::Submitted,
-    StrydeStatus::Validating,
-    StrydeStatus::ChangesRequested,
+    StrydeStatus::Completed,
 ];
 
 /// Search the published work.
@@ -681,19 +678,18 @@ pub async fn search(conn: &mut Conn, filter: &Filter) -> sqlx::Result<Vec<Stryde
                AND ($2::uuid IS NULL OR s.project_id = $2)
                AND ($3::uuid IS NULL OR p.organization_id = $3)
                AND ($4::text IS NULL OR s.kind = $4)
-               AND ($5::text IS NULL OR s.application_mode = $5)
-               AND ($6::bool IS NULL OR ($6 = (s.reward_asset <> 'none')))
-               AND ($7::text IS NULL OR s.reward_asset = $7)
-               AND ($8::timestamptz IS NULL OR COALESCE(s.deadline_at, 'infinity'::timestamptz) >= $8)
-               AND ($9::text IS NULL OR s.title ILIKE '%' || $9 || '%'
-                    OR s.summary ILIKE '%' || $9 || '%'
-                    OR s.description ILIKE '%' || $9 || '%')
-               AND ($10 OR s.visibility = 'public')
-               AND ($11::timestamptz IS NULL
-                    OR COALESCE(s.deadline_at, 'infinity'::timestamptz) > $11
-                    OR (COALESCE(s.deadline_at, 'infinity'::timestamptz) = $11 AND s.id > $12))
+               AND ($5::bool IS NULL OR $5)
+               AND ($6::text IS NULL OR s.reward_asset = $6)
+               AND ($7::timestamptz IS NULL OR COALESCE(s.deadline_at, 'infinity'::timestamptz) >= $7)
+               AND ($8::text IS NULL OR s.title ILIKE '%' || $8 || '%'
+                    OR s.summary ILIKE '%' || $8 || '%'
+                    OR s.description ILIKE '%' || $8 || '%')
+               AND ($9 OR s.visibility = 'public')
+               AND ($10::timestamptz IS NULL
+                    OR COALESCE(s.deadline_at, 'infinity'::timestamptz) > $10
+                    OR (COALESCE(s.deadline_at, 'infinity'::timestamptz) = $10 AND s.id > $11))
              ORDER BY COALESCE(s.deadline_at, 'infinity'::timestamptz) ASC, s.id ASC
-             LIMIT $13"
+             LIMIT $12"
         )
     } else {
         concat!(
@@ -705,19 +701,18 @@ pub async fn search(conn: &mut Conn, filter: &Filter) -> sqlx::Result<Vec<Stryde
                AND ($2::uuid IS NULL OR s.project_id = $2)
                AND ($3::uuid IS NULL OR p.organization_id = $3)
                AND ($4::text IS NULL OR s.kind = $4)
-               AND ($5::text IS NULL OR s.application_mode = $5)
-               AND ($6::bool IS NULL OR ($6 = (s.reward_asset <> 'none')))
-               AND ($7::text IS NULL OR s.reward_asset = $7)
-               AND ($8::timestamptz IS NULL OR COALESCE(s.deadline_at, 'infinity'::timestamptz) >= $8)
-               AND ($9::text IS NULL OR s.title ILIKE '%' || $9 || '%'
-                    OR s.summary ILIKE '%' || $9 || '%'
-                    OR s.description ILIKE '%' || $9 || '%')
-               AND ($10 OR s.visibility = 'public')
-               AND ($11::timestamptz IS NULL
-                    OR COALESCE(s.published_at, s.created_at) < $11
-                    OR (COALESCE(s.published_at, s.created_at) = $11 AND s.id < $12))
+               AND ($5::bool IS NULL OR $5)
+               AND ($6::text IS NULL OR s.reward_asset = $6)
+               AND ($7::timestamptz IS NULL OR COALESCE(s.deadline_at, 'infinity'::timestamptz) >= $7)
+               AND ($8::text IS NULL OR s.title ILIKE '%' || $8 || '%'
+                    OR s.summary ILIKE '%' || $8 || '%'
+                    OR s.description ILIKE '%' || $8 || '%')
+               AND ($9 OR s.visibility = 'public')
+               AND ($10::timestamptz IS NULL
+                    OR COALESCE(s.published_at, s.created_at) < $10
+                    OR (COALESCE(s.published_at, s.created_at) = $10 AND s.id < $11))
              ORDER BY COALESCE(s.published_at, s.created_at) DESC, s.id DESC
-             LIMIT $13"
+             LIMIT $12"
         )
     };
 
@@ -726,7 +721,6 @@ pub async fn search(conn: &mut Conn, filter: &Filter) -> sqlx::Result<Vec<Stryde
         .bind(filter.project_id)
         .bind(filter.organization_id)
         .bind(filter.kind.map(|value| value.as_str()))
-        .bind(filter.application_mode.map(|value| value.as_str()))
         .bind(filter.has_reward)
         .bind(filter.reward_asset.map(|value| value.as_str()))
         .bind(filter.deadline_after)
@@ -823,3 +817,83 @@ pub async fn project_status_counts(
 }
 
 use std::str::FromStr;
+
+// ─── Cross-cutting counts ─────────────────────────────────────────────────────
+//
+// These are read by the Stryde view and by the publish guard. They live here so
+// the Stryde service does not grow hand-written SQL, and they return counts
+// rather than rows because nothing else about the row is needed.
+
+/// How many places on this Stryde have been allocated or paid.
+pub async fn count_filled_slots(conn: &mut Conn, stryde_id: Uuid) -> sqlx::Result<i64> {
+    sqlx::query_scalar(
+        "SELECT count(*)
+         FROM escrow_slots s
+         JOIN escrow_tasks t ON t.id = s.escrow_task_id
+         WHERE t.stryde_id = $1",
+    )
+    .bind(stryde_id)
+    .fetch_one(&mut *conn)
+    .await
+}
+
+/// Whether this contributor has a submission awaiting a decision.
+pub async fn has_live_submission(
+    conn: &mut Conn,
+    stryde_id: Uuid,
+    user_id: Uuid,
+) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM submissions
+             WHERE stryde_id = $1 AND contributor_user_id = $2
+               AND status IN ('submitted', 'verified')
+         )",
+    )
+    .bind(stryde_id)
+    .bind(user_id)
+    .fetch_one(&mut *conn)
+    .await
+}
+
+/// Whether this contributor has ever delivered work here.
+pub async fn has_any_submission(
+    conn: &mut Conn,
+    stryde_id: Uuid,
+    user_id: Uuid,
+) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM submissions
+             WHERE stryde_id = $1 AND contributor_user_id = $2
+         )",
+    )
+    .bind(stryde_id)
+    .bind(user_id)
+    .fetch_one(&mut *conn)
+    .await
+}
+
+/// Whether any submission is currently waiting for an approval or a rejection.
+///
+/// A Stryde with one of these cannot be cancelled or refunded: the money is
+/// spoken for by work somebody has already delivered.
+pub async fn has_pending_submission(conn: &mut Conn, stryde_id: Uuid) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM submissions
+             WHERE stryde_id = $1 AND status IN ('submitted', 'verified')
+         )",
+    )
+    .bind(stryde_id)
+    .fetch_one(&mut *conn)
+    .await
+}
+
+/// The stored escrow state for a Stryde, when it has a task.
+pub async fn escrow_state(conn: &mut Conn, stryde_id: Uuid) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar("SELECT state FROM escrow_tasks WHERE stryde_id = $1")
+        .bind(stryde_id)
+        .fetch_optional(&mut *conn)
+        .await
+}

@@ -167,7 +167,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         clock: Arc::new(SystemClock),
         email: email_sender.clone(),
         events: Arc::new(events::EventBus::empty()),
-        jobs: Arc::new(workers::build_registry(email_sender, verification)),
+        jobs: Arc::new(workers::build_registry(email_sender, verification, None)),
     });
 
     let app = router::build(state);
@@ -226,7 +226,12 @@ async fn worker(config: Config) -> anyhow::Result<()> {
         cache.clone(),
         Arc::new(SystemClock),
     );
-    let registry = Arc::new(workers::build_registry(email_sender, verification));
+    let escrow = bootstrap::worker_escrow(&config, database.clone(), Arc::new(SystemClock));
+    let registry = Arc::new(workers::build_registry(
+        email_sender,
+        verification,
+        Some(escrow),
+    ));
 
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
 

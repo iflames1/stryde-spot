@@ -1,4 +1,5 @@
 import type { Metadata } from "next"
+import { PageContainer } from "@/components/layout/page-container"
 import { RequireAuth } from "@/lib/auth-guard"
 import { ChooseProject } from "./_components/choose-project"
 
@@ -21,9 +22,9 @@ export const metadata: Metadata = {
 export default function NewStrydePage() {
     return (
         <RequireAuth>
-            <div className="mx-auto max-w-2xl px-4 py-12">
+            <PageContainer width="form" className="py-12">
                 <ChooseProject />
-            </div>
+            </PageContainer>
         </RequireAuth>
     )
 }

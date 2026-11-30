@@ -1,4 +1,5 @@
 import type { Metadata } from "next"
+import { PageContainer } from "@/components/layout/page-container"
 import { OrganizationView } from "./_components/organization-view"
 
 type Params = { params: Promise<{ org: string }> }
@@ -25,8 +26,8 @@ export default async function OrganizationPage({ params }: Params) {
     const { org } = await params
 
     return (
-        <div className="mx-auto max-w-6xl px-4 py-10">
+        <PageContainer className="py-10">
             <OrganizationView slug={org} />
-        </div>
+        </PageContainer>
     )
 }

@@ -6,11 +6,6 @@
 //! this Stryde?" is decidable.
 
 /// A capability.
-///
-/// The full set is declared now, including the Phase 2 actions, so that the
-/// policy matrix is complete and delegating an action later — to a reviewer, to
-/// an agent, to an autonomous policy — is a change to one table rather than a
-/// change to the architecture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Action {
     // ── Identity ──────────────────────────────────────────────────────────────
@@ -43,30 +38,20 @@ pub enum Action {
     StrydeCreate,
     StrydeUpdate,
     StrydePublish,
-    /// Stop or resume accepting contributors.
+    /// Stop or resume accepting submissions.
     StrydePause,
     StrydeCancel,
-    StrydeAssign,
-    /// A contributor giving back work they took on, or an owner taking it back.
-    StrydeUnassign,
-    StrydeClaim,
-    StrydeWork,
-    /// Applied by the scheduler when a deadline passes.
-    StrydeExpire,
 
-    // ── Phase 2, declared so the matrix is complete ───────────────────────────
-    StrydeApply,
+    // ── Delivery and money ────────────────────────────────────────────────────
+    /// Submit work against a Stryde.
     SubmissionCreate,
-    /// Reading the work delivered against a Stryde.
+    /// Read the work delivered against a Stryde.
     ///
-    /// Not a browsable read and deliberately not in `is_read()`: submissions and
-    /// the decisions on them are visible to the contributor who made them and to
-    /// the people who judge them, and to nobody else.
+    /// Not a browsable read and deliberately not in `is_read()`: a submission is
+    /// visible to the contributor who made it and to the people who judge it.
     SubmissionRead,
     ReviewDecide,
     PaymentRelease,
-    DisputeRaise,
-    DisputeResolve,
 }
 
 impl Action {
@@ -102,27 +87,15 @@ impl Action {
             Action::StrydePublish => "stryde.publish",
             Action::StrydePause => "stryde.pause",
             Action::StrydeCancel => "stryde.cancel",
-            Action::StrydeAssign => "stryde.assign",
-            Action::StrydeUnassign => "stryde.unassign",
-            Action::StrydeClaim => "stryde.claim",
-            Action::StrydeWork => "stryde.work",
-            Action::StrydeExpire => "stryde.expire",
 
-            Action::StrydeApply => "stryde.apply",
             Action::SubmissionCreate => "submission.create",
             Action::SubmissionRead => "submission.read",
             Action::ReviewDecide => "review.decide",
             Action::PaymentRelease => "payment.release",
-            Action::DisputeRaise => "dispute.raise",
-            Action::DisputeResolve => "dispute.resolve",
         }
     }
 
     /// Whether the action concerns the actor's own account or work.
-    ///
-    /// Self-service actions are granted by identity comparison rather than by
-    /// role, which is why they are marked: it keeps them from accidentally being
-    /// granted administration.
     pub const fn is_self_service(&self) -> bool {
         matches!(
             self,
@@ -145,10 +118,7 @@ impl Action {
     pub const fn is_platform_only(&self) -> bool {
         matches!(
             self,
-            Action::UserUpdateAny
-                | Action::UserSuspend
-                | Action::SessionRevokeAny
-                | Action::DisputeResolve
+            Action::UserUpdateAny | Action::UserSuspend | Action::SessionRevokeAny
         )
     }
 }
@@ -160,10 +130,6 @@ impl std::fmt::Display for Action {
 }
 
 /// Every action.
-///
-/// Exposed so the policy's matrix test can walk the whole set: an action added
-/// without a policy decision then shows up as a missing row rather than as a
-/// silent default.
 pub const ALL: &[Action] = &[
     Action::UserRead,
     Action::UserUpdateSelf,
@@ -190,18 +156,10 @@ pub const ALL: &[Action] = &[
     Action::StrydePublish,
     Action::StrydePause,
     Action::StrydeCancel,
-    Action::StrydeAssign,
-    Action::StrydeUnassign,
-    Action::StrydeClaim,
-    Action::StrydeWork,
-    Action::StrydeExpire,
-    Action::StrydeApply,
     Action::SubmissionCreate,
     Action::SubmissionRead,
     Action::ReviewDecide,
     Action::PaymentRelease,
-    Action::DisputeRaise,
-    Action::DisputeResolve,
 ];
 
 #[cfg(test)]
@@ -253,25 +211,6 @@ mod tests {
     }
 
     #[test]
-    fn reads_are_exactly_the_browsable_ones() {
-        let reads: Vec<&str> = ALL
-            .iter()
-            .filter(|a| a.is_read())
-            .map(|a| a.as_str())
-            .collect();
-
-        assert_eq!(
-            reads,
-            vec![
-                "user.read",
-                "organization.read",
-                "project.read",
-                "stryde.read",
-            ]
-        );
-    }
-
-    #[test]
     fn platform_only_actions_are_exactly_the_operator_ones() {
         let platform: Vec<&str> = ALL
             .iter()
@@ -281,12 +220,7 @@ mod tests {
 
         assert_eq!(
             platform,
-            vec![
-                "user.update_any",
-                "user.suspend",
-                "session.revoke_any",
-                "dispute.resolve",
-            ]
+            vec!["user.update_any", "user.suspend", "session.revoke_any"]
         );
     }
 

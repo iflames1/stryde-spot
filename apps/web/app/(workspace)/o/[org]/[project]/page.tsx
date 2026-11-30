@@ -1,5 +1,6 @@
 import type { Metadata } from "next"
 import { notFound } from "next/navigation"
+import { PageContainer } from "@/components/layout/page-container"
 import { ApiError, projects } from "@/lib/api"
 import { ProjectView } from "./_components/project-view"
 
@@ -47,8 +48,8 @@ export default async function ProjectPage({ params }: Params) {
     }
 
     return (
-        <div className="mx-auto max-w-6xl px-4 py-10">
+        <PageContainer className="py-10">
             <ProjectView organizationSlug={org} projectSlug={project} />
-        </div>
+        </PageContainer>
     )
 }

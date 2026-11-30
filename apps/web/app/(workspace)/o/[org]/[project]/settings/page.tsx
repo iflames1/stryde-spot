@@ -1,5 +1,6 @@
 import type { Metadata } from "next"
 import { notFound } from "next/navigation"
+import { PageContainer } from "@/components/layout/page-container"
 import { ApiError, projects } from "@/lib/api"
 import { RequireAuth } from "@/lib/auth-guard"
 import { ProjectSettings } from "./_components/project-settings"
@@ -25,9 +26,9 @@ export default async function ProjectSettingsPage({ params }: Params) {
 
     return (
         <RequireAuth>
-            <div className="mx-auto max-w-2xl px-4 py-10">
+            <PageContainer width="form" className="py-10">
                 <ProjectSettings organizationSlug={org} projectSlug={project} />
-            </div>
+            </PageContainer>
         </RequireAuth>
     )
 }

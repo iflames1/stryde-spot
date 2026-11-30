@@ -9,6 +9,7 @@ import { OrganizationForm } from "@/components/organizations/organization-form"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { PageHeader } from "@/components/layout/page-header"
+import { PageContainer } from "@/components/layout/page-container"
 import { OrgMark } from "@/components/organizations/org-mark"
 
 /**
@@ -28,10 +29,10 @@ export function OrganizationsView() {
 
     if (isPending) {
         return (
-            <div className="mx-auto max-w-3xl space-y-6 px-4 py-10">
+            <PageContainer className="space-y-6 py-10">
                 <Skeleton className="h-8 w-48" />
                 <Skeleton className="h-40 w-full" />
-            </div>
+            </PageContainer>
         )
     }
 
@@ -39,7 +40,7 @@ export function OrganizationsView() {
 
     if (items.length === 0) {
         return (
-            <div className="mx-auto max-w-2xl px-4 py-12">
+            <PageContainer width="form" className="py-12">
                 <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
                     Getting started
                 </p>
@@ -63,12 +64,12 @@ export function OrganizationsView() {
                         }
                     />
                 </div>
-            </div>
+            </PageContainer>
         )
     }
 
     return (
-        <div className="mx-auto max-w-3xl px-4 py-10">
+        <PageContainer className="py-10">
             <PageHeader
                 title="Organizations"
                 description="Everything you publish belongs to one of these."
@@ -116,6 +117,6 @@ export function OrganizationsView() {
                     </li>
                 ))}
             </ul>
-        </div>
+        </PageContainer>
     )
 }

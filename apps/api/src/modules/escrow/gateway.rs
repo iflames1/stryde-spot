@@ -18,9 +18,8 @@ use crate::config::EscrowConfig;
 use crate::domain::EscrowTransactionKind;
 use crate::error::{AppError, AppResult, codes};
 use crate::modules::escrow::domain::{
-    self, CONTRIBUTOR_ASSIGNED_SIGNATURE, EVIDENCE_SUBMITTED_SIGNATURE, GET_TASK_SIGNATURE,
-    OnChainTask, TASK_FUNDED_SIGNATURE, TASK_REFUNDED_SIGNATURE, TASK_SETTLED_SIGNATURE,
-    VerifiedEscrowEvent,
+    self, GET_TASK_SIGNATURE, OnChainTask, SLOT_PAID_SIGNATURE, TASK_FUNDED_SIGNATURE,
+    TASK_REFUNDED_SIGNATURE, VerifiedEscrowEvent,
 };
 
 /// Everything the escrow service needs from the network.
@@ -51,6 +50,18 @@ pub trait EscrowGateway: Send + Sync {
         task_key: &str,
         from_block: u64,
     ) -> AppResult<Vec<VerifiedEscrowEvent>>;
+
+    /// The account nonce, for a transaction the operator signs.
+    async fn nonce(&self, address: &str) -> AppResult<u64>;
+
+    /// The current gas price, in wei, as a decimal string.
+    async fn gas_price(&self) -> AppResult<String>;
+
+    /// Estimate the gas a call needs.
+    async fn estimate_gas(&self, from: &str, to: &str, data: &str) -> AppResult<u64>;
+
+    /// Broadcast a signed transaction and return its hash.
+    async fn send_raw_transaction(&self, raw: &str) -> AppResult<String>;
 }
 
 /// Build the gateway, or `None` when the escrow rail is not configured.
@@ -164,6 +175,62 @@ impl EscrowGateway for JsonRpcEscrowGateway {
             codes::ESCROW_TRANSACTION_INVALID,
             "That transaction does not contain the expected escrow event for this Stryde.",
         ))
+    }
+
+    async fn nonce(&self, address: &str) -> AppResult<u64> {
+        let result = self
+            .rpc("eth_getTransactionCount", json!([address, "pending"]))
+            .await?;
+
+        result.as_str().and_then(parse_quantity).ok_or_else(|| {
+            AppError::unavailable(
+                codes::ESCROW_UNAVAILABLE,
+                "The escrow network did not report an account nonce.",
+            )
+        })
+    }
+
+    async fn gas_price(&self) -> AppResult<String> {
+        let result = self.rpc("eth_gasPrice", json!([])).await?;
+
+        let quantity = result.as_str().ok_or_else(|| {
+            AppError::unavailable(
+                codes::ESCROW_UNAVAILABLE,
+                "The escrow network did not report a gas price.",
+            )
+        })?;
+
+        domain::word_to_decimal(&format!("{:0>64}", quantity.trim_start_matches("0x")))
+    }
+
+    async fn estimate_gas(&self, from: &str, to: &str, data: &str) -> AppResult<u64> {
+        let result = self
+            .rpc(
+                "eth_estimateGas",
+                json!([{ "from": from, "to": to, "data": data }]),
+            )
+            .await?;
+
+        result.as_str().and_then(parse_quantity).ok_or_else(|| {
+            AppError::unavailable(
+                codes::ESCROW_UNAVAILABLE,
+                "The escrow network could not estimate the transaction.",
+            )
+        })
+    }
+
+    async fn send_raw_transaction(&self, raw: &str) -> AppResult<String> {
+        let result = self.rpc("eth_sendRawTransaction", json!([raw])).await?;
+
+        result
+            .as_str()
+            .map(|hash| hash.to_ascii_lowercase())
+            .ok_or_else(|| {
+                AppError::unavailable(
+                    codes::ESCROW_UNAVAILABLE,
+                    "The escrow network did not accept the transaction.",
+                )
+            })
     }
 
     async fn task_events(
@@ -427,9 +494,7 @@ impl JsonRpcEscrowGateway {
 fn signature_for(kind: EscrowTransactionKind) -> &'static str {
     match kind {
         EscrowTransactionKind::Fund => TASK_FUNDED_SIGNATURE,
-        EscrowTransactionKind::Assign => CONTRIBUTOR_ASSIGNED_SIGNATURE,
-        EscrowTransactionKind::Evidence => EVIDENCE_SUBMITTED_SIGNATURE,
-        EscrowTransactionKind::Settle => TASK_SETTLED_SIGNATURE,
+        EscrowTransactionKind::Payout => SLOT_PAID_SIGNATURE,
         EscrowTransactionKind::Refund => TASK_REFUNDED_SIGNATURE,
     }
 }
@@ -437,9 +502,7 @@ fn signature_for(kind: EscrowTransactionKind) -> &'static str {
 fn kind_for_topic(topic: &str) -> Option<EscrowTransactionKind> {
     [
         EscrowTransactionKind::Fund,
-        EscrowTransactionKind::Assign,
-        EscrowTransactionKind::Evidence,
-        EscrowTransactionKind::Settle,
+        EscrowTransactionKind::Payout,
         EscrowTransactionKind::Refund,
     ]
     .into_iter()
@@ -476,43 +539,81 @@ fn decode_log_parts(
         .ok_or_else(|| malformed_event("the event has no task id"))?
         .to_ascii_lowercase();
 
-    let actor_address = topics
-        .get(2)
-        .map(|topic| domain::word_to_address(topic))
-        .transpose()?;
+    let body = data.strip_prefix("0x").unwrap_or(data);
 
-    let evidence_hash = match kind {
-        EscrowTransactionKind::Evidence => topics
-            .get(3)
-            .map(|topic| domain::word_to_bytes32(topic))
-            .transpose()?
-            .flatten(),
-        _ => None,
-    };
-
-    let amount = match kind {
-        EscrowTransactionKind::Fund
-        | EscrowTransactionKind::Settle
-        | EscrowTransactionKind::Refund => {
-            let body = data.strip_prefix("0x").unwrap_or(data);
-            if body.len() < 64 {
-                return Err(malformed_event("the event carries no amount"));
-            }
-            Some(domain::word_to_decimal(&body[..64])?)
-        }
-        _ => None,
-    };
-
-    Ok(VerifiedEscrowEvent {
+    let mut event = VerifiedEscrowEvent {
         kind,
         task_key,
         tx_hash: tx_hash.to_ascii_lowercase(),
         block_number,
         from_address: from_address.map(str::to_ascii_lowercase),
-        actor_address,
-        amount,
-        evidence_hash,
-    })
+        actor_address: None,
+        amount: None,
+        slot_index: None,
+        evidence_hash: None,
+    };
+
+    match kind {
+        // TaskFunded(taskId, funder, amountPerSlot, slots, operatorMayPay)
+        EscrowTransactionKind::Fund => {
+            event.actor_address = topics
+                .get(2)
+                .map(|topic| domain::word_to_address(topic))
+                .transpose()?;
+
+            event.amount = Some(word_at(body, 0)?);
+        }
+
+        // SlotPaid(taskId, slot, contributor, evidenceHash, amount)
+        EscrowTransactionKind::Payout => {
+            event.slot_index = topics
+                .get(2)
+                .map(|topic| domain::topic_to_u32(topic))
+                .transpose()?;
+
+            event.actor_address = topics
+                .get(3)
+                .map(|topic| domain::word_to_address(topic))
+                .transpose()?;
+
+            event.evidence_hash = Some(word_bytes32_at(body, 0)?);
+            event.amount = Some(word_at(body, 1)?);
+        }
+
+        // TaskRefunded(taskId, funder, amount)
+        EscrowTransactionKind::Refund => {
+            event.actor_address = topics
+                .get(2)
+                .map(|topic| domain::word_to_address(topic))
+                .transpose()?;
+
+            event.amount = Some(word_at(body, 0)?);
+        }
+    }
+
+    Ok(event)
+}
+
+fn word_at(body: &str, index: usize) -> AppResult<String> {
+    let start = index * 64;
+    let end = start + 64;
+
+    if body.len() < end {
+        return Err(malformed_event("the event carries no amount"));
+    }
+
+    domain::word_to_decimal(&body[start..end])
+}
+
+fn word_bytes32_at(body: &str, index: usize) -> AppResult<String> {
+    let start = index * 64;
+    let end = start + 64;
+
+    if body.len() < end {
+        return Err(malformed_event("the event carries no evidence hash"));
+    }
+
+    Ok(format!("0x{}", &body[start..end]))
 }
 
 fn malformed_event(reason: &str) -> AppError {
@@ -525,9 +626,7 @@ fn malformed_event(reason: &str) -> AppError {
 fn kind_label(kind: EscrowTransactionKind) -> &'static str {
     match kind {
         EscrowTransactionKind::Fund => "funding",
-        EscrowTransactionKind::Assign => "assignment",
-        EscrowTransactionKind::Evidence => "evidence",
-        EscrowTransactionKind::Settle => "settlement",
+        EscrowTransactionKind::Payout => "payout",
         EscrowTransactionKind::Refund => "refund",
     }
 }
@@ -560,9 +659,7 @@ mod tests {
     fn every_event_kind_has_a_distinct_topic() {
         let topics: Vec<String> = [
             EscrowTransactionKind::Fund,
-            EscrowTransactionKind::Assign,
-            EscrowTransactionKind::Evidence,
-            EscrowTransactionKind::Settle,
+            EscrowTransactionKind::Payout,
             EscrowTransactionKind::Refund,
         ]
         .into_iter()
@@ -582,7 +679,12 @@ mod tests {
             task.clone(),
             format!("0x{}{}", "0".repeat(24), "11".repeat(20)),
         ];
-        let data = format!("0x{:0>64}", format!("{:x}", 500_000_000u64));
+        let data = format!(
+            "0x{:0>64}{:0>64}{:0>64}",
+            format!("{:x}", 500_000_000u64),
+            format!("{:x}", 3u64),
+            format!("{:x}", 0u64),
+        );
 
         let event = decode_log_parts(
             &topics,
@@ -601,28 +703,33 @@ mod tests {
     }
 
     #[test]
-    fn an_evidence_log_carries_the_third_topic() {
+    fn a_payout_log_names_the_place_and_the_evidence() {
         let task = domain::task_key(uuid::Uuid::from_u128(7));
         let hash = format!("0x{}", "ab".repeat(32));
+        let contributor = format!("0x{}", "22".repeat(20));
 
         let topics = vec![
-            domain::event_topic(EVIDENCE_SUBMITTED_SIGNATURE),
+            domain::event_topic(SLOT_PAID_SIGNATURE),
             task,
+            format!("0x{:0>64}", "1"),
             format!("0x{}{}", "0".repeat(24), "22".repeat(20)),
-            hash.clone(),
         ];
+
+        let data = format!("0x{}{:064x}", "ab".repeat(32), 500u64);
 
         let event = decode_log_parts(
             &topics,
-            "0x",
-            EscrowTransactionKind::Evidence,
+            &data,
+            EscrowTransactionKind::Payout,
             "0xbeef",
             3,
             None,
         )
         .unwrap();
 
+        assert_eq!(event.slot_index, Some(1));
+        assert_eq!(event.actor_address.as_deref(), Some(contributor.as_str()));
         assert_eq!(event.evidence_hash.as_deref(), Some(hash.as_str()));
-        assert_eq!(event.amount, None);
+        assert_eq!(event.amount.as_deref(), Some("500"));
     }
 }

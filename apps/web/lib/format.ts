@@ -74,30 +74,10 @@ export function statusLabel(status: StrydeStatus): string {
             return "Open"
         case "paused":
             return "Paused"
-        case "assigned":
-            return "Assigned"
-        case "in_progress":
-            return "In progress"
-        case "submitted":
-            return "Submitted"
-        case "validating":
-            return "In review"
-        case "changes_requested":
-            return "Changes requested"
-        case "approved":
-            return "Approved"
-        case "rejected":
-            return "Not accepted"
-        case "payment_pending":
-            return "Payment pending"
         case "completed":
             return "Completed"
         case "cancelled":
             return "Cancelled"
-        case "expired":
-            return "Expired"
-        case "disputed":
-            return "In dispute"
     }
 }
 
@@ -113,9 +93,7 @@ export function isOpenForContributors(status: StrydeStatus): boolean {
 
 /** Whether the work is finished, one way or another. */
 export function isFinished(status: StrydeStatus): boolean {
-    return (
-        status === "completed" || status === "cancelled" || status === "expired"
-    )
+    return status === "completed" || status === "cancelled"
 }
 
 /** A relative time, coarse enough not to need a timer. */
@@ -188,11 +166,11 @@ export function deadlineLabel(iso: string | null): string | null {
 export function submissionStatusLabel(status: SubmissionStatus): string {
     switch (status) {
         case "submitted":
+            return "Checking"
+        case "verified":
             return "Waiting on a decision"
-        case "changes_requested":
-            return "Changes requested"
         case "approved":
-            return "Approved"
+            return "Paid"
         case "rejected":
             return "Not accepted"
         case "superseded":
@@ -207,8 +185,6 @@ export function reviewDecisionLabel(decision: ReviewDecision): string {
             return "Approved"
         case "rejected":
             return "Rejected"
-        case "changes_requested":
-            return "Changes requested"
     }
 }
 

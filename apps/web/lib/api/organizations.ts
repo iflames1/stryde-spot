@@ -149,8 +149,19 @@ export const projects = {
             { token }
         ),
 
-    strydes: (reference: { organization: string; project: string }) =>
+    /**
+     * A project's work.
+     *
+     * With a token from a member of the organization, this also carries the
+     * project's drafts and the Strydes whose reward is still to be funded. A
+     * visitor sees only what is open.
+     */
+    strydes: (
+        reference: { organization: string; project: string },
+        options?: { token?: string | null }
+    ) =>
         api.get<{ data: import("./types").StrydeSummary[] }>(
-            `/api/v1/organizations/${encodeURIComponent(reference.organization)}/projects/${encodeURIComponent(reference.project)}/strydes`
+            `/api/v1/organizations/${encodeURIComponent(reference.organization)}/projects/${encodeURIComponent(reference.project)}/strydes`,
+            options
         ),
 }

@@ -199,64 +199,43 @@ text_enum! {
 }
 
 text_enum! {
-    /// Every state a Stryde can be in.
+    /// The lifecycle state of a Stryde.
     ///
-    /// Transitions between these live in the Strydes module.
-    ///
-    /// Phase 1 implements the transition table and its guards. States that only
-    /// Phase 2 can reach (`submitted` onwards) exist now so the table is complete
-    /// and the engine can be built against it without reshaping the domain.
+    /// Deliberately five states. Everything about one contributor's progress
+    /// lives on their submission, not on the Stryde: a multi-slot task can have
+    /// one place paid, another in review and a third still open, and a single
+    /// status could not say that truthfully.
     pub enum StrydeStatus {
+        /// Written, not yet funded. Only its owner can see it.
         Draft => "draft",
+        /// Funded and accepting submissions.
         Open => "open",
-        /// Published but not accepting contributors. An owner who wants to stop
-        /// new claims without cancelling the work.
+        /// Funded, but closed to new submissions while the owner catches up.
         Paused => "paused",
-        Assigned => "assigned",
-        InProgress => "in_progress",
-        Submitted => "submitted",
-        Validating => "validating",
-        ChangesRequested => "changes_requested",
-        Approved => "approved",
-        Rejected => "rejected",
-        PaymentPending => "payment_pending",
+        /// Every place paid.
         Completed => "completed",
+        /// Cancelled, and refunded when money was locked.
         Cancelled => "cancelled",
-        Expired => "expired",
-        Disputed => "disputed",
     }
 }
 
 impl StrydeStatus {
-    /// A finished Stryde is immutable. Only an explicit dispute resolution may
-    /// move it again, and that is modelled as a transition out of `disputed`
-    /// rather than an edit to a terminal row.
+    /// A finished Stryde is immutable.
     pub fn is_terminal(&self) -> bool {
-        matches!(
-            self,
-            StrydeStatus::Completed | StrydeStatus::Cancelled | StrydeStatus::Expired
-        )
+        matches!(self, StrydeStatus::Completed | StrydeStatus::Cancelled)
     }
 
-    /// Whether the Stryde definition may still be edited.
-    ///
-    /// Only a draft. Once published, changing the requirements would change the
-    /// terms contributors already agreed to.
+    /// Whether the definition may still be edited. Only a draft.
     pub fn is_editable(&self) -> bool {
         matches!(self, StrydeStatus::Draft)
     }
 
-    /// Whether contributors may take this Stryde on.
+    /// Whether a contributor may submit work.
     ///
-    /// A paused Stryde is published but closed to new work, which is the whole
-    /// distinction between `paused` and `open`.
-    pub fn accepts_new_work(&self) -> bool {
+    /// A paused Stryde is funded and readable but closed to new submissions,
+    /// which is the whole difference between `paused` and `open`.
+    pub fn accepts_submissions(&self) -> bool {
         matches!(self, StrydeStatus::Open)
-    }
-
-    /// Whether the reward is owed. Used by the payment guard.
-    pub fn is_payable(&self) -> bool {
-        matches!(self, StrydeStatus::Approved)
     }
 
     pub fn from_db(value: &str) -> AppResult<Self> {
@@ -264,18 +243,8 @@ impl StrydeStatus {
             "draft" => Ok(StrydeStatus::Draft),
             "open" => Ok(StrydeStatus::Open),
             "paused" => Ok(StrydeStatus::Paused),
-            "assigned" => Ok(StrydeStatus::Assigned),
-            "in_progress" => Ok(StrydeStatus::InProgress),
-            "submitted" => Ok(StrydeStatus::Submitted),
-            "validating" => Ok(StrydeStatus::Validating),
-            "changes_requested" => Ok(StrydeStatus::ChangesRequested),
-            "approved" => Ok(StrydeStatus::Approved),
-            "rejected" => Ok(StrydeStatus::Rejected),
-            "payment_pending" => Ok(StrydeStatus::PaymentPending),
             "completed" => Ok(StrydeStatus::Completed),
             "cancelled" => Ok(StrydeStatus::Cancelled),
-            "expired" => Ok(StrydeStatus::Expired),
-            "disputed" => Ok(StrydeStatus::Disputed),
             other => Err(unknown_value("stryde status", other)),
         }
     }
@@ -302,14 +271,16 @@ text_enum! {
 }
 
 text_enum! {
-    /// How a contributor comes to hold a Stryde.
-    pub enum ApplicationMode {
-        /// Anyone may claim it.
-        Open => "open",
-        /// Applicants must be accepted.
-        ApprovalRequired => "approval_required",
-        /// Only people invited by the owner.
-        Invited => "invited",
+    /// How a delivered submission is decided.
+    ///
+    /// `automatic` tasks let the verification providers decide, and the first
+    /// passing submission takes a place. `manual` tasks always wait for the
+    /// organization, even when a provider has already passed the checks.
+    pub enum ReviewMode {
+        /// The organization approves or rejects every submission.
+        Manual => "manual",
+        /// A passing verification pays the first submission that fits.
+        Automatic => "automatic",
     }
 }
 
@@ -364,106 +335,52 @@ text_enum! {
 // ─── Phase 2: participation, delivery, review ─────────────────────────────────
 
 text_enum! {
-    /// Where an application stands.
-    ///
-    /// `withdrawn` is deliberately distinct from `rejected`: a contributor
-    /// changing their mind is not a judgement on them, and the two should not be
-    /// conflated in a contributor's history.
-    pub enum ApplicationStatus {
-        Pending => "pending",
-        Accepted => "accepted",
-        Rejected => "rejected",
-        Withdrawn => "withdrawn",
-    }
-}
-
-impl ApplicationStatus {
-    /// Whether this application still occupies the contributor's one live slot
-    /// on a Stryde.
-    pub fn is_live(&self) -> bool {
-        matches!(
-            self,
-            ApplicationStatus::Pending | ApplicationStatus::Accepted
-        )
-    }
-
-    pub fn is_decided(&self) -> bool {
-        matches!(
-            self,
-            ApplicationStatus::Accepted | ApplicationStatus::Rejected
-        )
-    }
-}
-
-text_enum! {
-    /// Whether a contribution is still expected.
-    pub enum AssignmentStatus {
-        Active => "active",
-        /// The work was approved and finished.
-        Completed => "completed",
-        /// The contributor gave the work back, or an administrator took it back.
-        Abandoned => "abandoned",
-    }
-}
-
-text_enum! {
-    /// How a contributor came to hold the work.
-    ///
-    /// Kept because the difference is operationally meaningful: a claim bypassed
-    /// a review of intent, an accepted application did not.
-    pub enum AssignmentOrigin {
-        Claim => "claim",
-        Application => "application",
-        /// Placed by an administrator, for `invited` Strydes.
-        Direct => "direct",
-    }
-}
-
-text_enum! {
-    /// The state of one submission revision.
+    /// The state of one submission.
     pub enum SubmissionStatus {
-        /// Awaiting a decision. At most one revision is in this state at a time.
+        /// Delivered, checks queued.
         Submitted => "submitted",
-        ChangesRequested => "changes_requested",
+        /// Automated checks passed. Waiting for a place (automatic review) or
+        /// for the organization (manual review).
+        Verified => "verified",
+        /// Accepted and paid. A place is allocated.
         Approved => "approved",
+        /// Not accepted. The contributor may try again while places remain.
         Rejected => "rejected",
-        /// Replaced by a later revision without being reviewed. Only possible
-        /// when the contributor withdrew it before a decision.
+        /// Replaced by a later revision.
         Superseded => "superseded",
     }
 }
 
 impl SubmissionStatus {
-    /// Whether a reviewer still has to act on this revision.
-    pub fn awaits_decision(&self) -> bool {
-        matches!(self, SubmissionStatus::Submitted)
+    /// Whether this submission still occupies the contributor's open attempt.
+    pub fn is_open(&self) -> bool {
+        matches!(
+            self,
+            SubmissionStatus::Submitted | SubmissionStatus::Verified
+        )
     }
 
-    /// Whether the contributor may open a new revision from it.
-    pub fn may_resubmit(&self) -> bool {
-        matches!(self, SubmissionStatus::ChangesRequested)
+    /// Whether a reviewer or the operator still has to decide it.
+    pub fn awaits_decision(&self) -> bool {
+        self.is_open()
     }
 }
 
 text_enum! {
-    /// A reviewer's decision on a submission revision.
+    /// A reviewer's decision on a submission.
     pub enum ReviewDecision {
         Approved => "approved",
         Rejected => "rejected",
-        ChangesRequested => "changes_requested",
     }
 }
 
 impl ReviewDecision {
     /// Whether the decision requires the reviewer to explain themselves.
     ///
-    /// Mirrors the `reviews_negative_decision_explains` constraint, so a request
-    /// is rejected with a field error rather than by the database.
+    /// Mirrors the `reviews_negative_decision_explains` constraint: a rejection
+    /// has to be actionable, so the next attempt can be right.
     pub fn requires_comment(&self) -> bool {
-        matches!(
-            self,
-            ReviewDecision::Rejected | ReviewDecision::ChangesRequested
-        )
+        matches!(self, ReviewDecision::Rejected)
     }
 
     /// The status the reviewed submission moves to.
@@ -471,7 +388,6 @@ impl ReviewDecision {
         match self {
             ReviewDecision::Approved => SubmissionStatus::Approved,
             ReviewDecision::Rejected => SubmissionStatus::Rejected,
-            ReviewDecision::ChangesRequested => SubmissionStatus::ChangesRequested,
         }
     }
 }
@@ -652,24 +568,20 @@ text_enum! {
     pub enum EscrowState {
         AwaitingFunding => "awaiting_funding",
         Funded => "funded",
-        Assigned => "assigned",
-        EvidenceSubmitted => "evidence_submitted",
         Settled => "settled",
         Refunded => "refunded",
     }
 }
 
 impl EscrowState {
-    /// The progress order. Reconciliation only ever moves forward, because the
+    /// The progress order. Reconciliation only moves forward, because the
     /// contract never moves backward.
     pub fn rank(&self) -> u8 {
         match self {
             EscrowState::AwaitingFunding => 0,
             EscrowState::Funded => 1,
-            EscrowState::Assigned => 2,
-            EscrowState::EvidenceSubmitted => 3,
-            EscrowState::Settled => 4,
-            EscrowState::Refunded => 4,
+            EscrowState::Settled => 2,
+            EscrowState::Refunded => 2,
         }
     }
 
@@ -681,10 +593,8 @@ impl EscrowState {
     pub fn from_chain_status(status: u8) -> Option<Self> {
         match status {
             1 => Some(EscrowState::Funded),
-            2 => Some(EscrowState::Assigned),
-            3 => Some(EscrowState::EvidenceSubmitted),
-            4 => Some(EscrowState::Settled),
-            5 => Some(EscrowState::Refunded),
+            2 => Some(EscrowState::Settled),
+            3 => Some(EscrowState::Refunded),
             _ => None,
         }
     }
@@ -694,9 +604,7 @@ text_enum! {
     /// The kind of transaction recorded for a task.
     pub enum EscrowTransactionKind {
         Fund => "fund",
-        Assign => "assign",
-        Evidence => "evidence",
-        Settle => "settle",
+        Payout => "payout",
         Refund => "refund",
     }
 }
@@ -710,25 +618,12 @@ text_enum! {
         Paused => "paused",
         Resumed => "resumed",
         Cancelled => "cancelled",
-        Expired => "expired",
-        Relisted => "relisted",
-        Applied => "applied",
-        ApplicationAccepted => "application_accepted",
-        ApplicationRejected => "application_rejected",
-        ApplicationWithdrawn => "application_withdrawn",
-        Assigned => "assigned",
-        Unassigned => "unassigned",
-        Started => "started",
         Submitted => "submitted",
-        ChangesRequested => "changes_requested",
         Rejected => "rejected",
         Approved => "approved",
-        Disputed => "disputed",
         Completed => "completed",
         EscrowFunded => "escrow_funded",
-        EscrowAssigned => "escrow_assigned",
-        EscrowEvidenceSubmitted => "escrow_evidence_submitted",
-        EscrowSettled => "escrow_settled",
+        EscrowPaid => "escrow_paid",
         EscrowRefunded => "escrow_refunded",
     }
 }
@@ -740,42 +635,21 @@ impl ActivityKind {
     /// cost of getting it wrong is private data on a public page.
     pub fn default_visibility(&self) -> ActivityVisibility {
         match self {
-            // Public: the shape of the work is public information, even when the
-            // people involved are not named.
+            // The shape of the work, and the money moving, are public.
             ActivityKind::Created
             | ActivityKind::Updated
             | ActivityKind::Published
             | ActivityKind::Paused
             | ActivityKind::Resumed
             | ActivityKind::Cancelled
-            | ActivityKind::Expired
-            | ActivityKind::Relisted
-            | ActivityKind::Completed => ActivityVisibility::Public,
-
-            // The money moving is public: the contract already publishes it.
-            ActivityKind::EscrowFunded
-            | ActivityKind::EscrowSettled
+            | ActivityKind::Completed
+            | ActivityKind::EscrowFunded
+            | ActivityKind::EscrowPaid
             | ActivityKind::EscrowRefunded => ActivityVisibility::Public,
 
-            // Participants: who applied, who was chosen, who is working. Visible
-            // to the owner and the contributor, not to the open internet. An
-            // application is between the applicant and the owner.
-            ActivityKind::Applied
-            | ActivityKind::ApplicationAccepted
-            | ActivityKind::ApplicationRejected
-            | ActivityKind::ApplicationWithdrawn
-            | ActivityKind::Assigned
-            | ActivityKind::Unassigned
-            | ActivityKind::Started
-            | ActivityKind::Submitted
-            | ActivityKind::ChangesRequested
-            | ActivityKind::Rejected
-            | ActivityKind::Approved
-            | ActivityKind::Disputed => ActivityVisibility::Participants,
-
-            // Who was chosen and what they delivered is between the parties,
-            // even though the addresses are visible on-chain.
-            ActivityKind::EscrowAssigned | ActivityKind::EscrowEvidenceSubmitted => {
+            // Who delivered what, and what a reviewer said, is between the
+            // contributor and the organization.
+            ActivityKind::Submitted | ActivityKind::Rejected | ActivityKind::Approved => {
                 ActivityVisibility::Participants
             }
         }
@@ -788,12 +662,8 @@ impl ActivityKind {
             self,
             ActivityKind::Created
                 | ActivityKind::Updated
-                | ActivityKind::Applied
-                | ActivityKind::ApplicationWithdrawn
                 | ActivityKind::EscrowFunded
-                | ActivityKind::EscrowAssigned
-                | ActivityKind::EscrowEvidenceSubmitted
-                | ActivityKind::EscrowSettled
+                | ActivityKind::EscrowPaid
                 | ActivityKind::EscrowRefunded
         )
     }
@@ -867,23 +737,7 @@ mod tests {
             "chain_family" => &["evm"],
             "visibility" => &["public", "unlisted"],
             "project_status" => &["draft", "active", "archived"],
-            "stryde_status" => &[
-                "draft",
-                "open",
-                "paused",
-                "assigned",
-                "in_progress",
-                "submitted",
-                "validating",
-                "changes_requested",
-                "approved",
-                "rejected",
-                "payment_pending",
-                "completed",
-                "cancelled",
-                "expired",
-                "disputed",
-            ],
+            "stryde_status" => &["draft", "open", "paused", "completed", "cancelled"],
             "stryde_kind" => &[
                 "task",
                 "bounty",
@@ -895,7 +749,7 @@ mod tests {
                 "community",
                 "other",
             ],
-            "application_mode" => &["open", "approval_required", "invited"],
+            "review_mode" => &["manual", "automatic"],
             "reward_asset" => &["none", "native", "erc20", "fiat"],
             "verification_provider" => {
                 &["github", "x", "chain", "url", "api", "file", "human", "ai"]
@@ -912,17 +766,14 @@ mod tests {
             "verification_token_purpose" => {
                 &["email_verification", "password_reset", "email_change"]
             }
-            "application_status" => &["pending", "accepted", "rejected", "withdrawn"],
-            "assignment_status" => &["active", "completed", "abandoned"],
-            "assignment_origin" => &["claim", "application", "direct"],
             "submission_status" => &[
                 "submitted",
-                "changes_requested",
+                "verified",
                 "approved",
                 "rejected",
                 "superseded",
             ],
-            "review_decision" => &["approved", "rejected", "changes_requested"],
+            "review_decision" => &["approved", "rejected"],
             "evidence_kind" => &[
                 "text",
                 "url",
@@ -938,37 +789,17 @@ mod tests {
                 "paused",
                 "resumed",
                 "cancelled",
-                "expired",
-                "relisted",
-                "applied",
-                "application_accepted",
-                "application_rejected",
-                "application_withdrawn",
-                "assigned",
-                "unassigned",
-                "started",
                 "submitted",
-                "changes_requested",
                 "rejected",
                 "approved",
-                "disputed",
                 "completed",
                 "escrow_funded",
-                "escrow_assigned",
-                "escrow_evidence_submitted",
-                "escrow_settled",
+                "escrow_paid",
                 "escrow_refunded",
             ],
             "activity_visibility" => &["public", "participants", "private"],
-            "escrow_state" => &[
-                "awaiting_funding",
-                "funded",
-                "assigned",
-                "evidence_submitted",
-                "settled",
-                "refunded",
-            ],
-            "escrow_transaction_kind" => &["fund", "assign", "evidence", "settle", "refund"],
+            "escrow_state" => &["awaiting_funding", "funded", "settled", "refunded"],
+            "escrow_transaction_kind" => &["fund", "payout", "refund"],
             "connection_provider" => &["github", "x"],
             "connection_status" => &["active", "expired", "revoked"],
             "verification_status" => &["passed", "failed", "inconclusive", "pending"],
@@ -1025,10 +856,7 @@ mod tests {
             StrydeStatus::ALL.iter().map(|v| v.as_str()),
         );
         assert_matches_schema("stryde_kind", StrydeKind::ALL.iter().map(|v| v.as_str()));
-        assert_matches_schema(
-            "application_mode",
-            ApplicationMode::ALL.iter().map(|v| v.as_str()),
-        );
+        assert_matches_schema("review_mode", ReviewMode::ALL.iter().map(|v| v.as_str()));
         assert_matches_schema("reward_asset", RewardAsset::ALL.iter().map(|v| v.as_str()));
         assert_matches_schema(
             "verification_provider",
@@ -1045,18 +873,6 @@ mod tests {
         assert_matches_schema(
             "verification_token_purpose",
             VerificationTokenPurpose::ALL.iter().map(|v| v.as_str()),
-        );
-        assert_matches_schema(
-            "application_status",
-            ApplicationStatus::ALL.iter().map(|v| v.as_str()),
-        );
-        assert_matches_schema(
-            "assignment_status",
-            AssignmentStatus::ALL.iter().map(|v| v.as_str()),
-        );
-        assert_matches_schema(
-            "assignment_origin",
-            AssignmentOrigin::ALL.iter().map(|v| v.as_str()),
         );
         assert_matches_schema(
             "submission_status",
@@ -1152,7 +968,7 @@ mod tests {
             .map(|s| s.as_str())
             .collect();
 
-        assert_eq!(terminal, vec!["completed", "cancelled", "expired"]);
+        assert_eq!(terminal, vec!["completed", "cancelled"]);
     }
 
     #[test]
@@ -1171,25 +987,14 @@ mod tests {
     }
 
     #[test]
-    fn only_an_open_stryde_accepts_new_work() {
-        let claimable: Vec<&str> = StrydeStatus::ALL
+    fn only_an_open_stryde_accepts_submissions() {
+        let accepting: Vec<&str> = StrydeStatus::ALL
             .iter()
-            .filter(|s| s.accepts_new_work())
+            .filter(|s| s.accepts_submissions())
             .map(|s| s.as_str())
             .collect();
 
-        assert_eq!(claimable, vec!["open"]);
-    }
-
-    #[test]
-    fn only_an_approved_stryde_owes_a_reward() {
-        let payable: Vec<&str> = StrydeStatus::ALL
-            .iter()
-            .filter(|s| s.is_payable())
-            .map(|s| s.as_str())
-            .collect();
-
-        assert_eq!(payable, vec!["approved"]);
+        assert_eq!(accepting, vec!["open"]);
     }
 
     #[test]
@@ -1217,24 +1022,12 @@ mod tests {
     }
 
     #[test]
-    fn a_withdrawn_application_is_not_a_rejection() {
-        // A contributor changing their mind should not read as a judgement on
-        // them anywhere the history is shown.
-        assert!(!ApplicationStatus::Withdrawn.is_decided());
-        assert!(ApplicationStatus::Rejected.is_decided());
-        assert!(!ApplicationStatus::Withdrawn.is_live());
-        assert!(ApplicationStatus::Pending.is_live());
-        assert!(ApplicationStatus::Accepted.is_live());
-    }
-
-    #[test]
     fn a_negative_review_decision_must_explain_itself() {
         // Mirrors the `reviews_negative_decision_explains` constraint, so the
         // service can reject the request with a field error rather than letting
         // the database raise it.
         assert!(!ReviewDecision::Approved.requires_comment());
         assert!(ReviewDecision::Rejected.requires_comment());
-        assert!(ReviewDecision::ChangesRequested.requires_comment());
     }
 
     #[test]
@@ -1247,18 +1040,14 @@ mod tests {
             ReviewDecision::Rejected.resulting_submission_status(),
             SubmissionStatus::Rejected
         );
-        assert_eq!(
-            ReviewDecision::ChangesRequested.resulting_submission_status(),
-            SubmissionStatus::ChangesRequested
-        );
     }
 
     #[test]
-    fn only_a_change_request_invites_a_resubmission() {
-        assert!(SubmissionStatus::ChangesRequested.may_resubmit());
-        assert!(!SubmissionStatus::Rejected.may_resubmit());
-        assert!(!SubmissionStatus::Approved.may_resubmit());
+    fn an_open_submission_is_the_one_awaiting_a_decision() {
         assert!(SubmissionStatus::Submitted.awaits_decision());
+        assert!(SubmissionStatus::Verified.awaits_decision());
+        assert!(!SubmissionStatus::Approved.awaits_decision());
+        assert!(!SubmissionStatus::Rejected.awaits_decision());
         assert!(!SubmissionStatus::Superseded.awaits_decision());
     }
 
@@ -1267,8 +1056,6 @@ mod tests {
     #[test]
     fn activity_about_people_defaults_to_participants_only() {
         for kind in [
-            ActivityKind::Applied,
-            ActivityKind::Assigned,
             ActivityKind::Submitted,
             ActivityKind::Approved,
             ActivityKind::Rejected,
@@ -1300,20 +1087,20 @@ mod tests {
     }
 
     #[test]
-    fn creating_and_applying_are_not_treated_as_transitions() {
+    fn creating_is_not_treated_as_a_transition() {
         assert!(!ActivityKind::Created.is_transition());
-        assert!(!ActivityKind::Applied.is_transition());
+        assert!(!ActivityKind::EscrowPaid.is_transition());
         assert!(ActivityKind::Published.is_transition());
         assert!(ActivityKind::Approved.is_transition());
     }
 
     #[test]
     fn values_serialise_as_their_wire_names() {
-        let json = serde_json::to_string(&StrydeStatus::ChangesRequested).unwrap();
-        assert_eq!(json, "\"changes_requested\"");
+        let json = serde_json::to_string(&StrydeStatus::Completed).unwrap();
+        assert_eq!(json, "\"completed\"");
         assert_eq!(
-            serde_json::from_str::<StrydeStatus>("\"changes_requested\"").unwrap(),
-            StrydeStatus::ChangesRequested
+            serde_json::from_str::<StrydeStatus>("\"completed\"").unwrap(),
+            StrydeStatus::Completed
         );
 
         // Multi-word variants are the ones a `rename_all` rule is most likely to

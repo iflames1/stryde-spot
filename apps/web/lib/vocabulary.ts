@@ -6,13 +6,7 @@
  * through components.
  */
 
-import type {
-    ApplicationMode,
-    ApplicationStatus,
-    OrgRole,
-    StrydeKind,
-    StrydeStatus,
-} from "@/lib/api"
+import type { OrgRole, ReviewMode, StrydeKind, StrydeStatus } from "@/lib/api"
 
 export type Labelled<T extends string> = { value: T; label: string }
 
@@ -37,25 +31,12 @@ export const STRYDE_KINDS: Labelled<StrydeKind>[] = [
 export const BROWSABLE_STATUSES: Labelled<StrydeStatus>[] = [
     { value: "open", label: "Open" },
     { value: "paused", label: "Paused" },
-    { value: "assigned", label: "Assigned" },
-    { value: "in_progress", label: "In progress" },
-    { value: "submitted", label: "Submitted" },
-    { value: "validating", label: "In review" },
-    { value: "changes_requested", label: "Changes requested" },
     { value: "completed", label: "Completed" },
 ]
 
-export const APPLICATION_MODES: Labelled<ApplicationMode>[] = [
-    { value: "open", label: "Anyone can claim" },
-    { value: "approval_required", label: "Apply to be chosen" },
-    { value: "invited", label: "Invitation only" },
-]
-
-export const APPLICATION_STATUSES: Labelled<ApplicationStatus>[] = [
-    { value: "pending", label: "Awaiting a decision" },
-    { value: "accepted", label: "Accepted" },
-    { value: "rejected", label: "Not chosen" },
-    { value: "withdrawn", label: "Withdrawn" },
+export const REVIEW_MODES: Labelled<ReviewMode>[] = [
+    { value: "manual", label: "I review each submission" },
+    { value: "automatic", label: "Pay the first that passes" },
 ]
 
 export const ORG_ROLES: Labelled<OrgRole>[] = [

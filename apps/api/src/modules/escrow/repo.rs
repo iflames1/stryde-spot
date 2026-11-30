@@ -1,25 +1,26 @@
 //! Escrow persistence.
 //!
 //! The task row is a cached observation of the contract, plus the application
-//! facts the contract cannot know: which submission the evidence hash commits
-//! to, which account owns the contributor address, and which user funded it.
-//! The transaction table is append-only.
+//! facts the contract cannot know: which user funded it and which submission each
+//! paid place belongs to. The transaction and slot tables are append-only once a
+//! payout is confirmed.
+
+use std::str::FromStr;
 
 use chrono::{DateTime, Utc};
 use sqlx::Row;
 use uuid::Uuid;
 
-use crate::domain::{EscrowState, EscrowTransactionKind};
-use crate::error::AppResult;
+use crate::domain::EscrowState;
+use crate::error::{AppError, codes};
 use crate::platform::db::Conn;
 
 macro_rules! escrow_columns {
     () => {
         "id, stryde_id, chain_id, contract_address, token_address, token_decimals, \
-         task_key, amount::text AS amount, funder_user_id, funder_address, \
-         contributor_user_id, contributor_address, submission_id, evidence_hash, state, \
-         funded_at, assigned_at, evidence_at, funded_block, last_synced_block, \
-         last_synced_at, created_at, updated_at"
+         task_key, amount_per_slot::text AS amount_per_slot, slots, paid_slots, \
+         operator_may_pay, funder_user_id, funder_address, state, funded_at, funded_block, \
+         last_synced_block, last_synced_at, created_at, updated_at"
     };
 }
 
@@ -32,22 +33,26 @@ pub struct EscrowTask {
     pub token_address: String,
     pub token_decimals: i16,
     pub task_key: String,
-    pub amount: String,
+    pub amount_per_slot: String,
+    pub slots: i32,
+    pub paid_slots: i32,
+    pub operator_may_pay: bool,
     pub funder_user_id: Uuid,
     pub funder_address: String,
-    pub contributor_user_id: Option<Uuid>,
-    pub contributor_address: Option<String>,
-    pub submission_id: Option<Uuid>,
-    pub evidence_hash: Option<String>,
     pub state: EscrowState,
     pub funded_at: Option<DateTime<Utc>>,
-    pub assigned_at: Option<DateTime<Utc>>,
-    pub evidence_at: Option<DateTime<Utc>>,
     pub funded_block: Option<i64>,
     pub last_synced_block: Option<i64>,
     pub last_synced_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+
+impl EscrowTask {
+    /// How many places remain unpaid.
+    pub fn slots_remaining(&self) -> i32 {
+        (self.slots - self.paid_slots).max(0)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -56,24 +61,33 @@ pub struct EscrowTransaction {
     pub escrow_task_id: Uuid,
     pub chain_id: i64,
     pub tx_hash: String,
-    pub kind: EscrowTransactionKind,
+    pub kind: crate::domain::EscrowTransactionKind,
     pub block_number: i64,
     pub from_address: Option<String>,
     pub created_at: DateTime<Utc>,
 }
 
-/// The fields an observation may fill in.
+/// One paid place.
+#[derive(Debug, Clone)]
+pub struct EscrowSlot {
+    pub id: Uuid,
+    pub escrow_task_id: Uuid,
+    pub slot_index: i32,
+    pub contributor_user_id: Uuid,
+    pub contributor_address: String,
+    pub submission_id: Uuid,
+    pub evidence_hash: String,
+    pub state: String,
+    pub tx_hash: Option<String>,
+    pub paid_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Observation {
     pub state: Option<EscrowState>,
     pub funder_address: Option<String>,
-    pub contributor_user_id: Option<Uuid>,
-    pub contributor_address: Option<String>,
-    pub submission_id: Option<Uuid>,
-    pub evidence_hash: Option<String>,
     pub funded_at: Option<DateTime<Utc>>,
-    pub assigned_at: Option<DateTime<Utc>>,
-    pub evidence_at: Option<DateTime<Utc>>,
     pub funded_block: Option<i64>,
     pub last_synced_block: Option<i64>,
 }
@@ -86,12 +100,19 @@ pub struct NewEscrowTask {
     pub token_address: String,
     pub token_decimals: i16,
     pub task_key: String,
-    pub amount: String,
+    pub amount_per_slot: String,
+    pub slots: i32,
+    pub operator_may_pay: bool,
     pub funder_user_id: Uuid,
     pub funder_address: String,
 }
 
-fn map_task(row: &sqlx::postgres::PgRow) -> AppResult<EscrowTask> {
+fn decode_state(value: &str) -> Result<EscrowState, sqlx::Error> {
+    EscrowState::from_str(value)
+        .map_err(|_| sqlx::Error::Decode(format!("unknown escrow state `{value}`").into()))
+}
+
+fn map_task(row: &sqlx::postgres::PgRow) -> Result<EscrowTask, sqlx::Error> {
     let state: String = row.try_get("state")?;
 
     Ok(EscrowTask {
@@ -102,19 +123,14 @@ fn map_task(row: &sqlx::postgres::PgRow) -> AppResult<EscrowTask> {
         token_address: row.try_get("token_address")?,
         token_decimals: row.try_get("token_decimals")?,
         task_key: row.try_get("task_key")?,
-        amount: row.try_get("amount")?,
+        amount_per_slot: row.try_get("amount_per_slot")?,
+        slots: row.try_get("slots")?,
+        paid_slots: row.try_get("paid_slots")?,
+        operator_may_pay: row.try_get("operator_may_pay")?,
         funder_user_id: row.try_get("funder_user_id")?,
         funder_address: row.try_get("funder_address")?,
-        contributor_user_id: row.try_get("contributor_user_id")?,
-        contributor_address: row.try_get("contributor_address")?,
-        submission_id: row.try_get("submission_id")?,
-        evidence_hash: row.try_get("evidence_hash")?,
-        state: state.parse().map_err(|_| {
-            crate::error::AppError::internal(anyhow::anyhow!("bad escrow state: {state}"))
-        })?,
+        state: decode_state(&state)?,
         funded_at: row.try_get("funded_at")?,
-        assigned_at: row.try_get("assigned_at")?,
-        evidence_at: row.try_get("evidence_at")?,
         funded_block: row.try_get("funded_block")?,
         last_synced_block: row.try_get("last_synced_block")?,
         last_synced_at: row.try_get("last_synced_at")?,
@@ -123,7 +139,7 @@ fn map_task(row: &sqlx::postgres::PgRow) -> AppResult<EscrowTask> {
     })
 }
 
-pub async fn find_by_stryde(conn: &mut Conn, stryde_id: Uuid) -> AppResult<Option<EscrowTask>> {
+pub async fn find_by_stryde(conn: &mut Conn, stryde_id: Uuid) -> sqlx::Result<Option<EscrowTask>> {
     let row = sqlx::query(concat!(
         "SELECT ",
         escrow_columns!(),
@@ -136,11 +152,7 @@ pub async fn find_by_stryde(conn: &mut Conn, stryde_id: Uuid) -> AppResult<Optio
     row.as_ref().map(map_task).transpose()
 }
 
-/// Lock the task row for an update.
-///
-/// Every write path takes this lock first, so two confirmations racing on the
-/// same Stryde serialise and the second sees the first's state.
-pub async fn lock_by_stryde(conn: &mut Conn, stryde_id: Uuid) -> AppResult<Option<EscrowTask>> {
+pub async fn lock_by_stryde(conn: &mut Conn, stryde_id: Uuid) -> sqlx::Result<Option<EscrowTask>> {
     let row = sqlx::query(concat!(
         "SELECT ",
         escrow_columns!(),
@@ -153,12 +165,12 @@ pub async fn lock_by_stryde(conn: &mut Conn, stryde_id: Uuid) -> AppResult<Optio
     row.as_ref().map(map_task).transpose()
 }
 
-pub async fn insert(conn: &mut Conn, new: &NewEscrowTask) -> AppResult<EscrowTask> {
+pub async fn insert(conn: &mut Conn, new: &NewEscrowTask) -> sqlx::Result<EscrowTask> {
     let row = sqlx::query(concat!(
         "INSERT INTO escrow_tasks
              (id, stryde_id, chain_id, contract_address, token_address, token_decimals,
-              task_key, amount, funder_user_id, funder_address)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::numeric, $9, $10)
+              task_key, amount_per_slot, slots, operator_may_pay, funder_user_id, funder_address)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::numeric, $9, $10, $11, $12)
          RETURNING ",
         escrow_columns!()
     ))
@@ -169,7 +181,9 @@ pub async fn insert(conn: &mut Conn, new: &NewEscrowTask) -> AppResult<EscrowTas
     .bind(&new.token_address)
     .bind(new.token_decimals)
     .bind(&new.task_key)
-    .bind(&new.amount)
+    .bind(&new.amount_per_slot)
+    .bind(new.slots)
+    .bind(new.operator_may_pay)
     .bind(new.funder_user_id)
     .bind(&new.funder_address)
     .fetch_one(&mut *conn)
@@ -178,10 +192,7 @@ pub async fn insert(conn: &mut Conn, new: &NewEscrowTask) -> AppResult<EscrowTas
     map_task(&row)
 }
 
-/// Point an unfunded preparation at the currently configured contract.
-///
-/// Only `awaiting_funding` rows may be rebound, and the caller checks that before
-/// calling: a funded row's contract is the one holding its money.
+/// Re-bind an unfunded preparation to the current contract and amounts.
 #[allow(clippy::too_many_arguments)]
 pub async fn rebind(
     conn: &mut Conn,
@@ -190,19 +201,17 @@ pub async fn rebind(
     contract_address: &str,
     token_address: &str,
     token_decimals: i16,
-    amount: &str,
+    amount_per_slot: &str,
+    slots: i32,
+    operator_may_pay: bool,
     funder_user_id: Uuid,
     funder_address: &str,
-) -> AppResult<EscrowTask> {
+) -> sqlx::Result<EscrowTask> {
     let row = sqlx::query(concat!(
         "UPDATE escrow_tasks SET
-             chain_id = $2,
-             contract_address = $3,
-             token_address = $4,
-             token_decimals = $5,
-             amount = $6::numeric,
-             funder_user_id = $7,
-             funder_address = $8
+             chain_id = $2, contract_address = $3, token_address = $4, token_decimals = $5,
+             amount_per_slot = $6::numeric, slots = $7, operator_may_pay = $8,
+             funder_user_id = $9, funder_address = $10
          WHERE id = $1 AND state = 'awaiting_funding'
          RETURNING ",
         escrow_columns!()
@@ -212,7 +221,9 @@ pub async fn rebind(
     .bind(contract_address)
     .bind(token_address)
     .bind(token_decimals)
-    .bind(amount)
+    .bind(amount_per_slot)
+    .bind(slots)
+    .bind(operator_may_pay)
     .bind(funder_user_id)
     .bind(funder_address)
     .fetch_one(&mut *conn)
@@ -221,28 +232,18 @@ pub async fn rebind(
     map_task(&row)
 }
 
-/// Save a verified observation.
-///
-/// `COALESCE` is deliberate: a reconciliation that only learned the state must
-/// not erase the submission the evidence hash was tied to.
 pub async fn observe(
     conn: &mut Conn,
     id: Uuid,
     observation: &Observation,
-) -> AppResult<EscrowTask> {
+) -> sqlx::Result<EscrowTask> {
     let row = sqlx::query(concat!(
         "UPDATE escrow_tasks SET
              state = COALESCE($2, state),
              funder_address = COALESCE($3, funder_address),
-             contributor_user_id = COALESCE($4, contributor_user_id),
-             contributor_address = COALESCE($5, contributor_address),
-             submission_id = COALESCE($6, submission_id),
-             evidence_hash = COALESCE($7, evidence_hash),
-             funded_at = COALESCE($8, funded_at),
-             assigned_at = COALESCE($9, assigned_at),
-             evidence_at = COALESCE($10, evidence_at),
-             funded_block = COALESCE($11, funded_block),
-             last_synced_block = COALESCE($12, last_synced_block),
+             funded_at = COALESCE($4, funded_at),
+             funded_block = COALESCE($5, funded_block),
+             last_synced_block = COALESCE($6, last_synced_block),
              last_synced_at = now()
          WHERE id = $1
          RETURNING ",
@@ -250,14 +251,8 @@ pub async fn observe(
     ))
     .bind(id)
     .bind(observation.state.map(|state| state.as_str()))
-    .bind(observation.funder_address.clone())
-    .bind(observation.contributor_user_id)
-    .bind(observation.contributor_address.clone())
-    .bind(observation.submission_id)
-    .bind(observation.evidence_hash.clone())
+    .bind(observation.funder_address.as_deref())
     .bind(observation.funded_at)
-    .bind(observation.assigned_at)
-    .bind(observation.evidence_at)
     .bind(observation.funded_block)
     .bind(observation.last_synced_block)
     .fetch_one(&mut *conn)
@@ -266,51 +261,241 @@ pub async fn observe(
     map_task(&row)
 }
 
+/// Record the transaction that is paying a place, before it is confirmed.
+///
+/// This is what makes a retried automatic payout safe: the second attempt sees
+/// the hash and waits instead of signing a second transaction.
+pub async fn set_slot_tx(conn: &mut Conn, slot_id: Uuid, tx_hash: &str) -> sqlx::Result<()> {
+    sqlx::query("UPDATE escrow_slots SET tx_hash = $2 WHERE id = $1 AND tx_hash IS NULL")
+        .bind(slot_id)
+        .bind(tx_hash)
+        .execute(&mut *conn)
+        .await?;
+
+    Ok(())
+}
+
+/// Record one confirmed place.
+pub async fn mark_slot_paid(
+    conn: &mut Conn,
+    task_id: Uuid,
+    slot_index: i32,
+    tx_hash: &str,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE escrow_slots
+         SET state = 'paid', tx_hash = $3, paid_at = now()
+         WHERE escrow_task_id = $1 AND slot_index = $2 AND state = 'reserved'",
+    )
+    .bind(task_id)
+    .bind(slot_index)
+    .bind(tx_hash)
+    .execute(&mut *conn)
+    .await?;
+
+    Ok(())
+}
+
+/// Bump the paid counter, and settle the task when it fills.
+pub async fn increment_paid_slots(conn: &mut Conn, task_id: Uuid) -> sqlx::Result<EscrowTask> {
+    let row = sqlx::query(concat!(
+        "UPDATE escrow_tasks SET
+             paid_slots = paid_slots + 1,
+             state = CASE WHEN paid_slots + 1 >= slots THEN 'settled' ELSE state END
+         WHERE id = $1
+         RETURNING ",
+        escrow_columns!()
+    ))
+    .bind(task_id)
+    .fetch_one(&mut *conn)
+    .await?;
+
+    map_task(&row)
+}
+
+// ─── Slots ────────────────────────────────────────────────────────────────────
+
+macro_rules! slot_columns {
+    () => {
+        "id, escrow_task_id, slot_index, contributor_user_id, contributor_address, \
+         submission_id, evidence_hash, state, tx_hash, paid_at, created_at"
+    };
+}
+
+fn map_slot(row: &sqlx::postgres::PgRow) -> Result<EscrowSlot, sqlx::Error> {
+    Ok(EscrowSlot {
+        id: row.try_get("id")?,
+        escrow_task_id: row.try_get("escrow_task_id")?,
+        slot_index: row.try_get("slot_index")?,
+        contributor_user_id: row.try_get("contributor_user_id")?,
+        contributor_address: row.try_get("contributor_address")?,
+        submission_id: row.try_get("submission_id")?,
+        evidence_hash: row.try_get("evidence_hash")?,
+        state: row.try_get("state")?,
+        tx_hash: row.try_get("tx_hash")?,
+        paid_at: row.try_get("paid_at")?,
+        created_at: row.try_get("created_at")?,
+    })
+}
+
+/// The lowest place index that is not allocated yet.
+pub async fn next_free_slot(conn: &mut Conn, task_id: Uuid) -> sqlx::Result<Option<i32>> {
+    let used: Vec<i32> =
+        sqlx::query_scalar("SELECT slot_index FROM escrow_slots WHERE escrow_task_id = $1")
+            .bind(task_id)
+            .fetch_all(&mut *conn)
+            .await?;
+
+    Ok((0..32).find(|index| !used.contains(index)))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn insert_slot(
+    conn: &mut Conn,
+    id: Uuid,
+    task_id: Uuid,
+    slot_index: i32,
+    contributor_user_id: Uuid,
+    contributor_address: &str,
+    submission_id: Uuid,
+    evidence_hash: &str,
+) -> sqlx::Result<EscrowSlot> {
+    let row = sqlx::query(concat!(
+        "INSERT INTO escrow_slots
+             (id, escrow_task_id, slot_index, contributor_user_id, contributor_address,
+              submission_id, evidence_hash)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         RETURNING ",
+        slot_columns!()
+    ))
+    .bind(id)
+    .bind(task_id)
+    .bind(slot_index)
+    .bind(contributor_user_id)
+    .bind(contributor_address)
+    .bind(submission_id)
+    .bind(evidence_hash)
+    .fetch_one(&mut *conn)
+    .await?;
+
+    map_slot(&row)
+}
+
+pub async fn find_slot(
+    conn: &mut Conn,
+    task_id: Uuid,
+    slot_index: i32,
+) -> sqlx::Result<Option<EscrowSlot>> {
+    let row = sqlx::query(concat!(
+        "SELECT ",
+        slot_columns!(),
+        " FROM escrow_slots WHERE escrow_task_id = $1 AND slot_index = $2"
+    ))
+    .bind(task_id)
+    .bind(slot_index)
+    .fetch_optional(&mut *conn)
+    .await?;
+
+    row.as_ref().map(map_slot).transpose()
+}
+
+pub async fn find_slot_for_submission(
+    conn: &mut Conn,
+    submission_id: Uuid,
+) -> sqlx::Result<Option<EscrowSlot>> {
+    let row = sqlx::query(concat!(
+        "SELECT ",
+        slot_columns!(),
+        " FROM escrow_slots WHERE submission_id = $1"
+    ))
+    .bind(submission_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+
+    row.as_ref().map(map_slot).transpose()
+}
+
+pub async fn list_slots(conn: &mut Conn, task_id: Uuid) -> sqlx::Result<Vec<EscrowSlot>> {
+    let rows = sqlx::query(concat!(
+        "SELECT ",
+        slot_columns!(),
+        " FROM escrow_slots WHERE escrow_task_id = $1 ORDER BY slot_index"
+    ))
+    .bind(task_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    rows.iter().map(map_slot).collect()
+}
+
+pub async fn count_slots(conn: &mut Conn, task_id: Uuid) -> sqlx::Result<i64> {
+    sqlx::query_scalar("SELECT count(*) FROM escrow_slots WHERE escrow_task_id = $1")
+        .bind(task_id)
+        .fetch_one(&mut *conn)
+        .await
+}
+
+// ─── Transactions ─────────────────────────────────────────────────────────────
+
+fn map_transaction(row: &sqlx::postgres::PgRow) -> Result<EscrowTransaction, sqlx::Error> {
+    let kind: String = row.try_get("kind")?;
+
+    Ok(EscrowTransaction {
+        id: row.try_get("id")?,
+        escrow_task_id: row.try_get("escrow_task_id")?,
+        chain_id: row.try_get("chain_id")?,
+        tx_hash: row.try_get("tx_hash")?,
+        kind: crate::domain::EscrowTransactionKind::from_str(&kind)
+            .map_err(|_| sqlx::Error::Decode(format!("unknown escrow kind `{kind}`").into()))?,
+        block_number: row.try_get("block_number")?,
+        from_address: row.try_get("from_address")?,
+        created_at: row.try_get("created_at")?,
+    })
+}
+
 pub async fn find_transaction(
     conn: &mut Conn,
-    escrow_task_id: Uuid,
-    kind: EscrowTransactionKind,
-) -> AppResult<Option<EscrowTransaction>> {
+    task_id: Uuid,
+    kind: crate::domain::EscrowTransactionKind,
+) -> sqlx::Result<Option<EscrowTransaction>> {
     let row = sqlx::query(
         "SELECT id, escrow_task_id, chain_id, tx_hash, kind, block_number, from_address, created_at
-         FROM escrow_transactions
-         WHERE escrow_task_id = $1 AND kind = $2",
+         FROM escrow_transactions WHERE escrow_task_id = $1 AND kind = $2
+         ORDER BY created_at LIMIT 1",
     )
-    .bind(escrow_task_id)
+    .bind(task_id)
     .bind(kind.as_str())
     .fetch_optional(&mut *conn)
     .await?;
 
-    Ok(row.as_ref().map(map_transaction).transpose()?)
+    row.as_ref().map(map_transaction).transpose()
 }
 
-/// Whether this transaction hash has already been recorded anywhere.
 pub async fn find_transaction_by_hash(
     conn: &mut Conn,
     chain_id: i64,
     tx_hash: &str,
-) -> AppResult<Option<EscrowTransaction>> {
+) -> sqlx::Result<Option<EscrowTransaction>> {
     let row = sqlx::query(
         "SELECT id, escrow_task_id, chain_id, tx_hash, kind, block_number, from_address, created_at
-         FROM escrow_transactions
-         WHERE chain_id = $1 AND tx_hash = $2",
+         FROM escrow_transactions WHERE chain_id = $1 AND tx_hash = $2",
     )
     .bind(chain_id)
-    .bind(tx_hash)
+    .bind(tx_hash.to_ascii_lowercase())
     .fetch_optional(&mut *conn)
     .await?;
 
-    Ok(row.as_ref().map(map_transaction).transpose()?)
+    row.as_ref().map(map_transaction).transpose()
 }
 
 #[allow(clippy::too_many_arguments)]
 pub async fn insert_transaction(
     conn: &mut Conn,
     id: Uuid,
-    escrow_task_id: Uuid,
+    task_id: Uuid,
     chain_id: i64,
     tx_hash: &str,
-    kind: EscrowTransactionKind,
+    kind: crate::domain::EscrowTransactionKind,
     block_number: i64,
     from_address: Option<&str>,
 ) -> sqlx::Result<EscrowTransaction> {
@@ -321,12 +506,12 @@ pub async fn insert_transaction(
          RETURNING id, escrow_task_id, chain_id, tx_hash, kind, block_number, from_address, created_at",
     )
     .bind(id)
-    .bind(escrow_task_id)
+    .bind(task_id)
     .bind(chain_id)
-    .bind(tx_hash)
+    .bind(tx_hash.to_ascii_lowercase())
     .bind(kind.as_str())
     .bind(block_number)
-    .bind(from_address)
+    .bind(from_address.map(str::to_ascii_lowercase))
     .fetch_one(&mut *conn)
     .await?;
 
@@ -335,42 +520,36 @@ pub async fn insert_transaction(
 
 pub async fn list_transactions(
     conn: &mut Conn,
-    escrow_task_id: Uuid,
-) -> AppResult<Vec<EscrowTransaction>> {
+    task_id: Uuid,
+) -> sqlx::Result<Vec<EscrowTransaction>> {
     let rows = sqlx::query(
         "SELECT id, escrow_task_id, chain_id, tx_hash, kind, block_number, from_address, created_at
-         FROM escrow_transactions
-         WHERE escrow_task_id = $1
-         ORDER BY block_number, created_at",
+         FROM escrow_transactions WHERE escrow_task_id = $1 ORDER BY created_at, id",
     )
-    .bind(escrow_task_id)
+    .bind(task_id)
     .fetch_all(&mut *conn)
     .await?;
 
-    Ok(rows
-        .iter()
-        .map(map_transaction)
-        .collect::<sqlx::Result<Vec<_>>>()?)
+    rows.iter().map(map_transaction).collect()
 }
 
-fn map_transaction(row: &sqlx::postgres::PgRow) -> sqlx::Result<EscrowTransaction> {
-    let kind: String = row.try_get("kind")?;
-
-    let kind = kind.parse().map_err(|_| {
-        sqlx::Error::Decode(Box::new(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            format!("bad escrow transaction kind: {kind}"),
-        )))
-    })?;
-
-    Ok(EscrowTransaction {
-        id: row.try_get("id")?,
-        escrow_task_id: row.try_get("escrow_task_id")?,
-        chain_id: row.try_get("chain_id")?,
-        tx_hash: row.try_get("tx_hash")?,
-        kind,
-        block_number: row.try_get("block_number")?,
-        from_address: row.try_get("from_address")?,
-        created_at: row.try_get("created_at")?,
-    })
+/// Translate a uniqueness violation from a slot insert into a readable refusal.
+///
+/// The service checks for a free place first; this exists for the race that
+/// check cannot cover, where two approvals allocate the same index.
+pub fn slot_conflict(error: &sqlx::Error) -> AppError {
+    match error
+        .as_database_error()
+        .and_then(|database| database.constraint())
+    {
+        Some("escrow_slots_task_slot_key") => AppError::conflict(
+            codes::ESCROW_STATE_CONFLICT,
+            "That place has just been taken by another submission.",
+        ),
+        Some("escrow_slots_task_contributor_key") => AppError::conflict(
+            codes::ESCROW_STATE_CONFLICT,
+            "This contributor already holds a place on this Stryde.",
+        ),
+        _ => AppError::from(sqlx::Error::Protocol(error.to_string())),
+    }
 }

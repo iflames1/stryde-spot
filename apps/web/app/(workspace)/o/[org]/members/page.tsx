@@ -1,5 +1,6 @@
 import type { Metadata } from "next"
 import { notFound } from "next/navigation"
+import { PageContainer } from "@/components/layout/page-container"
 import { RequireAuth } from "@/lib/auth-guard"
 import { MembersView } from "./_components/members-view"
 
@@ -25,9 +26,9 @@ export default async function MembersPage({ params }: Params) {
 
     return (
         <RequireAuth>
-            <div className="mx-auto max-w-3xl px-4 py-10">
+            <PageContainer width="form" className="py-10">
                 <MembersView organizationSlug={org} />
-            </div>
+            </PageContainer>
         </RequireAuth>
     )
 }
