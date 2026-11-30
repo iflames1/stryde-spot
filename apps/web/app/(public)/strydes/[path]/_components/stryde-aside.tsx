@@ -55,7 +55,7 @@ export function StrydeAside({
                             : "All taken"}
                     </Fact>
 
-                    <Fact label="How to join">
+                    <Fact label="Decision">
                         {labelFor(REVIEW_MODES, stryde.review_mode)}
                     </Fact>
 

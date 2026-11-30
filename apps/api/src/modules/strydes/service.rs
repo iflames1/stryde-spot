@@ -304,8 +304,6 @@ pub struct CreateStrydeRequest {
     pub kind: StrydeKind,
     #[serde(default = "default_visibility")]
     pub visibility: Visibility,
-    #[serde(default = "default_review_mode")]
-    pub review_mode: ReviewMode,
     /// How many places the reward funds.
     #[serde(default = "one")]
     pub capacity: i32,
@@ -330,10 +328,6 @@ fn default_visibility() -> Visibility {
     Visibility::Public
 }
 
-fn default_review_mode() -> ReviewMode {
-    ReviewMode::Manual
-}
-
 fn one() -> i32 {
     1
 }
@@ -345,7 +339,6 @@ pub struct UpdateStrydeRequest {
     pub description: Option<String>,
     pub kind: Option<StrydeKind>,
     pub visibility: Option<Visibility>,
-    pub review_mode: Option<ReviewMode>,
     pub capacity: Option<i32>,
     pub reward_amount: Option<String>,
     pub reward_chain_id: Option<i64>,
@@ -1139,6 +1132,44 @@ fn summary_of(row: &StrydeRow) -> StrydeSummary {
     }
 }
 
+/// Who decides a submission: a person, or the checks.
+///
+/// Derived from the conditions rather than chosen, because it is a consequence of
+/// them. A required manual or hybrid condition means a person has to decide,
+/// whatever the checks say; if every required condition is automatic, the work can
+/// be paid as soon as they pass. This is the same rule the verification engine
+/// applies when it builds a verdict, so the stored flag cannot disagree with the
+/// verdict the worker sees.
+///
+/// The value is fixed when the Stryde is created and re-derived when a draft's
+/// conditions change. It decides one thing outside this module: whether the escrow
+/// task lets the platform wallet settle it (see `prepare` in `escrow`).
+fn derived_review_mode(requirements: &[RequirementInput]) -> ReviewMode {
+    let required: Vec<&RequirementInput> = requirements
+        .iter()
+        .filter(|requirement| requirement.is_required)
+        .collect();
+
+    if required.is_empty() {
+        // Nothing required means nothing to auto-approve against, so a person
+        // decides even though no condition names one.
+        return ReviewMode::Manual;
+    }
+
+    let needs_a_person = required.iter().any(|requirement| {
+        matches!(
+            requirement.mode,
+            RequirementMode::Manual | RequirementMode::Hybrid
+        )
+    });
+
+    if needs_a_person {
+        ReviewMode::Manual
+    } else {
+        ReviewMode::Automatic
+    }
+}
+
 fn validate_create(request: &CreateStrydeRequest) -> AppResult<NewStryde> {
     let title = validate_title(&request.title)?;
     let summary = validate_optional(&request.summary, 280, "summary")?;
@@ -1159,7 +1190,7 @@ fn validate_create(request: &CreateStrydeRequest) -> AppResult<NewStryde> {
         description,
         kind: request.kind,
         visibility: request.visibility,
-        review_mode: request.review_mode,
+        review_mode: derived_review_mode(&request.requirements),
         capacity,
         reward_asset: RewardAsset::Erc20,
         reward_amount: Some(amount),
@@ -1233,7 +1264,12 @@ fn validate_update(current: &Stryde, request: &UpdateStrydeRequest) -> AppResult
         description,
         kind: request.kind,
         visibility: request.visibility,
-        review_mode: request.review_mode,
+        // Replacing the conditions can change who decides: a manual condition
+        // means a person reviews, so the Stryde can no longer pay automatically.
+        review_mode: request
+            .requirements
+            .as_ref()
+            .map(|requirements| derived_review_mode(requirements)),
         capacity: request.capacity,
         reward_asset: request.reward_amount.as_ref().map(|_| RewardAsset::Erc20),
         reward_amount: request.reward_amount.clone().map(Some),
@@ -1582,4 +1618,72 @@ pub(crate) fn display_total(stryde: &Stryde) -> Option<String> {
     }
 
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn requirement(provider: VerificationProvider, mode: RequirementMode) -> RequirementInput {
+        RequirementInput {
+            provider,
+            method: "manual_approval".to_string(),
+            params: serde_json::json!({}),
+            is_required: true,
+            mode,
+        }
+    }
+
+    #[test]
+    fn a_stryde_with_a_manual_condition_is_reviewed_by_a_person() {
+        let requirements = [requirement(
+            VerificationProvider::Human,
+            RequirementMode::Manual,
+        )];
+
+        assert_eq!(derived_review_mode(&requirements), ReviewMode::Manual);
+    }
+
+    #[test]
+    fn a_stryde_whose_required_conditions_are_all_automatic_can_pay_itself() {
+        let requirements = [requirement(
+            VerificationProvider::Github,
+            RequirementMode::Automatic,
+        )];
+
+        assert_eq!(derived_review_mode(&requirements), ReviewMode::Automatic);
+    }
+
+    /// Automatic checks may sit beside a manual one; the person still decides.
+    #[test]
+    fn one_manual_condition_keeps_a_stryde_manual_even_beside_automatic_checks() {
+        let requirements = [
+            requirement(VerificationProvider::Github, RequirementMode::Automatic),
+            requirement(VerificationProvider::Human, RequirementMode::Manual),
+        ];
+
+        assert_eq!(derived_review_mode(&requirements), ReviewMode::Manual);
+    }
+
+    /// A hybrid condition is gated by a provider but confirmed by a person, so it
+    /// is not automatic either.
+    #[test]
+    fn a_hybrid_condition_still_needs_a_person() {
+        let requirements = [requirement(
+            VerificationProvider::Github,
+            RequirementMode::Hybrid,
+        )];
+
+        assert_eq!(derived_review_mode(&requirements), ReviewMode::Manual);
+    }
+
+    /// Nothing required means nothing to approve against, so a person decides.
+    #[test]
+    fn optional_conditions_alone_never_pay_automatically() {
+        let mut optional = requirement(VerificationProvider::Github, RequirementMode::Automatic);
+        optional.is_required = false;
+
+        assert_eq!(derived_review_mode(&[optional]), ReviewMode::Manual);
+        assert_eq!(derived_review_mode(&[]), ReviewMode::Manual);
+    }
 }

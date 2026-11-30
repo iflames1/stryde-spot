@@ -308,6 +308,16 @@ impl EscrowService {
         let chain = gateway.get_task(&task.task_key).await?;
         assert_chain_matches(&chain, &task)?;
 
+        // Who settles this Stryde is derived from its conditions, and the task was
+        // prepared from the same value. If the two disagree, the conditions were
+        // edited after preparation and the transaction in hand would lock money
+        // under terms this Stryde no longer has.
+        if chain.operator_may_pay != (stryde.stryde.review_mode == ReviewMode::Automatic) {
+            return Err(mismatch(
+                "The Stryde's conditions changed since its escrow was prepared. Open it again and fund the new task.",
+            ));
+        }
+
         if chain.state != EscrowState::Funded && chain.state != EscrowState::Settled {
             return Err(mismatch(
                 "The contract does not report this task as funded.",

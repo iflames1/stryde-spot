@@ -34,9 +34,15 @@ export const BROWSABLE_STATUSES: Labelled<StrydeStatus>[] = [
     { value: "completed", label: "Completed" },
 ]
 
+/**
+ * How a submission is decided.
+ *
+ * Read-only in the interface: it is derived from the conditions, because a manual
+ * condition means a person decides. Shown so a reader knows who says yes.
+ */
 export const REVIEW_MODES: Labelled<ReviewMode>[] = [
-    { value: "manual", label: "I review each submission" },
-    { value: "automatic", label: "Pay the first that passes" },
+    { value: "manual", label: "The organization decides" },
+    { value: "automatic", label: "Paid when the checks pass" },
 ]
 
 export const ORG_ROLES: Labelled<OrgRole>[] = [

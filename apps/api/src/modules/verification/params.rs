@@ -108,7 +108,7 @@ const fn choice(
 /// Every condition StrydeSpot can check.
 ///
 /// Grouped by the provider a creator picks first, which is how the creation flow
-/// presents it: choose GitHub, X or Custom, then choose what to require.
+/// presents it: choose manual review, GitHub or X, then choose what to require.
 pub const CONDITIONS: &[Condition] = &[
     // ── GitHub ────────────────────────────────────────────────────────────────
     Condition {

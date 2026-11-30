@@ -912,7 +912,7 @@ pub struct ConditionCatalog {
 /// One provider's conditions, grouped the way the creation flow presents them.
 #[derive(Debug, Clone, serde::Serialize, utoipa::ToSchema)]
 pub struct ConditionOption {
-    /// The group this belongs to: `github`, `x` or `custom`.
+    /// The group this belongs to: `manual`, `github` or `x`.
     pub group: Group,
     pub group_label: &'static str,
     /// What choosing this group means, in one sentence.
@@ -942,13 +942,16 @@ pub struct ConditionField {
     pub choices: Vec<&'static str>,
 }
 
-/// The three groups the brief names, in the order the flow presents them.
+/// The groups a condition belongs to.
+///
+/// `Manual` is first because it is the floor every Stryde has: somebody reads the
+/// work. A provider group is an addition to it, not a replacement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Group {
+    Manual,
     Github,
     X,
-    Custom,
 }
 
 impl Group {
@@ -956,25 +959,25 @@ impl Group {
         match provider {
             crate::domain::VerificationProvider::Github => Group::Github,
             crate::domain::VerificationProvider::X => Group::X,
-            _ => Group::Custom,
+            _ => Group::Manual,
         }
     }
 
     fn label(&self) -> &'static str {
         match self {
+            Group::Manual => "Manual review",
             Group::Github => "GitHub",
             Group::X => "X",
-            Group::Custom => "Custom",
         }
     }
 
     fn help(&self) -> &'static str {
         match self {
+            Group::Manual => {
+                "You read the work and decide. Use this for anything a provider cannot see, and it can sit beside automatic checks."
+            }
             Group::Github => "Check repository activity: issues, pull requests, reviews.",
             Group::X => "Check posts and interactions on X, so the work is the content itself.",
-            Group::Custom => {
-                "Ask for evidence and check it yourself. Use this for anything a provider cannot see."
-            }
         }
     }
 }
@@ -1052,13 +1055,13 @@ mod catalog_tests {
     use super::*;
 
     #[test]
-    fn the_catalog_covers_the_three_groups_the_brief_names() {
+    fn the_catalog_covers_every_group() {
         let catalog = catalog();
         let groups: Vec<Group> = catalog.data.iter().map(|option| option.group).collect();
 
         assert!(groups.contains(&Group::Github));
         assert!(groups.contains(&Group::X));
-        assert!(groups.contains(&Group::Custom));
+        assert!(groups.contains(&Group::Manual));
     }
 
     #[test]

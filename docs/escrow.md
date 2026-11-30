@@ -54,7 +54,11 @@ delivered can still be decided.
   lowest free place and returns the exact `paySlot` call; the organization signs
   it.
 - Automatic review: the worker pays the first submission whose checks pass,
-  using the operator key. The funder opted in at funding time.
+  using the operator key. The funder opted in at funding time — the value is
+  derived from the Stryde's conditions (no required manual condition), and the
+  `fundTask` transaction signs it. `confirm_funding` refuses a transaction whose
+  flag disagrees with the current conditions, so editing a draft after preparing
+  it cannot lock money under terms it no longer has.
 
 `paySlot` reverts for an already-paid place, so two reviewers racing cannot pay
 twice; the database has the same rule with a unique `(task, slot)` index.

@@ -1,6 +1,7 @@
 "use client"
 
 import { useState } from "react"
+import { Minus, Plus } from "lucide-react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
@@ -38,6 +39,7 @@ import {
     requestChallenge,
 } from "@/lib/wallet/siwe"
 import { Button } from "@/components/ui/button"
+import { cn } from "@/lib/utils"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
@@ -48,7 +50,7 @@ import {
     SelectTrigger,
     SelectValue,
 } from "@/components/ui/select"
-import { REVIEW_MODES, STRYDE_KINDS, labelFor } from "@/lib/vocabulary"
+import { STRYDE_KINDS, labelFor } from "@/lib/vocabulary"
 import { VerificationComposer, toRequirements } from "./verification-composer"
 
 /**
@@ -355,8 +357,6 @@ export function ProjectStrydeForm({
             summary: draft.summary.trim() || undefined,
             description: draft.description.trim() || undefined,
             kind: draft.kind,
-            review_mode:
-                draft.reviewMode === "automatic" ? "automatic" : "manual",
             capacity: draft.capacity,
             reward_amount: rewardAmount,
             reward_chain_id: AEVUM_TESTNET.chainId,
@@ -426,74 +426,19 @@ export function ProjectStrydeForm({
                     rows={6}
                 />
 
-                <div className="grid gap-4 sm:grid-cols-2">
-                    <DraftSelect
-                        name="kind"
-                        label="Type"
-                        error={errors.kind}
-                        options={STRYDE_KINDS}
-                        fallback="task"
-                        triggerClassName="w-full"
-                        valueLabel={(value) =>
-                            labelFor(STRYDE_KINDS, value as never)
-                        }
-                    />
+                <DraftSelect
+                    name="kind"
+                    label="Type"
+                    error={errors.kind}
+                    options={STRYDE_KINDS}
+                    fallback="task"
+                    triggerClassName="w-full sm:w-56"
+                    valueLabel={(value) =>
+                        labelFor(STRYDE_KINDS, value as never)
+                    }
+                />
 
-                    <DraftSelect
-                        name="reviewMode"
-                        label="How submissions are decided"
-                        error={errors.review_mode}
-                        options={REVIEW_MODES}
-                        fallback="manual"
-                        triggerClassName="w-full"
-                        valueLabel={(value) =>
-                            labelFor(REVIEW_MODES, value as never)
-                        }
-                    />
-                </div>
-
-                <div className="grid gap-4 sm:grid-cols-2">
-                    <DraftNumber
-                        name="capacity"
-                        label="Places"
-                        hint="How many people are paid."
-                        error={errors.capacity}
-                        min={1}
-                        max={32}
-                        className="w-32"
-                    />
-
-                    <fieldset className="space-y-2">
-                        <legend className="text-sm font-medium">
-                            Reward per place
-                        </legend>
-
-                        <DraftText
-                            name="rewardAmount"
-                            label=""
-                            hint=""
-                            error={errors.reward_amount}
-                            placeholder="500"
-                            inputMode="decimal"
-                            prefix="$"
-                            className="w-40"
-                        />
-                    </fieldset>
-                </div>
-
-                {totalDisplay ? (
-                    <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-sm">
-                        <span className="font-medium">{totalDisplay}</span>{" "}
-                        <span className="text-muted-foreground">
-                            will be locked in escrow ({capacity}{" "}
-                            {capacity === 1 ? "place" : "places"} ×{" "}
-                            {rewardAmount.trim()
-                                ? `$${rewardAmount.trim()}`
-                                : ""}
-                            ).
-                        </span>
-                    </p>
-                ) : null}
+                <RewardField totalDisplay={totalDisplay} errors={errors} />
 
                 <VerificationComposer errors={errors} />
 
@@ -560,6 +505,172 @@ function describe(error: unknown): string {
     }
 
     return String(error)
+}
+
+/**
+ * The reward, as one decision.
+ *
+ * Two numbers, not four: how many people are rewarded, and what each of them is
+ * paid. The total is the product, shown underneath so the amount that will leave
+ * the wallet is never something the creator has to work out.
+ *
+ * Presets exist because most amounts are round and tapping one is faster than
+ * typing it. The field stays editable, so a precise amount is no harder.
+ */
+const PRESETS = [50, 100, 250, 500]
+
+function RewardField({
+    totalDisplay,
+    errors,
+}: {
+    totalDisplay: string | null
+    errors: Record<string, string>
+}) {
+    const people = useStrydeField("capacity")
+    const amount = useStrydeField("rewardAmount")
+    const { set } = useStrydeActions()
+
+    const count = Number.isFinite(people) && people > 0 ? people : 1
+
+    function setPeople(next: number) {
+        set("capacity", Math.min(32, Math.max(1, next)))
+    }
+
+    return (
+        <fieldset className="space-y-5 rounded-xl border border-border bg-muted/20 p-5">
+            <legend className="px-1 text-sm font-medium">Reward</legend>
+
+            <div className="grid gap-5 sm:grid-cols-[minmax(0,14rem)_minmax(0,1fr)]">
+                <div className="space-y-2">
+                    <Label htmlFor="people-rewarded">People rewarded</Label>
+
+                    <div className="flex items-center gap-1.5">
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="icon"
+                            aria-label="One fewer person"
+                            disabled={count <= 1}
+                            onClick={() => setPeople(count - 1)}
+                        >
+                            <Minus aria-hidden className="size-4" />
+                        </Button>
+
+                        <Input
+                            id="people-rewarded"
+                            type="number"
+                            min={1}
+                            max={32}
+                            value={people}
+                            onChange={(event) =>
+                                setPeople(Number(event.target.value) || 1)
+                            }
+                            className="h-9 w-16 text-center text-base tabular-nums"
+                        />
+
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="icon"
+                            aria-label="One more person"
+                            disabled={count >= 32}
+                            onClick={() => setPeople(count + 1)}
+                        >
+                            <Plus aria-hidden className="size-4" />
+                        </Button>
+                    </div>
+
+                    <p className="text-xs text-muted-foreground">
+                        How many people are rewarded for this task.
+                    </p>
+                    {errors.capacity ? (
+                        <p className="text-xs text-destructive">
+                            {errors.capacity}
+                        </p>
+                    ) : null}
+                </div>
+
+                <div className="space-y-2">
+                    <Label htmlFor="reward-amount">Reward per person</Label>
+
+                    <div
+                        className={cn(
+                            "flex h-12 items-center rounded-lg border border-input bg-background pl-3 transition-colors",
+                            "focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50",
+                            errors.reward_amount
+                                ? "border-destructive focus-within:ring-destructive/20"
+                                : null
+                        )}
+                    >
+                        <span
+                            aria-hidden
+                            className="text-lg text-muted-foreground"
+                        >
+                            $
+                        </span>
+                        <input
+                            id="reward-amount"
+                            inputMode="decimal"
+                            value={amount}
+                            onChange={(event) =>
+                                set("rewardAmount", event.target.value)
+                            }
+                            placeholder="500"
+                            aria-invalid={Boolean(errors.reward_amount)}
+                            className="h-full w-full min-w-0 bg-transparent px-2 text-lg tabular-nums outline-none placeholder:text-muted-foreground/60"
+                        />
+                        <span className="pr-3 text-xs whitespace-nowrap text-muted-foreground">
+                            per person
+                        </span>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                        {PRESETS.map((preset) => (
+                            <Button
+                                key={preset}
+                                type="button"
+                                size="xs"
+                                variant={
+                                    amount === String(preset)
+                                        ? "secondary"
+                                        : "ghost"
+                                }
+                                onClick={() =>
+                                    set("rewardAmount", String(preset))
+                                }
+                            >
+                                ${preset.toLocaleString()}
+                            </Button>
+                        ))}
+                    </div>
+
+                    {errors.reward_amount ? (
+                        <p className="text-xs text-destructive">
+                            {errors.reward_amount}
+                        </p>
+                    ) : null}
+                </div>
+            </div>
+
+            <p className="border-t border-border pt-4 text-sm">
+                {totalDisplay ? (
+                    <>
+                        <span className="font-medium">{totalDisplay}</span>{" "}
+                        <span className="text-muted-foreground">
+                            is locked in escrow: {count}{" "}
+                            {count === 1 ? "person" : "people"} × $
+                            {amount || "0"}.
+                        </span>
+                    </>
+                ) : (
+                    <span className="text-muted-foreground">
+                        The total is that amount times the number of people. It
+                        is locked when you create the Stryde.
+                    </span>
+                )}
+            </p>
+        </fieldset>
+    )
 }
 
 function Field({
@@ -648,40 +759,6 @@ function DraftText({
     )
 }
 
-function DraftNumber({
-    name,
-    label,
-    hint,
-    error,
-    min,
-    max,
-    className,
-}: {
-    name: "capacity"
-    label: string
-    hint?: string
-    error?: string
-    min?: number
-    max?: number
-    className?: string
-}) {
-    const value = useStrydeField(name)
-    const { set } = useStrydeActions()
-
-    return (
-        <Field label={label} hint={hint} error={error}>
-            <Input
-                type="number"
-                min={min}
-                max={max}
-                value={value}
-                onChange={(event) => set(name, Number(event.target.value))}
-                className={className}
-            />
-        </Field>
-    )
-}
-
 function DraftSelect({
     name,
     label,
@@ -691,7 +768,7 @@ function DraftSelect({
     triggerClassName,
     valueLabel,
 }: {
-    name: "kind" | "reviewMode"
+    name: "kind"
     label: string
     error?: string
     options: { value: string; label: string }[]

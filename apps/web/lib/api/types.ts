@@ -411,7 +411,7 @@ export type ConditionField = {
     choices: string[]
 }
 
-export type ConditionGroup = "github" | "x" | "custom"
+export type ConditionGroup = "manual" | "github" | "x"
 
 /** One condition a creator can configure. */
 export type ConditionOption = {
