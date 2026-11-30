@@ -32,7 +32,6 @@ import {
 import { useOrganization } from "@/lib/queries/organizations"
 import { AEVUM_TESTNET, TUSD8_ADDRESS, TUSD8_DECIMALS } from "@/lib/chains"
 import { strydeEscrowAbi } from "@/lib/escrow/abi"
-import { openWalletModal } from "@/lib/wallet/config"
 import {
     completeSignature,
     normaliseAddress,
@@ -90,7 +89,7 @@ export function ProjectStrydeForm({
 
     const { address, isConnected } = useAccount()
     const chainId = useChainId()
-    const { connectors, connect } = useConnect()
+    const { connectors, connectAsync } = useConnect()
     const { switchChainAsync } = useSwitchChain()
     const { writeContractAsync } = useWriteContract()
     const { signMessageAsync } = useSignMessage()
@@ -104,18 +103,24 @@ export function ProjectStrydeForm({
 
     const linked = wallets.data ?? []
 
-    const linkRequired =
-        isConnected &&
-        token !== null &&
-        wallets.data !== undefined &&
-        !linked.some(
-            (wallet) =>
-                address !== undefined &&
-                wallet.address.toLowerCase() === address.toLowerCase()
-        )
-
-    const funder =
+    // The wallet the reward is locked from. Any linked wallet will do: the form
+    // links the connected one if it is not already linked, and the API only
+    // accepts a funder the account has proved it owns.
+    const linkedWallet =
         linked.find((wallet) => wallet.is_primary) ?? linked[0] ?? null
+
+    const hasLinkedWallet = linkedWallet !== null
+
+    // What the hint under the button should say. The wallet actually used is the
+    // connected one once it is linked, so naming the primary wallet while a
+    // different one is connected would be a small lie.
+    const connectedLinked =
+        isConnected && address
+            ? (linked.find(
+                  (wallet) =>
+                      wallet.address.toLowerCase() === address.toLowerCase()
+              ) ?? null)
+            : null
 
     const rewardAmount = useStrydeField("rewardAmount")
     const capacity = useStrydeField("capacity")
@@ -129,34 +134,45 @@ export function ProjectStrydeForm({
             ? `$${((Number(parsedReward) / 10 ** TUSD8_DECIMALS) * capacity).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`
             : null
 
-    function connectWallet() {
-        if (openWalletModal()) return
+    /**
+     * Return a linked, connected wallet address, doing whatever is missing.
+     *
+     * One entry point on purpose: the button that creates the Stryde is the same
+     * button that connects and links a wallet. A separate "Link wallet" control
+     * was a step a person had to find before the step they came for, and it sat
+     * in a section that meant nothing until the form was filled in.
+     */
+    async function ensureFundingWallet(): Promise<string> {
+        if (!token) throw new Error("Sign in to post a Stryde.")
 
-        const injected =
-            connectors.find((connector) => connector.id === "injected") ??
-            connectors[0]
+        let wallet = address
+        let walletChain = chainId
 
-        if (injected) {
-            connect({ connector: injected })
-        } else {
-            toast.error("No browser wallet was found.")
+        if (!isConnected || !wallet) {
+            const connector =
+                connectors.find((candidate) => candidate.id === "injected") ??
+                connectors[0]
+
+            if (!connector) throw new Error("No browser wallet was found.")
+
+            const connection = await connectAsync({ connector })
+            wallet = connection.accounts[0]
+            walletChain = connection.chainId
         }
-    }
 
-    async function linkWallet() {
-        setBusy("link")
-        try {
-            if (!token) throw new Error("Sign in to link a wallet.")
-            if (!isConnected || !address) {
-                throw new Error("Connect the wallet you want to fund from.")
-            }
+        if (!wallet) throw new Error("Connect a wallet to fund this Stryde.")
 
-            if (chainId !== AEVUM_TESTNET.chainId) {
-                await switchChainAsync({ chainId: AEVUM_TESTNET.chainId })
-            }
+        if (walletChain !== AEVUM_TESTNET.chainId) {
+            await switchChainAsync({ chainId: AEVUM_TESTNET.chainId })
+        }
 
+        const known = (wallets.data ?? []).some(
+            (entry) => entry.address.toLowerCase() === wallet.toLowerCase()
+        )
+
+        if (!known) {
             const challenge = await requestChallenge(
-                normaliseAddress(address),
+                normaliseAddress(wallet),
                 AEVUM_TESTNET.chainId,
                 "link_wallet",
                 token
@@ -165,44 +181,45 @@ export function ProjectStrydeForm({
                 message: challenge.message,
             })
             await completeSignature(challenge, signature, "link_wallet", token)
-
-            const refreshed = await auth.wallets(token)
-            const entry = refreshed.find(
-                (wallet) =>
-                    wallet.address.toLowerCase() === address.toLowerCase()
-            )
-
-            if (entry && !entry.is_primary) {
-                await auth.setPrimaryWallet(token, entry.id)
-            }
-
-            await wallets.refetch()
-            toast.success(
-                "Wallet linked. It is now your funding and payout wallet."
-            )
-        } catch (error) {
-            toast.error(
-                error instanceof ApiError ? error.message : String(error)
-            )
-        } finally {
-            setBusy(null)
         }
+
+        const refreshed = await auth.wallets(token)
+        const entry = refreshed.find(
+            (candidate) =>
+                candidate.address.toLowerCase() === wallet.toLowerCase()
+        )
+
+        if (!entry) throw new Error("That wallet could not be linked.")
+
+        // The funding wallet is the payout wallet: a refund goes back to it, and
+        // keeping it primary means the next Stryde does not ask again.
+        if (!entry.is_primary) {
+            await auth.setPrimaryWallet(token, entry.id)
+        }
+
+        await wallets.refetch()
+
+        return entry.address
     }
 
     // ─── Create and fund ─────────────────────────────────────────────────────
 
     const create = useMutation({
-        mutationFn: async (input: CreateStrydeInput) => {
-            if (!funder) {
-                throw new Error("Link the wallet you want to fund from first.")
-            }
+        mutationFn: async (
+            input: Omit<CreateStrydeInput, "funder_address">
+        ) => {
             if (!publicClient) {
                 throw new Error("The QDay Aevum network is unavailable.")
             }
 
+            setBusy("wallet")
+            const funderAddress = await ensureFundingWallet()
+
+            setBusy("create")
+
             const created = await strydes.create(
                 { organization: organizationSlug, project: projectSlug },
-                { ...input, funder_address: funder.address },
+                { ...input, funder_address: funderAddress },
                 token ?? ""
             )
 
@@ -221,7 +238,7 @@ export function ProjectStrydeForm({
                 address: tokenAddress,
                 abi: erc20Abi,
                 functionName: "allowance",
-                args: [funder.address as Address, contract],
+                args: [funderAddress as Address, contract],
             })
 
             if (allowance < total) {
@@ -296,7 +313,7 @@ export function ProjectStrydeForm({
                     setErrors({ form: error.message })
                 return
             }
-            setErrors({ form: String(error) })
+            setErrors({ form: describe(error) })
         },
         onSettled: () => setBusy(null),
     })
@@ -305,13 +322,6 @@ export function ProjectStrydeForm({
         setErrors({})
 
         const draft = readStrydeDraft()
-
-        if (!funder) {
-            setErrors({
-                form: "Link a wallet before posting. The reward is locked from it.",
-            })
-            return
-        }
 
         const reward = draft.rewardAmount.trim()
         const rewardAmount =
@@ -351,7 +361,6 @@ export function ProjectStrydeForm({
             reward_amount: rewardAmount,
             reward_chain_id: AEVUM_TESTNET.chainId,
             reward_token_address: TUSD8_ADDRESS,
-            funder_address: funder.address,
             requirement_policy: draft.policy,
             requirements: toRequirements(draft.conditions),
         })
@@ -384,47 +393,6 @@ export function ProjectStrydeForm({
                     submitting as soon as the funding confirms.
                 </p>
             </header>
-
-            <section className="space-y-3 rounded-lg border border-border p-4">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                        <h2 className="text-sm font-semibold">
-                            Funding wallet
-                        </h2>
-                        <p className="mt-1 text-xs text-muted-foreground">
-                            {funder
-                                ? `Funding from ${funder.short_address}. The reward is paid back here if you cancel.`
-                                : "Link the wallet the reward will be locked from."}
-                        </p>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                        {!isConnected ? (
-                            <Button size="sm" onClick={connectWallet}>
-                                Connect wallet
-                            </Button>
-                        ) : null}
-
-                        {linkRequired ? (
-                            <Button
-                                size="sm"
-                                onClick={() => void linkWallet()}
-                                disabled={busy !== null}
-                            >
-                                {busy === "link"
-                                    ? "Linking…"
-                                    : "Link this wallet"}
-                            </Button>
-                        ) : null}
-                    </div>
-                </div>
-
-                {funder ? (
-                    <p className="font-mono text-xs text-muted-foreground">
-                        {funder.address}
-                    </p>
-                ) : null}
-            </section>
 
             <form
                 className="space-y-6"
@@ -535,32 +503,63 @@ export function ProjectStrydeForm({
                     </p>
                 ) : null}
 
-                <div className="flex flex-wrap gap-2">
-                    <Button
-                        type="submit"
-                        disabled={create.isPending || !funder}
-                    >
-                        {busy === "approve"
-                            ? "Approving payment…"
-                            : busy === "fund"
-                              ? "Locking reward…"
-                              : busy === "confirm"
-                                ? "Confirming…"
-                                : totalDisplay
-                                  ? `Post and lock ${totalDisplay}`
-                                  : "Post and lock reward"}
-                    </Button>
-                    <Button
-                        type="button"
-                        variant="ghost"
-                        onClick={() => router.back()}
-                    >
-                        Cancel
-                    </Button>
+                <div className="space-y-2">
+                    <div className="flex flex-wrap gap-2">
+                        <Button type="submit" disabled={create.isPending}>
+                            {busy === "wallet"
+                                ? hasLinkedWallet
+                                    ? "Connecting wallet…"
+                                    : "Linking wallet…"
+                                : busy === "create"
+                                  ? "Creating…"
+                                  : busy === "approve"
+                                    ? "Approving payment…"
+                                    : busy === "fund"
+                                      ? "Locking reward…"
+                                      : busy === "confirm"
+                                        ? "Confirming…"
+                                        : hasLinkedWallet
+                                          ? "Create Stryde"
+                                          : "Link wallet for payment and create Stryde"}
+                        </Button>
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            onClick={() => router.back()}
+                        >
+                            Cancel
+                        </Button>
+                    </div>
+
+                    <p className="text-xs text-muted-foreground">
+                        {connectedLinked
+                            ? `Paying from ${connectedLinked.short_address}. A refund goes back there.`
+                            : linkedWallet
+                              ? `Connect ${linkedWallet.short_address} to pay. Connecting a different wallet links it instead.`
+                              : "You will connect and sign once. That wallet pays the reward and receives any refund."}
+                    </p>
                 </div>
             </form>
         </div>
     )
+}
+
+/**
+ * A message for a failure that is not the API's.
+ *
+ * A rejected wallet prompt is the most common one, and it is not an error the
+ * person needs to debug: it is a decision they made and can make differently.
+ */
+function describe(error: unknown): string {
+    if (error instanceof Error) {
+        if (/user rejected|denied|rejected the request/i.test(error.message)) {
+            return "The wallet request was declined. Nothing was created."
+        }
+
+        return error.message
+    }
+
+    return String(error)
 }
 
 function Field({
