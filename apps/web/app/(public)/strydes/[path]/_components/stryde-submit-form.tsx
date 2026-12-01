@@ -1,15 +1,21 @@
 "use client"
 
-import { useEffect, useState } from "react"
-import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { useEffect, useMemo, useState } from "react"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
+import { Check, Loader2, Wallet } from "lucide-react"
 import {
     ApiError,
+    connections,
     submissions,
+    type ConnectionProvider,
     type EvidenceInput,
     type RequirementView,
 } from "@/lib/api"
 import { useAuthToken } from "@/stores/auth-store"
+import { useWalletLink } from "@/lib/wallet/use-wallet-link"
+import { providerName, scopesFor } from "@/lib/connections"
+import { ConnectAccountButton } from "@/components/connections/connect-account"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -23,6 +29,7 @@ import {
     DialogTitle,
 } from "@/components/ui/dialog"
 import { MarkdownEditor } from "@/components/markdown/markdown-editor"
+import { cn } from "@/lib/utils"
 
 /** Where the written part of a submission waits between visits. */
 function draftKey(strydeId: string): string {
@@ -73,20 +80,23 @@ function removeDraft(key: string) {
 /**
  * Deliver work.
  *
- * Every required condition gets its own evidence field, and the submit button
- * stays disabled until each one has an answer. The API enforces the same rule,
- * but a contributor should not discover it after writing everything up.
+ * Two things have to be true before the work can be handed over: the account can
+ * receive the reward, and every required condition has evidence. Both are shown
+ * at the top as prerequisites, where they can be fixed in place, rather than as a
+ * banner telling somebody to leave the form and come back.
+ *
+ * The prerequisites list is built from data, not from layout, so a future
+ * requirement that needs a connected account appears there without the form
+ * growing another branch.
  */
 export function SubmitWorkDialog({
     strydeId,
     requirements,
-    hasPayoutWallet,
     open,
     onOpenChange,
 }: {
     strydeId: string
     requirements: RequirementView[]
-    hasPayoutWallet: boolean
     open: boolean
     onOpenChange: (open: boolean) => void
 }) {
@@ -98,7 +108,6 @@ export function SubmitWorkDialog({
                         key={strydeId}
                         strydeId={strydeId}
                         requirements={requirements}
-                        hasPayoutWallet={hasPayoutWallet}
                         onClose={() => onOpenChange(false)}
                     />
                 ) : null}
@@ -110,12 +119,10 @@ export function SubmitWorkDialog({
 function SubmitWorkForm({
     strydeId,
     requirements,
-    hasPayoutWallet,
     onClose,
 }: {
     strydeId: string
     requirements: RequirementView[]
-    hasPayoutWallet: boolean
     onClose: () => void
 }) {
     const token = useAuthToken()
@@ -128,6 +135,8 @@ function SubmitWorkForm({
     const [content, setContent] = useState(initial?.content ?? "")
     const [answers, setAnswers] = useState<Record<string, string>>({})
     const [restored, setRestored] = useState(initial !== null)
+
+    const walletLink = useWalletLink()
 
     useEffect(() => {
         if (summary === "" && content === "") {
@@ -145,6 +154,14 @@ function SubmitWorkForm({
     const missing = required.filter(
         (requirement) => (answers[requirement.id] ?? "").trim() === ""
     )
+
+    // The API refuses a submission without a payout wallet, so the form must not
+    // offer one. It is `undefined` while the wallets are still loading, which is
+    // why the button also waits for that query rather than treating "no data yet"
+    // as "no wallet".
+    const walletReady = walletLink.wallets.isPending
+        ? undefined
+        : walletLink.linked.length > 0
 
     const mutation = useMutation({
         mutationFn: () => {
@@ -201,14 +218,17 @@ function SubmitWorkForm({
                 </DialogDescription>
             </DialogHeader>
 
-            <div className="space-y-5">
-                {!hasPayoutWallet ? (
-                    <div className="rounded-md border border-tone-attention/40 bg-tone-attention/10 px-3 py-2 text-sm">
-                        Link a payout wallet before submitting. The reward is
-                        sent straight to it — connect and link below, then come
-                        back.
-                    </div>
-                ) : null}
+            <form
+                className="space-y-5"
+                onSubmit={(event) => {
+                    event.preventDefault()
+                    if (!incomplete && walletReady) mutation.mutate()
+                }}
+            >
+                <Prerequisites
+                    requirements={required}
+                    walletLink={walletLink}
+                />
 
                 {restored ? (
                     <div className="flex items-center gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
@@ -257,11 +277,13 @@ function SubmitWorkForm({
                 </div>
 
                 <div className="space-y-3">
-                    <Label>Evidence</Label>
-                    <p className="text-xs text-muted-foreground">
-                        One link for every requirement. Nothing is submitted
-                        until all of them are filled.
-                    </p>
+                    <div>
+                        <Label>Evidence</Label>
+                        <p className="text-xs text-muted-foreground">
+                            One link for every requirement. Nothing is submitted
+                            until all of them are filled.
+                        </p>
+                    </div>
 
                     {required.map((requirement) => (
                         <div key={requirement.id} className="space-y-1.5">
@@ -280,51 +302,312 @@ function SubmitWorkForm({
                                         [requirement.id]: event.target.value,
                                     }))
                                 }
-                                placeholder="https://…"
+                                placeholder={placeholderFor(requirement)}
                             />
                         </div>
                     ))}
+
+                    {missing.length > 0 ? (
+                        <p className="text-xs text-muted-foreground">
+                            {missing.length === 1
+                                ? "1 requirement still needs evidence."
+                                : `${missing.length} requirements still need evidence.`}
+                        </p>
+                    ) : null}
                 </div>
 
-                {missing.length > 0 ? (
-                    <p className="text-xs text-muted-foreground">
-                        {missing.length === 1
-                            ? "1 requirement still needs evidence."
-                            : `${missing.length} requirements still need evidence.`}
-                    </p>
-                ) : null}
-            </div>
-
-            <DialogFooter className="gap-2 sm:justify-between">
-                <Button
-                    type="button"
-                    variant="ghost"
-                    onClick={() => {
-                        setSummary("")
-                        setContent("")
-                        setAnswers({})
-                        setRestored(false)
-                        removeDraft(key)
-                    }}
-                    disabled={mutation.isPending}
-                >
-                    Discard draft
-                </Button>
-
-                <div className="flex gap-2">
-                    <Button variant="ghost" onClick={onClose}>
-                        Close
-                    </Button>
+                <DialogFooter className="gap-2 sm:justify-between">
                     <Button
-                        onClick={() => mutation.mutate()}
-                        disabled={
-                            mutation.isPending || incomplete || !hasPayoutWallet
-                        }
+                        type="button"
+                        variant="ghost"
+                        onClick={() => {
+                            setSummary("")
+                            setContent("")
+                            setAnswers({})
+                            setRestored(false)
+                            removeDraft(key)
+                        }}
+                        disabled={mutation.isPending}
                     >
-                        {mutation.isPending ? "Sending…" : "Submit for review"}
+                        Discard draft
                     </Button>
-                </div>
-            </DialogFooter>
+
+                    <div className="flex items-center gap-2">
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            onClick={() => onClose()}
+                        >
+                            Close
+                        </Button>
+                        <Button
+                            type="submit"
+                            disabled={
+                                mutation.isPending ||
+                                incomplete ||
+                                walletReady !== true
+                            }
+                        >
+                            {mutation.isPending
+                                ? "Sending…"
+                                : "Submit for review"}
+                        </Button>
+                    </div>
+                </DialogFooter>
+            </form>
         </>
     )
+}
+
+/**
+ * What has to be true before this can be sent.
+ *
+ * Built from the requirements rather than written out, so a condition that needs
+ * a GitHub account produces a row on its own. The payout wallet is the only
+ * blocking one — the API refuses a submission without it — while a connection is
+ * advisory: the work can be delivered, the automatic check just cannot pass until
+ * the account is connected, and a person can still decide by hand.
+ */
+function Prerequisites({
+    requirements,
+    walletLink,
+}: {
+    requirements: RequirementView[]
+    walletLink: ReturnType<typeof useWalletLink>
+}) {
+    const token = useAuthToken()
+    const [linking, setLinking] = useState(false)
+
+    const { data: connectionData } = useQuery({
+        queryKey: ["connections"],
+        queryFn: () => connections.list(token ?? ""),
+        enabled: token !== null,
+    })
+
+    const active = useMemo(
+        () =>
+            new Map(
+                (connectionData?.data ?? [])
+                    .filter((connection) => connection.status === "active")
+                    .map((connection) => [connection.provider, connection])
+            ),
+        [connectionData]
+    )
+
+    const available = new Set(
+        (connectionData?.available ?? []).map((provider) => provider.provider)
+    )
+
+    // One row per provider, carrying every condition that needs it. A Stryde
+    // with two GitHub checks should not ask for GitHub twice.
+    const neededAccounts = useMemo(() => {
+        const grouped = new Map<
+            ConnectionProvider,
+            { access: Set<string>; checks: string[] }
+        >()
+
+        for (const requirement of requirements) {
+            const provider = requirement.connection_required
+            if (!provider) continue
+
+            const entry = grouped.get(provider) ?? {
+                access: new Set<string>(),
+                checks: [],
+            }
+
+            for (const words of requirement.required_access) {
+                entry.access.add(words)
+            }
+            entry.checks.push(requirement.summary)
+
+            grouped.set(provider, entry)
+        }
+
+        return [...grouped.entries()]
+    }, [requirements])
+
+    const walletsKnown = !walletLink.wallets.isPending
+    // Any linked wallet is enough to be paid: the account proved it owns one, so
+    // the reward has somewhere to go. The connected wallet only matters later,
+    // when the contributor acts on-chain.
+    const payout = walletLink.primaryWallet
+    const hasPayout = walletLink.linked.length > 0
+
+    async function linkWallet() {
+        setLinking(true)
+        try {
+            await walletLink.ensureLinkedWallet()
+            toast.success("Wallet linked. The reward will be paid there.")
+        } catch (error) {
+            toast.error(describeWalletError(error))
+        } finally {
+            setLinking(false)
+        }
+    }
+
+    const rows = neededAccounts.filter(([provider]) => available.has(provider))
+
+    return (
+        <section className="space-y-3 rounded-xl border border-border bg-muted/20 p-4">
+            <div className="space-y-1">
+                <h3 className="text-sm font-medium">Prerequisites</h3>
+                <p className="text-xs text-muted-foreground">
+                    Settled before the work is sent, so nothing is refused after
+                    you have written it up.
+                </p>
+            </div>
+
+            <ul className="space-y-2">
+                <PrerequisiteRow
+                    icon={<Wallet aria-hidden className="size-4" />}
+                    title="Payout wallet"
+                    detail={
+                        !walletsKnown
+                            ? "Checking your wallets…"
+                            : payout
+                              ? `${payout.short_address} · the reward is paid here`
+                              : "Where the reward is sent. Required."
+                    }
+                    done={walletsKnown ? hasPayout : null}
+                    action={
+                        walletsKnown && !hasPayout ? (
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => void linkWallet()}
+                                disabled={linking}
+                            >
+                                {linking ? "Linking…" : "Link wallet"}
+                            </Button>
+                        ) : null
+                    }
+                />
+
+                {rows.map(([provider, { access, checks }]) => {
+                    const existing = active.get(provider)
+                    const name = providerName(provider)
+
+                    return (
+                        <PrerequisiteRow
+                            key={provider}
+                            title={name}
+                            detail={
+                                existing
+                                    ? `Connected${existing.handle ? ` as ${existing.handle}` : ""}`
+                                    : `Needed for ${joinChecks(checks)}. You can still submit, but the check cannot pass until it is connected.`
+                            }
+                            done={Boolean(existing)}
+                            action={
+                                existing ? null : (
+                                    <ConnectAccountButton
+                                        provider={provider}
+                                        scopes={scopesFor([...access])}
+                                        label={`Connect ${name}`}
+                                        variant="outline"
+                                        size="sm"
+                                    />
+                                )
+                            }
+                        />
+                    )
+                })}
+            </ul>
+        </section>
+    )
+}
+
+function PrerequisiteRow({
+    icon,
+    title,
+    detail,
+    done,
+    action,
+}: {
+    icon?: React.ReactNode
+    title: string
+    detail: string
+    /** `null` while it is still being established. */
+    done: boolean | null
+    action?: React.ReactNode
+}) {
+    return (
+        <li className="flex items-center gap-3 rounded-lg border border-border bg-background px-3 py-2.5">
+            <span
+                aria-hidden
+                className={cn(
+                    "flex size-6 shrink-0 items-center justify-center rounded-full",
+                    done === true
+                        ? "bg-tone-good/12 text-tone-good"
+                        : "bg-muted text-muted-foreground"
+                )}
+            >
+                {done === true ? (
+                    <Check className="size-3.5" />
+                ) : done === null ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                    (icon ?? (
+                        <span className="size-1.5 rounded-full bg-current" />
+                    ))
+                )}
+            </span>
+
+            <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium">{title}</p>
+                <p className="truncate text-xs text-muted-foreground">
+                    {detail}
+                </p>
+            </div>
+
+            {action ? <div className="shrink-0">{action}</div> : null}
+        </li>
+    )
+}
+
+/** A placeholder that says what kind of link this check wants. */
+function placeholderFor(requirement: RequirementView): string {
+    switch (requirement.connection_required) {
+        case "github":
+            return "https://github.com/…"
+        case "x":
+            return "https://x.com/…"
+        default:
+            return "https://…"
+    }
+}
+
+/**
+ * The checks this account is for, as a clause.
+ *
+ * The API writes each condition as a full sentence ending in a period; a clause
+ * inside another sentence cannot keep it, or the detail reads "…and have it
+ * merged.. You can still submit".
+ */
+function joinChecks(checks: string[]): string {
+    const unique = [...new Set(checks)].map((check) =>
+        check.trim().replace(/\.$/, "").toLowerCase()
+    )
+
+    if (unique.length === 1) return unique[0]
+    if (unique.length === 2) return `${unique[0]} and ${unique[1]}`
+
+    return `${unique[0]} and ${unique.length - 1} more checks`
+}
+
+/**
+ * A declined wallet prompt is a decision, not a fault.
+ */
+function describeWalletError(error: unknown): string {
+    if (error instanceof ApiError) return error.message
+
+    if (error instanceof Error) {
+        if (/user rejected|denied|rejected the request/i.test(error.message)) {
+            return "The wallet request was declined. Nothing was linked."
+        }
+
+        return error.message
+    }
+
+    return String(error)
 }

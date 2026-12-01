@@ -6,23 +6,9 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
-import {
-    useAccount,
-    useChainId,
-    useConnect,
-    usePublicClient,
-    useSignMessage,
-    useSwitchChain,
-    useWriteContract,
-} from "wagmi"
+import { usePublicClient, useWriteContract } from "wagmi"
 import { erc20Abi, type Address, type Hex } from "viem"
-import {
-    ApiError,
-    auth,
-    projects,
-    strydes,
-    type CreateStrydeInput,
-} from "@/lib/api"
+import { ApiError, projects, strydes, type CreateStrydeInput } from "@/lib/api"
 import { dollarsToMinorUnits } from "@/lib/format"
 import { useAuthToken } from "@/stores/auth-store"
 import {
@@ -33,11 +19,7 @@ import {
 import { useOrganization } from "@/lib/queries/organizations"
 import { AEVUM_TESTNET, TUSD8_ADDRESS, TUSD8_DECIMALS } from "@/lib/chains"
 import { strydeEscrowAbi } from "@/lib/escrow/abi"
-import {
-    completeSignature,
-    normaliseAddress,
-    requestChallenge,
-} from "@/lib/wallet/siwe"
+import { useWalletLink } from "@/lib/wallet/use-wallet-link"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { Input } from "@/components/ui/input"
@@ -89,40 +71,15 @@ export function ProjectStrydeForm({
 
     // ─── Wallet ──────────────────────────────────────────────────────────────
 
-    const { address, isConnected } = useAccount()
-    const chainId = useChainId()
-    const { connectors, connectAsync } = useConnect()
-    const { switchChainAsync } = useSwitchChain()
     const { writeContractAsync } = useWriteContract()
-    const { signMessageAsync } = useSignMessage()
     const publicClient = usePublicClient({ chainId: AEVUM_TESTNET.chainId })
 
-    const wallets = useQuery({
-        queryKey: ["wallets"],
-        queryFn: () => auth.wallets(token ?? ""),
-        enabled: token !== null,
-    })
+    // Any linked wallet will do: the hook links the connected one if it is not
+    // already linked, and the API only accepts a funder the account owns.
+    const { linked, primaryWallet, connectedLinked, ensureLinkedWallet } =
+        useWalletLink()
 
-    const linked = wallets.data ?? []
-
-    // The wallet the reward is locked from. Any linked wallet will do: the form
-    // links the connected one if it is not already linked, and the API only
-    // accepts a funder the account has proved it owns.
-    const linkedWallet =
-        linked.find((wallet) => wallet.is_primary) ?? linked[0] ?? null
-
-    const hasLinkedWallet = linkedWallet !== null
-
-    // What the hint under the button should say. The wallet actually used is the
-    // connected one once it is linked, so naming the primary wallet while a
-    // different one is connected would be a small lie.
-    const connectedLinked =
-        isConnected && address
-            ? (linked.find(
-                  (wallet) =>
-                      wallet.address.toLowerCase() === address.toLowerCase()
-              ) ?? null)
-            : null
+    const hasLinkedWallet = linked.length > 0
 
     const rewardAmount = useStrydeField("rewardAmount")
     const capacity = useStrydeField("capacity")
@@ -136,74 +93,6 @@ export function ProjectStrydeForm({
             ? `$${((Number(parsedReward) / 10 ** TUSD8_DECIMALS) * capacity).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`
             : null
 
-    /**
-     * Return a linked, connected wallet address, doing whatever is missing.
-     *
-     * One entry point on purpose: the button that creates the Stryde is the same
-     * button that connects and links a wallet. A separate "Link wallet" control
-     * was a step a person had to find before the step they came for, and it sat
-     * in a section that meant nothing until the form was filled in.
-     */
-    async function ensureFundingWallet(): Promise<string> {
-        if (!token) throw new Error("Sign in to post a Stryde.")
-
-        let wallet = address
-        let walletChain = chainId
-
-        if (!isConnected || !wallet) {
-            const connector =
-                connectors.find((candidate) => candidate.id === "injected") ??
-                connectors[0]
-
-            if (!connector) throw new Error("No browser wallet was found.")
-
-            const connection = await connectAsync({ connector })
-            wallet = connection.accounts[0]
-            walletChain = connection.chainId
-        }
-
-        if (!wallet) throw new Error("Connect a wallet to fund this Stryde.")
-
-        if (walletChain !== AEVUM_TESTNET.chainId) {
-            await switchChainAsync({ chainId: AEVUM_TESTNET.chainId })
-        }
-
-        const known = (wallets.data ?? []).some(
-            (entry) => entry.address.toLowerCase() === wallet.toLowerCase()
-        )
-
-        if (!known) {
-            const challenge = await requestChallenge(
-                normaliseAddress(wallet),
-                AEVUM_TESTNET.chainId,
-                "link_wallet",
-                token
-            )
-            const signature = await signMessageAsync({
-                message: challenge.message,
-            })
-            await completeSignature(challenge, signature, "link_wallet", token)
-        }
-
-        const refreshed = await auth.wallets(token)
-        const entry = refreshed.find(
-            (candidate) =>
-                candidate.address.toLowerCase() === wallet.toLowerCase()
-        )
-
-        if (!entry) throw new Error("That wallet could not be linked.")
-
-        // The funding wallet is the payout wallet: a refund goes back to it, and
-        // keeping it primary means the next Stryde does not ask again.
-        if (!entry.is_primary) {
-            await auth.setPrimaryWallet(token, entry.id)
-        }
-
-        await wallets.refetch()
-
-        return entry.address
-    }
-
     // ─── Create and fund ─────────────────────────────────────────────────────
 
     const create = useMutation({
@@ -215,7 +104,7 @@ export function ProjectStrydeForm({
             }
 
             setBusy("wallet")
-            const funderAddress = await ensureFundingWallet()
+            const funderAddress = await ensureLinkedWallet()
 
             setBusy("create")
 
@@ -479,8 +368,8 @@ export function ProjectStrydeForm({
                     <p className="text-xs text-muted-foreground">
                         {connectedLinked
                             ? `Paying from ${connectedLinked.short_address}. A refund goes back there.`
-                            : linkedWallet
-                              ? `Connect ${linkedWallet.short_address} to pay. Connecting a different wallet links it instead.`
+                            : primaryWallet
+                              ? `Connect ${primaryWallet.short_address} to pay. Connecting a different wallet links it instead.`
                               : "You will connect and sign once. That wallet pays the reward and receives any refund."}
                     </p>
                 </div>
