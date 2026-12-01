@@ -17,14 +17,12 @@ import {
     useChainId,
     useConnect,
     usePublicClient,
-    useSignMessage,
     useSwitchChain,
     useWriteContract,
 } from "wagmi"
 import { erc20Abi, type Address, type Hex } from "viem"
 import {
     ApiError,
-    auth,
     escrow as escrowApi,
     type EscrowResponse,
     type EscrowState,
@@ -34,11 +32,7 @@ import { useAuthToken } from "@/stores/auth-store"
 import { AEVUM_TESTNET } from "@/lib/chains"
 import { strydeEscrowAbi } from "@/lib/escrow/abi"
 import { openWalletModal } from "@/lib/wallet/config"
-import {
-    completeSignature,
-    normaliseAddress,
-    requestChallenge,
-} from "@/lib/wallet/siwe"
+import { useWalletLink } from "@/lib/wallet/use-wallet-link"
 import { relativeTime } from "@/lib/format"
 import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
@@ -52,8 +46,11 @@ export function StrydeEscrow({ stryde }: { stryde: StrydeView }) {
     const { connectors, connect } = useConnect()
     const { switchChainAsync } = useSwitchChain()
     const { writeContractAsync } = useWriteContract()
-    const { signMessageAsync } = useSignMessage()
     const publicClient = usePublicClient({ chainId: AEVUM_TESTNET.chainId })
+
+    // Funding spends from a wallet this account has proved it owns, so the same
+    // connect-and-sign step the rest of the product uses runs here too.
+    const { ensureLinkedWallet } = useWalletLink()
 
     const [busy, setBusy] = useState<string | null>(null)
 
@@ -67,26 +64,8 @@ export function StrydeEscrow({ stryde }: { stryde: StrydeView }) {
         queryFn: () => escrowApi.get(stryde.id, { token }),
     })
 
-    const wallets = useQuery({
-        queryKey: ["wallets"],
-        queryFn: () => auth.wallets(token ?? ""),
-        enabled: token !== null,
-    })
-
     const view = data?.escrow ?? null
     const config = data?.config
-
-    // Connecting is not linking: every escrow write requires a wallet the
-    // account has proved it owns.
-    const linkRequired =
-        isConnected &&
-        token !== null &&
-        wallets.data !== undefined &&
-        !wallets.data.some(
-            (wallet) =>
-                address !== undefined &&
-                wallet.address.toLowerCase() === address.toLowerCase()
-        )
 
     function invalidate() {
         void queryClient.invalidateQueries({
@@ -96,11 +75,7 @@ export function StrydeEscrow({ stryde }: { stryde: StrydeView }) {
         void queryClient.invalidateQueries({ queryKey: ["strydes"] })
     }
 
-    async function ensureWallet(): Promise<Address> {
-        if (!isConnected || !address) {
-            throw new Error("Connect the wallet for this escrow first.")
-        }
-
+    async function ensureWallet(wallet: Address): Promise<Address> {
         if (chainId !== AEVUM_TESTNET.chainId) {
             await switchChainAsync({ chainId: AEVUM_TESTNET.chainId })
         }
@@ -115,7 +90,7 @@ export function StrydeEscrow({ stryde }: { stryde: StrydeView }) {
             )
         }
 
-        return address
+        return wallet
     }
 
     async function wait(hash: Hex) {
@@ -173,41 +148,15 @@ export function StrydeEscrow({ stryde }: { stryde: StrydeView }) {
         }
     }
 
-    /** Prove ownership of the connected wallet, and prefer it for payouts. */
-    async function linkWallet() {
-        await run("link", async () => {
-            if (!token) throw new Error("Sign in to link a wallet.")
-            const wallet = await ensureWallet()
-
-            const challenge = await requestChallenge(
-                normaliseAddress(wallet),
-                AEVUM_TESTNET.chainId,
-                "link_wallet",
-                token
-            )
-            const signature = await signMessageAsync({
-                message: challenge.message,
-            })
-            await completeSignature(challenge, signature, "link_wallet", token)
-
-            const refreshed = await auth.wallets(token)
-            const linked = refreshed.find(
-                (entry) => entry.address.toLowerCase() === wallet.toLowerCase()
-            )
-
-            if (linked && !linked.is_primary) {
-                await auth.setPrimaryWallet(token, linked.id)
-            }
-
-            await wallets.refetch()
-            toast.success("Wallet linked. Rewards are paid here.")
-        })
-    }
-
     /** Prepare (if needed), fund, and have the API verify the receipt. */
     async function fund() {
         await run("fund", async () => {
-            const wallet = await ensureWallet()
+            // Connecting, switching network and signing the link happen here only
+            // when they are still needed, so funding is one press rather than a
+            // press per step.
+            const linkedAddress = await ensureLinkedWallet()
+
+            const wallet = await ensureWallet(linkedAddress as Address)
 
             let current: EscrowResponse =
                 data ?? (await escrowApi.get(stryde.id, { token }))
@@ -290,7 +239,9 @@ export function StrydeEscrow({ stryde }: { stryde: StrydeView }) {
             const current = view
             if (!current) throw new Error("There is no escrow to refund.")
 
-            await ensureWallet()
+            if (!address) throw new Error("Connect the wallet that funded it.")
+
+            await ensureWallet(address)
 
             const tx = await writeContractAsync({
                 address: contract,
@@ -451,27 +402,11 @@ export function StrydeEscrow({ stryde }: { stryde: StrydeView }) {
                             </Button>
                         ) : null}
 
-                        {linkRequired ? (
-                            <Button
-                                size="sm"
-                                onClick={() => void linkWallet()}
-                                disabled={busy !== null}
-                            >
-                                {busy === "link"
-                                    ? "Linking…"
-                                    : "Link this wallet"}
-                            </Button>
-                        ) : null}
-
                         {canFund ? (
                             <Button
                                 size="sm"
                                 onClick={() => void fund()}
-                                disabled={
-                                    busy !== null ||
-                                    !isConnected ||
-                                    linkRequired
-                                }
+                                disabled={busy !== null || !isConnected}
                             >
                                 {busy === "approve"
                                     ? "Approving…"
@@ -486,11 +421,7 @@ export function StrydeEscrow({ stryde }: { stryde: StrydeView }) {
                                 size="sm"
                                 variant="outline"
                                 onClick={() => void refund()}
-                                disabled={
-                                    busy !== null ||
-                                    !isConnected ||
-                                    linkRequired
-                                }
+                                disabled={busy !== null || !isConnected}
                             >
                                 {busy === "refund"
                                     ? "Refunding…"
@@ -569,24 +500,10 @@ export function StrydeEscrow({ stryde }: { stryde: StrydeView }) {
                             </Button>
                         ) : null}
 
-                        {linkRequired ? (
-                            <Button
-                                size="sm"
-                                onClick={() => void linkWallet()}
-                                disabled={busy !== null}
-                            >
-                                {busy === "link"
-                                    ? "Linking…"
-                                    : "Link this wallet"}
-                            </Button>
-                        ) : null}
-
                         <Button
                             size="sm"
                             onClick={() => void fund()}
-                            disabled={
-                                busy !== null || !isConnected || linkRequired
-                            }
+                            disabled={busy !== null}
                         >
                             {busy === "fund"
                                 ? "Opening escrow…"
@@ -595,8 +512,8 @@ export function StrydeEscrow({ stryde }: { stryde: StrydeView }) {
                     </div>
 
                     <p className="text-xs text-muted-foreground">
-                        The wallet you fund from has to be linked to your
-                        account.{" "}
+                        You will connect and sign once. That wallet funds the
+                        reward and receives any refund.{" "}
                         <Link href="/me/settings" className="underline">
                             Manage wallets
                         </Link>

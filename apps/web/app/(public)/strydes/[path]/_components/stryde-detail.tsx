@@ -123,7 +123,6 @@ export function StrydeDetail({ reference }: { reference: string }) {
             <SubmitWorkDialog
                 strydeId={stryde.id}
                 requirements={requirements?.data ?? []}
-                hasPayoutWallet={stryde.viewer.has_payout_wallet}
                 open={submitting}
                 onOpenChange={setSubmitting}
             />

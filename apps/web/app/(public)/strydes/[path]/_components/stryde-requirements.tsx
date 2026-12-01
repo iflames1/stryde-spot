@@ -10,6 +10,7 @@ import { useAuthToken } from "@/stores/auth-store"
 import { EmptyState } from "@/components/states/empty"
 import { cn } from "@/lib/utils"
 import { ConnectAccountButton } from "@/components/connections/connect-account"
+import { joinWords, scopesFor } from "@/lib/connections"
 
 /**
  * What finishing this means, before anybody commits to it.
@@ -278,28 +279,6 @@ function AccountLine({
     )
 }
 
-/**
- * Turn a human phrase back into the scope it came from.
- *
- * The API sends the permissions as words because that is what a person needs to
- * read. Requesting an incremental permission needs the identifiers, and mapping
- * words back is the price of not sending both. It is a small, closed table.
- */
-function scopesFor(access: string[]): string[] {
-    const byWords: Record<string, string> = {
-        "your GitHub profile": "read:user",
-        "your public repositories": "public_repo",
-        "your private repositories": "repo",
-        "posts on your timeline": "tweet.read",
-        "your X profile": "users.read",
-        "the posts you have liked": "like.read",
-        "keeping this connection alive without signing in again":
-            "offline.access",
-    }
-
-    return access.map((words) => byWords[words]).filter(Boolean)
-}
-
 /** Whether this condition is checked against something the contributor links. */
 function requiresEvidence(requirement: RequirementView): boolean {
     return (
@@ -307,9 +286,4 @@ function requiresEvidence(requirement: RequirementView): boolean {
         (requirement.method.startsWith("pr_") ||
             requirement.method.startsWith("issue_"))
     )
-}
-
-function joinWords(items: string[]): string {
-    if (items.length <= 1) return items[0] ?? ""
-    return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`
 }
