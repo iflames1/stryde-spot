@@ -15,7 +15,6 @@ import { toast } from "sonner"
 import {
     useAccount,
     useChainId,
-    useConnect,
     usePublicClient,
     useSwitchChain,
     useWriteContract,
@@ -43,7 +42,6 @@ export function StrydeEscrow({ stryde }: { stryde: StrydeView }) {
 
     const { address, isConnected } = useAccount()
     const chainId = useChainId()
-    const { connectors, connect } = useConnect()
     const { switchChainAsync } = useSwitchChain()
     const { writeContractAsync } = useWriteContract()
     const publicClient = usePublicClient({ chainId: AEVUM_TESTNET.chainId })
@@ -239,7 +237,15 @@ export function StrydeEscrow({ stryde }: { stryde: StrydeView }) {
             const current = view
             if (!current) throw new Error("There is no escrow to refund.")
 
-            if (!address) throw new Error("Connect the wallet that funded it.")
+            // Only the wallet that funded the reward can refund it, so this asks
+            // for that wallet rather than deciding one on the organization's
+            // behalf.
+            if (!address) {
+                openWalletModal()
+                throw new Error(
+                    "Connect the wallet that funded this reward, then cancel again."
+                )
+            }
 
             await ensureWallet(address)
 
@@ -320,20 +326,6 @@ export function StrydeEscrow({ stryde }: { stryde: StrydeView }) {
 
     const onWrongNetwork = isConnected && chainId !== AEVUM_TESTNET.chainId
 
-    function connectWallet() {
-        if (openWalletModal()) return
-
-        const injected =
-            connectors.find((connector) => connector.id === "injected") ??
-            connectors[0]
-
-        if (injected) {
-            connect({ connector: injected })
-        } else {
-            toast.error("No browser wallet was found.")
-        }
-    }
-
     const canFund =
         view?.state === "awaiting_funding" && data?.viewer.is_organization_admin
 
@@ -396,17 +388,11 @@ export function StrydeEscrow({ stryde }: { stryde: StrydeView }) {
                     </dl>
 
                     <div className="flex flex-wrap items-center gap-2">
-                        {!isConnected ? (
-                            <Button size="sm" onClick={connectWallet}>
-                                Connect wallet
-                            </Button>
-                        ) : null}
-
                         {canFund ? (
                             <Button
                                 size="sm"
                                 onClick={() => void fund()}
-                                disabled={busy !== null || !isConnected}
+                                disabled={busy !== null}
                             >
                                 {busy === "approve"
                                     ? "Approving…"
@@ -421,7 +407,7 @@ export function StrydeEscrow({ stryde }: { stryde: StrydeView }) {
                                 size="sm"
                                 variant="outline"
                                 onClick={() => void refund()}
-                                disabled={busy !== null || !isConnected}
+                                disabled={busy !== null}
                             >
                                 {busy === "refund"
                                     ? "Refunding…"
@@ -494,12 +480,6 @@ export function StrydeEscrow({ stryde }: { stryde: StrydeView }) {
             ) : (
                 <div className="space-y-2">
                     <div className="flex flex-wrap items-center gap-2">
-                        {!isConnected ? (
-                            <Button size="sm" onClick={connectWallet}>
-                                Connect wallet
-                            </Button>
-                        ) : null}
-
                         <Button
                             size="sm"
                             onClick={() => void fund()}

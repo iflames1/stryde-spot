@@ -19,9 +19,17 @@ import {
     type SubmissionView,
 } from "@/lib/api"
 import { useAuthToken } from "@/stores/auth-store"
+import { openWalletModal } from "@/lib/wallet/config"
 import { AEVUM_TESTNET } from "@/lib/chains"
 import { strydeEscrowAbi } from "@/lib/escrow/abi"
 import { Button } from "@/components/ui/button"
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogHeader,
+    DialogTitle,
+} from "@/components/ui/dialog"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Separator } from "@/components/ui/separator"
@@ -41,9 +49,11 @@ import {
 /**
  * The work delivered against a Stryde.
  *
- * An organization sees the queue and decides each submission. Approving pays:
- * the API records the approval and returns the exact `paySlot` call, the wallet
- * signs it, and the API verifies the receipt before marking the place paid.
+ * The list stays compact so a full queue can be scanned without scrolling each
+ * submission: one line per delivery, and the detail reads in a dialog where the
+ * organization also decides. Approving pays: the API records the approval and
+ * returns the exact `paySlot` call, the wallet signs it, and the API verifies the
+ * receipt before marking the place paid.
  */
 export function StrydeSubmissions({
     stryde,
@@ -53,7 +63,8 @@ export function StrydeSubmissions({
     onSubmitWork?: () => void
 }) {
     const token = useAuthToken()
-    const [rejecting, setRejecting] = useState<string | null>(null)
+    const [openId, setOpenId] = useState<string | null>(null)
+    const [rejecting, setRejecting] = useState(false)
 
     const { data, isPending, error, refetch } = useQuery({
         queryKey: ["submissions", stryde.id],
@@ -62,6 +73,14 @@ export function StrydeSubmissions({
     })
 
     const revisions = data?.data ?? []
+    // Read from the refreshed list rather than copied into state, so a decision
+    // made in the dialog is what the dialog then shows.
+    const opened = revisions.find((item) => item.id === openId) ?? null
+
+    function show(submission: SubmissionView, startRejecting = false) {
+        setRejecting(startRejecting)
+        setOpenId(submission.id)
+    }
 
     return (
         <section className="space-y-4">
@@ -96,137 +115,224 @@ export function StrydeSubmissions({
                     title="Nothing delivered yet"
                     description={
                         stryde.viewer.is_contributor
-                            ? "When you are ready, submit the work with evidence for every requirement."
+                            ? "When you are ready, submit the work for review."
                             : "Nobody has submitted work yet."
                     }
                 />
             ) : null}
 
             {revisions.map((submission) => (
-                <article
+                <SubmissionCard
                     key={submission.id}
-                    className="space-y-3 rounded-lg border border-border p-4"
-                >
-                    <header className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-medium">
-                            Revision {submission.revision}
-                        </span>
-                        <SubmissionStatusBadge status={submission.status} />
-
-                        <span className="ml-auto text-xs text-muted-foreground">
-                            {submission.contributor_handle ? (
-                                <>@{submission.contributor_handle} · </>
-                            ) : null}
-                            <time dateTime={submission.created_at}>
-                                {relativeTime(submission.created_at)}
-                            </time>
-                        </span>
-                    </header>
-
-                    <p className="text-sm whitespace-pre-wrap">
-                        {submission.summary}
-                    </p>
-
-                    {submission.content ? (
-                        <Markdown className="text-muted-foreground">
-                            {submission.content}
-                        </Markdown>
-                    ) : null}
-
-                    {submission.evidence.length > 0 ? (
-                        <ul className="space-y-1.5">
-                            {submission.evidence.map((piece) => (
-                                <li key={piece.id} className="text-sm">
-                                    <span className="text-muted-foreground">
-                                        {evidenceKindLabel(piece.kind)}
-                                        {piece.label ? ` · ${piece.label}` : ""}
-                                        :
-                                    </span>{" "}
-                                    {piece.uri ? (
-                                        <a
-                                            href={piece.uri}
-                                            target="_blank"
-                                            rel="noreferrer noopener"
-                                            className="break-all text-foreground underline decoration-border underline-offset-2 hover:decoration-foreground"
-                                        >
-                                            {piece.uri}
-                                        </a>
-                                    ) : (
-                                        <span className="break-words text-muted-foreground">
-                                            {textOf(piece.payload)}
-                                        </span>
-                                    )}
-                                </li>
-                            ))}
-                        </ul>
-                    ) : null}
-
-                    {submission.verification ? (
-                        <VerificationResults
-                            report={submission.verification}
-                            submissionId={submission.id}
-                        />
-                    ) : null}
-
-                    {submission.review ? (
-                        <div className="rounded-md bg-muted/50 p-3">
-                            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                                <span className="font-medium text-foreground">
-                                    {reviewDecisionLabel(
-                                        submission.review.decision
-                                    )}
-                                </span>
-                                {submission.review.reviewer_display_name ||
-                                submission.review.reviewer_handle ? (
-                                    <span>
-                                        by{" "}
-                                        {submission.review
-                                            .reviewer_display_name ??
-                                            `@${submission.review.reviewer_handle}`}
-                                    </span>
-                                ) : null}
-                                <time dateTime={submission.review.created_at}>
-                                    {formatDate(submission.review.created_at)}
-                                </time>
-                            </div>
-
-                            {submission.review.comment ? (
-                                <p className="mt-2 text-sm whitespace-pre-wrap">
-                                    {submission.review.comment}
-                                </p>
-                            ) : null}
-                        </div>
-                    ) : null}
-
-                    {submission.actions.can_review &&
-                    stryde.status !== "cancelled" ? (
-                        <ReviewActions
-                            stryde={stryde}
-                            submission={submission}
-                            rejecting={rejecting === submission.id}
-                            onRejecting={(open) =>
-                                setRejecting(open ? submission.id : null)
-                            }
-                            onDone={() => void refetch()}
-                        />
-                    ) : null}
-                </article>
+                    stryde={stryde}
+                    submission={submission}
+                    onOpen={() => show(submission)}
+                    onReject={() => show(submission, true)}
+                />
             ))}
+
+            <Dialog
+                open={opened !== null}
+                onOpenChange={(open) => {
+                    if (!open) {
+                        setOpenId(null)
+                        setRejecting(false)
+                    }
+                }}
+            >
+                <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+                    {opened ? (
+                        <>
+                            <DialogHeader>
+                                <DialogTitle>
+                                    Revision {opened.revision}
+                                </DialogTitle>
+                                <DialogDescription>
+                                    {opened.contributor_handle
+                                        ? `@${opened.contributor_handle} · `
+                                        : ""}
+                                    {relativeTime(opened.created_at)}
+                                </DialogDescription>
+                            </DialogHeader>
+
+                            <SubmissionDetail submission={opened} />
+
+                            {opened.actions.can_review &&
+                            stryde.status !== "cancelled" ? (
+                                <ReviewActions
+                                    key={opened.id}
+                                    stryde={stryde}
+                                    submission={opened}
+                                    startRejecting={rejecting}
+                                    onDone={() => void refetch()}
+                                />
+                            ) : null}
+                        </>
+                    ) : null}
+                </DialogContent>
+            </Dialog>
         </section>
+    )
+}
+
+/**
+ * A delivery, small enough to scan.
+ *
+ * The whole card opens the review dialog, because that is what a reviewer wants
+ * from a click. Reject is beside it because that decision is usually known from
+ * the summary alone.
+ */
+function SubmissionCard({
+    stryde,
+    submission,
+    onOpen,
+    onReject,
+}: {
+    stryde: StrydeView
+    submission: SubmissionView
+    onOpen: () => void
+    onReject: () => void
+}) {
+    const canReview =
+        submission.actions.can_review && stryde.status !== "cancelled"
+
+    return (
+        <article
+            onClick={onOpen}
+            className="cursor-pointer rounded-lg border border-border p-3 transition-colors hover:border-foreground/25"
+        >
+            <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-medium">
+                    Revision {submission.revision}
+                </span>
+                <SubmissionStatusBadge status={submission.status} />
+
+                <span className="ml-auto text-xs text-muted-foreground">
+                    {submission.contributor_handle ? (
+                        <>@{submission.contributor_handle} · </>
+                    ) : null}
+                    <time dateTime={submission.created_at}>
+                        {relativeTime(submission.created_at)}
+                    </time>
+                </span>
+            </div>
+
+            <p className="mt-1.5 line-clamp-2 text-sm">{submission.summary}</p>
+
+            <div className="mt-2 flex items-center justify-end gap-2">
+                {canReview ? (
+                    <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={(event) => {
+                            event.stopPropagation()
+                            onReject()
+                        }}
+                    >
+                        Reject
+                    </Button>
+                ) : null}
+                <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={(event) => {
+                        event.stopPropagation()
+                        onOpen()
+                    }}
+                >
+                    Open
+                </Button>
+            </div>
+        </article>
+    )
+}
+
+/** Everything the contributor delivered, for the reviewer to read. */
+function SubmissionDetail({ submission }: { submission: SubmissionView }) {
+    return (
+        <div className="space-y-3">
+            <p className="text-sm whitespace-pre-wrap">{submission.summary}</p>
+
+            {submission.content ? (
+                <Markdown className="text-muted-foreground">
+                    {submission.content}
+                </Markdown>
+            ) : null}
+
+            {submission.evidence.length > 0 ? (
+                <ul className="space-y-1.5">
+                    {submission.evidence.map((piece) => (
+                        <li key={piece.id} className="text-sm">
+                            <span className="text-muted-foreground">
+                                {evidenceKindLabel(piece.kind)}
+                                {piece.label ? ` · ${piece.label}` : ""}:
+                            </span>{" "}
+                            {piece.uri ? (
+                                <a
+                                    href={piece.uri}
+                                    target="_blank"
+                                    rel="noreferrer noopener"
+                                    className="break-all text-foreground underline decoration-border underline-offset-2 hover:decoration-foreground"
+                                >
+                                    {piece.uri}
+                                </a>
+                            ) : (
+                                <span className="break-words text-muted-foreground">
+                                    {textOf(piece.payload)}
+                                </span>
+                            )}
+                        </li>
+                    ))}
+                </ul>
+            ) : null}
+
+            {submission.verification ? (
+                <VerificationResults
+                    report={submission.verification}
+                    submissionId={submission.id}
+                />
+            ) : null}
+
+            {submission.review ? (
+                <div className="rounded-md bg-muted/50 p-3">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                        <span className="font-medium text-foreground">
+                            {reviewDecisionLabel(submission.review.decision)}
+                        </span>
+                        {submission.review.reviewer_display_name ||
+                        submission.review.reviewer_handle ? (
+                            <span>
+                                by{" "}
+                                {submission.review.reviewer_display_name ??
+                                    `@${submission.review.reviewer_handle}`}
+                            </span>
+                        ) : null}
+                        <time dateTime={submission.review.created_at}>
+                            {formatDate(submission.review.created_at)}
+                        </time>
+                    </div>
+
+                    {submission.review.comment ? (
+                        <p className="mt-2 text-sm whitespace-pre-wrap">
+                            {submission.review.comment}
+                        </p>
+                    ) : null}
+                </div>
+            ) : null}
+        </div>
     )
 }
 
 function ReviewActions({
     stryde,
     submission,
-    rejecting,
-    onRejecting,
+    startRejecting = false,
     onDone,
 }: {
     stryde: StrydeView
     submission: SubmissionView
-    rejecting: boolean
-    onRejecting: (open: boolean) => void
+    /** Opened from the card's Reject button, so the reason is already asked for. */
+    startRejecting?: boolean
     onDone: () => void
 }) {
     const token = useAuthToken()
@@ -237,6 +343,7 @@ function ReviewActions({
     const { writeContractAsync } = useWriteContract()
     const publicClient = usePublicClient({ chainId: AEVUM_TESTNET.chainId })
 
+    const [rejecting, setRejecting] = useState(startRejecting)
     const [comment, setComment] = useState("")
     const [busy, setBusy] = useState<string | null>(null)
 
@@ -252,7 +359,12 @@ function ReviewActions({
     const approve = useMutation({
         mutationFn: async () => {
             if (!isConnected || !address) {
-                throw new Error("Connect the funding wallet to pay.")
+                // Paying is a signature, so the wallet has to be there. Ask for
+                // it instead of making the reviewer hunt for a connect button.
+                openWalletModal()
+                throw new Error(
+                    "Connect the wallet that funds this Stryde, then approve again."
+                )
             }
 
             if (chainId !== AEVUM_TESTNET.chainId) {
@@ -318,7 +430,7 @@ function ReviewActions({
         onSuccess: async () => {
             toast.success("Rejected. The contributor can try again.")
             setComment("")
-            onRejecting(false)
+            setRejecting(false)
             await refresh()
         },
         onError: (error) =>
@@ -339,7 +451,7 @@ function ReviewActions({
                 <Button
                     size="sm"
                     variant="outline"
-                    onClick={() => onRejecting(!rejecting)}
+                    onClick={() => setRejecting(!rejecting)}
                 >
                     Reject
                 </Button>
@@ -381,7 +493,7 @@ function ReviewActions({
                         <Button
                             size="sm"
                             variant="ghost"
-                            onClick={() => onRejecting(false)}
+                            onClick={() => setRejecting(false)}
                         >
                             Cancel
                         </Button>
