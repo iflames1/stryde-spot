@@ -44,3 +44,36 @@ real-chain run on QDay Aevum Testnet.
   verification provider); covered by code review only.
 - `/me/work` and `/me/applications` are gone; the account menu was updated to
   point at `/me`.
+
+## Follow-up — evidence is only for link-checked conditions (2026-12-02)
+
+A submission asks for evidence only where a check reads a link. Manual
+conditions are decided from the submission itself, so the form now shows
+"What you did" + optional "Details" and no evidence inputs.
+
+- `verification::params::requires_evidence(provider, method)` is the single
+  source (GitHub `pr_*` / `issue_*`). Exposed on `RequirementView` as
+  `requires_evidence`, and used by both the submission form and the API's
+  coverage check, so they cannot disagree.
+- `assert_evidence_covers_requirements` now only demands evidence for those
+  conditions; the refusal names the condition summaries instead of methods.
+- Tests: `params` unit test for the predicate; integration tests
+  `a_manual_submission_needs_no_evidence` and
+  `a_link_checked_submission_without_evidence_is_refused` (the fixture now
+  creates a Stryde from a supplied requirement and derives `operator_may_pay`
+  from `review_mode` when funding).
+
+## Follow-up — compact review queue and a quieter escrow card (2026-12-02)
+
+- `stryde-submissions.tsx` renders each delivery as a two-line card (revision,
+  status, handle/time, clamped summary) with **Reject** and **Open**. The whole
+  card opens a dialog holding the full detail plus **Reject / Approve and pay**;
+  Reject on the card opens that dialog with the reason field already shown.
+  The dialog reads the submission from the refreshed query, so a decision is
+  visible in place. Approving opens the wallet modal when no wallet is
+  connected; the payout still comes from the funder/operator wallet.
+- `stryde-escrow.tsx` no longer renders **Connect wallet**: funding and refund
+  already connect on demand, and a contributor connects the payout wallet in
+  the submission prerequisites. Refund opens the wallet modal when no wallet is
+  connected, because only the funding wallet may refund.
+

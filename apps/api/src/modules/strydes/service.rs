@@ -216,7 +216,10 @@ pub struct RequirementView {
     pub mode: RequirementMode,
     /// What the contributor has to do, in one sentence.
     pub summary: String,
+    /// Whether a provider settles this or a person does.
     pub automatic: bool,
+    /// Whether the contributor has to supply a link for this check.
+    pub requires_evidence: bool,
     pub connection_required: Option<crate::domain::ConnectionProvider>,
     pub required_access: Vec<String>,
 }
@@ -241,6 +244,9 @@ impl From<&Requirement> for RequirementView {
                 &requirement.params,
             ),
             automatic: crate::modules::verification::params::is_automatic(provider, method),
+            requires_evidence: crate::modules::verification::params::requires_evidence(
+                provider, method,
+            ),
             connection_required: connection,
             required_access: match connection {
                 Some(connection) => {

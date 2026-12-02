@@ -153,6 +153,11 @@ pub fn required_scopes(
     params::required_scopes(provider, method)
 }
 
+/// Whether a condition is checked against a link the contributor supplies.
+pub fn requires_evidence(provider: crate::domain::VerificationProvider, method: &str) -> bool {
+    params::requires_evidence(provider, method)
+}
+
 /// A provider's answer to a requirement.
 ///
 /// Providers never return `Result`: a failure to *check* is a result, not an

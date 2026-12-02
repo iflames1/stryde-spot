@@ -96,7 +96,7 @@ export function GettingStarted() {
         },
         {
             title: "Deliver and get paid",
-            body: "Submit the work with evidence against each requirement. Payment is released when it is approved.",
+            body: "Submit the work for review. Payment is released when it is approved.",
             done: activity.workCount > 0,
             action: { label: "How it works", href: "/#how-it-works" },
         },
