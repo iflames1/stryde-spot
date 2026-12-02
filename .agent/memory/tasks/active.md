@@ -77,3 +77,18 @@ conditions are decided from the submission itself, so the form now shows
   the submission prerequisites. Refund opens the wallet modal when no wallet is
   connected, because only the funding wallet may refund.
 
+## Follow-up — a one-row queue and contained prose (2026-12-02)
+
+- `SubmissionCard` is now a single row filling the column: revision, status and
+  handle/time above a one-line summary on the left, **Reject** / **Open**
+  vertically centred on the right. The list is a `grid gap-3`, so every card has
+  the same width as the other sections on the Stryde page.
+- The review dialog (`sm:max-w-3xl`) labels the parts it now stacks: **What you
+  did** (plain text, line breaks preserved), **Details** (Markdown), **Evidence**,
+  then the verification report and the decisions.
+- `Collapsible` measures `scrollHeight` against `clientHeight` with a
+  `ResizeObserver` and only shows **Read more** when the content actually
+  overflows; collapsed content gets a CSS mask fade. Verified in a browser
+  against the dev database: the card click, the card Reject (reason field open),
+  the dialog, and Read more/Show less.
+

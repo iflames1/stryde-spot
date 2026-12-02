@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useId, useRef, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import {
@@ -32,13 +32,13 @@ import {
 } from "@/components/ui/dialog"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
-import { Separator } from "@/components/ui/separator"
 import { SubmissionStatusBadge } from "@/components/strydes/submission-status-badge"
 import { EmptyState } from "@/components/states/empty"
 import { Markdown } from "@/components/markdown/markdown"
 import { VerificationResults } from "./verification-results"
 import { ErrorState } from "@/components/states/error-state"
 import { Skeleton } from "@/components/ui/skeleton"
+import { cn } from "@/lib/utils"
 import {
     evidenceKindLabel,
     formatDate,
@@ -121,15 +121,17 @@ export function StrydeSubmissions({
                 />
             ) : null}
 
-            {revisions.map((submission) => (
-                <SubmissionCard
-                    key={submission.id}
-                    stryde={stryde}
-                    submission={submission}
-                    onOpen={() => show(submission)}
-                    onReject={() => show(submission, true)}
-                />
-            ))}
+            <div className="grid gap-3">
+                {revisions.map((submission) => (
+                    <SubmissionCard
+                        key={submission.id}
+                        stryde={stryde}
+                        submission={submission}
+                        onOpen={() => show(submission)}
+                        onReject={() => show(submission, true)}
+                    />
+                ))}
+            </div>
 
             <Dialog
                 open={opened !== null}
@@ -140,12 +142,15 @@ export function StrydeSubmissions({
                     }
                 }}
             >
-                <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+                <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl">
                     {opened ? (
                         <>
                             <DialogHeader>
-                                <DialogTitle>
+                                <DialogTitle className="flex flex-wrap items-center gap-2 pr-8">
                                     Revision {opened.revision}
+                                    <SubmissionStatusBadge
+                                        status={opened.status}
+                                    />
                                 </DialogTitle>
                                 <DialogDescription>
                                     {opened.contributor_handle
@@ -178,6 +183,8 @@ export function StrydeSubmissions({
 /**
  * A delivery, small enough to scan.
  *
+ * One row: what it is on the left, what can be done about it on the right, so the
+ * width of the page is used instead of stacking a third line under the summary.
  * The whole card opens the review dialog, because that is what a reviewer wants
  * from a click. Reject is beside it because that decision is usually known from
  * the summary alone.
@@ -199,27 +206,31 @@ function SubmissionCard({
     return (
         <article
             onClick={onOpen}
-            className="cursor-pointer rounded-lg border border-border p-3 transition-colors hover:border-foreground/25"
+            className="flex cursor-pointer items-center gap-3 rounded-lg border border-border px-4 py-3 transition-colors hover:border-foreground/25"
         >
-            <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-medium">
-                    Revision {submission.revision}
-                </span>
-                <SubmissionStatusBadge status={submission.status} />
+            <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="text-sm font-medium">
+                        Revision {submission.revision}
+                    </span>
+                    <SubmissionStatusBadge status={submission.status} />
 
-                <span className="ml-auto text-xs text-muted-foreground">
-                    {submission.contributor_handle ? (
-                        <>@{submission.contributor_handle} · </>
-                    ) : null}
-                    <time dateTime={submission.created_at}>
-                        {relativeTime(submission.created_at)}
-                    </time>
-                </span>
+                    <span className="text-xs text-muted-foreground">
+                        {submission.contributor_handle ? (
+                            <>@{submission.contributor_handle} · </>
+                        ) : null}
+                        <time dateTime={submission.created_at}>
+                            {relativeTime(submission.created_at)}
+                        </time>
+                    </span>
+                </div>
+
+                <p className="mt-0.5 line-clamp-1 text-sm text-muted-foreground">
+                    {submission.summary}
+                </p>
             </div>
 
-            <p className="mt-1.5 line-clamp-2 text-sm">{submission.summary}</p>
-
-            <div className="mt-2 flex items-center justify-end gap-2">
+            <div className="flex shrink-0 items-center gap-2">
                 {canReview ? (
                     <Button
                         size="sm"
@@ -250,40 +261,61 @@ function SubmissionCard({
 /** Everything the contributor delivered, for the reviewer to read. */
 function SubmissionDetail({ submission }: { submission: SubmissionView }) {
     return (
-        <div className="space-y-3">
-            <p className="text-sm whitespace-pre-wrap">{submission.summary}</p>
+        <div className="space-y-4">
+            <section className="space-y-1.5">
+                <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+                    What you did
+                </h3>
+                <Collapsible collapsedHeight="max-h-40">
+                    <p className="text-sm whitespace-pre-wrap text-muted-foreground">
+                        {submission.summary}
+                    </p>
+                </Collapsible>
+            </section>
 
             {submission.content ? (
-                <Markdown className="text-muted-foreground">
-                    {submission.content}
-                </Markdown>
+                <section className="space-y-1.5">
+                    <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+                        Details
+                    </h3>
+                    <Collapsible collapsedHeight="max-h-64">
+                        <Markdown className="text-muted-foreground">
+                            {submission.content}
+                        </Markdown>
+                    </Collapsible>
+                </section>
             ) : null}
 
             {submission.evidence.length > 0 ? (
-                <ul className="space-y-1.5">
-                    {submission.evidence.map((piece) => (
-                        <li key={piece.id} className="text-sm">
-                            <span className="text-muted-foreground">
-                                {evidenceKindLabel(piece.kind)}
-                                {piece.label ? ` · ${piece.label}` : ""}:
-                            </span>{" "}
-                            {piece.uri ? (
-                                <a
-                                    href={piece.uri}
-                                    target="_blank"
-                                    rel="noreferrer noopener"
-                                    className="break-all text-foreground underline decoration-border underline-offset-2 hover:decoration-foreground"
-                                >
-                                    {piece.uri}
-                                </a>
-                            ) : (
-                                <span className="break-words text-muted-foreground">
-                                    {textOf(piece.payload)}
-                                </span>
-                            )}
-                        </li>
-                    ))}
-                </ul>
+                <section className="space-y-1.5">
+                    <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+                        Evidence
+                    </h3>
+                    <ul className="space-y-1.5 rounded-lg border border-border p-3">
+                        {submission.evidence.map((piece) => (
+                            <li key={piece.id} className="text-sm">
+                                <span className="text-muted-foreground">
+                                    {evidenceKindLabel(piece.kind)}
+                                    {piece.label ? ` · ${piece.label}` : ""}:
+                                </span>{" "}
+                                {piece.uri ? (
+                                    <a
+                                        href={piece.uri}
+                                        target="_blank"
+                                        rel="noreferrer noopener"
+                                        className="break-all text-foreground underline decoration-border underline-offset-2 hover:decoration-foreground"
+                                    >
+                                        {piece.uri}
+                                    </a>
+                                ) : (
+                                    <span className="break-words text-muted-foreground">
+                                        {textOf(piece.payload)}
+                                    </span>
+                                )}
+                            </li>
+                        ))}
+                    </ul>
+                </section>
             ) : null}
 
             {submission.verification ? (
@@ -440,9 +472,7 @@ function ReviewActions({
     })
 
     return (
-        <div className="rounded-md border border-border p-3">
-            <Separator className="mb-3" />
-
+        <div className="space-y-3 rounded-lg border border-border p-3">
             <div className="flex flex-wrap items-center gap-2">
                 <span className="mr-auto text-sm font-medium">
                     Decide this submission
@@ -511,4 +541,70 @@ function textOf(payload: Record<string, unknown>): string {
 
     const encoded = JSON.stringify(payload)
     return encoded === "{}" ? "No detail attached" : encoded
+}
+
+/**
+ * Written work, contained.
+ *
+ * A submission can be long enough to push the decision out of view, so it is
+ * clipped to a readable height with a fade and a Read more control instead of
+ * running the length of the dialog. Whether the control is needed is measured,
+ * not assumed from a character count, so a short submission has none.
+ */
+function Collapsible({
+    children,
+    collapsedHeight,
+}: {
+    children: React.ReactNode
+    /** The Tailwind max-height class applied while collapsed. */
+    collapsedHeight: string
+}) {
+    const id = useId()
+    const box = useRef<HTMLDivElement>(null)
+    const [expanded, setExpanded] = useState(false)
+    const [clipped, setClipped] = useState(false)
+
+    useEffect(() => {
+        const element = box.current
+        if (!element || expanded) return
+
+        const measure = () =>
+            setClipped(element.scrollHeight > element.clientHeight + 2)
+
+        measure()
+
+        const observer = new ResizeObserver(measure)
+        observer.observe(element)
+        return () => observer.disconnect()
+    }, [children, expanded])
+
+    return (
+        <div className="space-y-1.5">
+            <div
+                id={id}
+                ref={box}
+                className={cn(
+                    "rounded-lg border border-border bg-muted/20 p-3",
+                    expanded ? null : collapsedHeight,
+                    !expanded && clipped
+                        ? "overflow-hidden [mask-image:linear-gradient(to_bottom,black_70%,transparent)]"
+                        : null
+                )}
+            >
+                {children}
+            </div>
+
+            {clipped || expanded ? (
+                <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-expanded={expanded}
+                    aria-controls={id}
+                    onClick={() => setExpanded(!expanded)}
+                >
+                    {expanded ? "Show less" : "Read more"}
+                </Button>
+            ) : null}
+        </div>
+    )
 }
