@@ -128,6 +128,8 @@ export type RequirementView = {
     summary: string
     /** Whether a provider settles this or a person does. */
     automatic: boolean
+    /** Whether the contributor has to supply a link for this check. */
+    requires_evidence: boolean
     /** The account a contributor has to connect, when one is needed. */
     connection_required: ConnectionProvider | null
     /** The permissions a check needs, in plain language. */

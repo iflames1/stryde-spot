@@ -55,7 +55,7 @@ impl SubmissionService {
     ///
     /// Preconditions the API enforces before a row is written: the Stryde is
     /// open, a place remains, the contributor has a payout wallet, and every
-    /// required condition has evidence against it.
+    /// required condition checked against a link has evidence.
     pub async fn submit(
         &self,
         actor: &Actor,
@@ -515,23 +515,17 @@ async fn is_contributor(conn: &mut Conn, row: &StrydeRow, actor: &Actor) -> AppR
     }
 }
 
-/// Every required condition must have evidence offered against it.
+/// Every required condition that is checked against a link must have evidence.
+///
+/// Conditions a person decides need only the submission itself, and provider
+/// checks that read connected-account activity ask for no link, so neither may
+/// block a delivery here.
 async fn assert_evidence_covers_requirements(
     conn: &mut Conn,
     stryde_id: Uuid,
     evidence: &[ValidatedEvidence],
 ) -> AppResult<()> {
     let requirements = strydes_repo::list_requirements(conn, stryde_id).await?;
-
-    let needed: Vec<Uuid> = requirements
-        .iter()
-        .filter(|requirement| requirement.is_required)
-        .map(|requirement| requirement.id)
-        .collect();
-
-    if needed.is_empty() {
-        return Ok(());
-    }
 
     let offered: std::collections::HashSet<Uuid> = evidence
         .iter()
@@ -540,19 +534,32 @@ async fn assert_evidence_covers_requirements(
 
     let missing: Vec<&crate::modules::strydes::repo::Requirement> = requirements
         .iter()
-        .filter(|requirement| requirement.is_required && !offered.contains(&requirement.id))
+        .filter(|requirement| {
+            requirement.is_required
+                && crate::modules::verification::requires_evidence(
+                    requirement.provider,
+                    &requirement.method,
+                )
+                && !offered.contains(&requirement.id)
+        })
         .collect();
 
     if !missing.is_empty() {
         let names = missing
             .iter()
-            .map(|requirement| requirement.method.as_str())
+            .map(|requirement| {
+                crate::modules::verification::params::summarise(
+                    requirement.provider,
+                    &requirement.method,
+                    &requirement.params,
+                )
+            })
             .collect::<Vec<_>>()
-            .join(", ");
+            .join(" ");
 
         return Err(AppError::field(
             "evidence",
-            format!("Every requirement needs evidence. Still missing: {names}."),
+            format!("Attach evidence for: {names}"),
         ));
     }
 

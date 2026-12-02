@@ -118,7 +118,7 @@ const SIDES = [
         steps: [
             "Browse Strydes by project, reward and skills.",
             "Apply with the track record you already have.",
-            "Deliver the work with evidence for each requirement.",
+            "Deliver the work for review.",
             "Get paid when it is approved.",
         ],
         action: { href: "/strydes", label: "Browse Strydes" },
@@ -189,7 +189,7 @@ const PIPELINE = [
     },
     {
         name: "Delivered",
-        body: "The assigned contributor submits the work with evidence against each requirement.",
+        body: "The contributor submits the work with whatever links its checks need.",
     },
     {
         name: "Reviewed",

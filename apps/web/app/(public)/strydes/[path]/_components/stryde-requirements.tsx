@@ -174,9 +174,10 @@ function RequirementRow({
 
                     {/* What to submit. Only shown where there is something to
                         submit; a check that reads the provider directly has no
-                        evidence for the contributor to gather, and saying
-                        "nothing" four times would be noise. */}
-                    {requirement.automatic && requiresEvidence(requirement) ? (
+                        evidence for the contributor to gather, and a person reads
+                        the submission itself. Saying "nothing" four times would
+                        be noise. */}
+                    {requirement.requires_evidence ? (
                         <p className="text-xs text-muted-foreground">
                             Submit the link when you deliver. Without one the
                             check searches your recent activity.
@@ -276,14 +277,5 @@ function AccountLine({
                 size="sm"
             />
         </div>
-    )
-}
-
-/** Whether this condition is checked against something the contributor links. */
-function requiresEvidence(requirement: RequirementView): boolean {
-    return (
-        requirement.provider === "github" &&
-        (requirement.method.startsWith("pr_") ||
-            requirement.method.startsWith("issue_"))
     )
 }

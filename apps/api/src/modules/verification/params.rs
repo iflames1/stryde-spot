@@ -309,7 +309,7 @@ pub const CONDITIONS: &[Condition] = &[
             "What you are looking for",
             FieldKind::Text,
             false,
-            "Shown to the contributor so they know what to submit. For example: a link to the deployed page.",
+            "Shown to the contributor so they know what you will check. For example: a deployed page, described in their submission.",
         )],
         required_scopes: &[],
         requires_connection: None,
@@ -630,6 +630,16 @@ pub fn is_automatic(provider: VerificationProvider, method: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Whether this condition is checked against something the contributor links.
+///
+/// GitHub pull request and issue checks can look up the exact reference; other
+/// providers read the connected account's activity, and a person reads the
+/// submission itself, so neither asks for a link.
+pub fn requires_evidence(provider: VerificationProvider, method: &str) -> bool {
+    provider == VerificationProvider::Github
+        && (method.starts_with("pr_") || method.starts_with("issue_"))
+}
+
 /// The wire shape the creation request uses.
 #[derive(Debug, Clone, Deserialize)]
 pub struct RequirementParams(pub Value);
@@ -840,6 +850,24 @@ mod tests {
         assert!(is_automatic(VerificationProvider::Github, "pr_merged"));
         assert!(is_automatic(VerificationProvider::X, "post_created"));
         assert!(!is_automatic(
+            VerificationProvider::Human,
+            "manual_approval"
+        ));
+    }
+
+    #[test]
+    fn only_reference_conditions_ask_for_a_link() {
+        assert!(requires_evidence(VerificationProvider::Github, "pr_merged"));
+        assert!(requires_evidence(
+            VerificationProvider::Github,
+            "issue_opened"
+        ));
+        assert!(requires_evidence(
+            VerificationProvider::Github,
+            "pr_reviewed"
+        ));
+        assert!(!requires_evidence(VerificationProvider::X, "post_created"));
+        assert!(!requires_evidence(
             VerificationProvider::Human,
             "manual_approval"
         ));

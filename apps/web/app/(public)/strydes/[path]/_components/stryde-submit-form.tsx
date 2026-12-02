@@ -81,9 +81,9 @@ function removeDraft(key: string) {
  * Deliver work.
  *
  * Two things have to be true before the work can be handed over: the account can
- * receive the reward, and every required condition has evidence. Both are shown
- * at the top as prerequisites, where they can be fixed in place, rather than as a
- * banner telling somebody to leave the form and come back.
+ * receive the reward, and every condition checked against a link has one. Both
+ * are shown at the top as prerequisites, where they can be fixed in place, rather
+ * than as a banner telling somebody to leave the form and come back.
  *
  * The prerequisites list is built from data, not from layout, so a future
  * requirement that needs a connected account appears there without the form
@@ -151,7 +151,13 @@ function SubmitWorkForm({
         (requirement) => requirement.is_required
     )
 
-    const missing = required.filter(
+    // A person reads the submission itself, so only checks that look up a link
+    // ask for one.
+    const evidenceRequirements = required.filter(
+        (requirement) => requirement.requires_evidence
+    )
+
+    const missing = evidenceRequirements.filter(
         (requirement) => (answers[requirement.id] ?? "").trim() === ""
     )
 
@@ -165,13 +171,15 @@ function SubmitWorkForm({
 
     const mutation = useMutation({
         mutationFn: () => {
-            const evidence: EvidenceInput[] = required.map((requirement) => ({
-                requirement_id: requirement.id,
-                kind: "url",
-                label: requirement.summary,
-                uri: answers[requirement.id]?.trim() ?? "",
-                payload: {},
-            }))
+            const evidence: EvidenceInput[] = evidenceRequirements.map(
+                (requirement) => ({
+                    requirement_id: requirement.id,
+                    kind: "url",
+                    label: requirement.summary,
+                    uri: answers[requirement.id]?.trim() ?? "",
+                    payload: {},
+                })
+            )
 
             return submissions.submit(
                 strydeId,
@@ -276,45 +284,48 @@ function SubmitWorkForm({
                     />
                 </div>
 
-                <div className="space-y-3">
-                    <div>
-                        <Label>Evidence</Label>
-                        <p className="text-xs text-muted-foreground">
-                            One link for every requirement. Nothing is submitted
-                            until all of them are filled.
-                        </p>
-                    </div>
-
-                    {required.map((requirement) => (
-                        <div key={requirement.id} className="space-y-1.5">
-                            <Label
-                                htmlFor={`evidence-${requirement.id}`}
-                                className="text-xs font-medium"
-                            >
-                                {requirement.summary}
-                            </Label>
-                            <Input
-                                id={`evidence-${requirement.id}`}
-                                value={answers[requirement.id] ?? ""}
-                                onChange={(event) =>
-                                    setAnswers((current) => ({
-                                        ...current,
-                                        [requirement.id]: event.target.value,
-                                    }))
-                                }
-                                placeholder={placeholderFor(requirement)}
-                            />
+                {evidenceRequirements.length > 0 ? (
+                    <div className="space-y-3">
+                        <div>
+                            <Label>Evidence</Label>
+                            <p className="text-xs text-muted-foreground">
+                                One link for each requirement that checks it.
+                                Nothing is submitted until they are filled.
+                            </p>
                         </div>
-                    ))}
 
-                    {missing.length > 0 ? (
-                        <p className="text-xs text-muted-foreground">
-                            {missing.length === 1
-                                ? "1 requirement still needs evidence."
-                                : `${missing.length} requirements still need evidence.`}
-                        </p>
-                    ) : null}
-                </div>
+                        {evidenceRequirements.map((requirement) => (
+                            <div key={requirement.id} className="space-y-1.5">
+                                <Label
+                                    htmlFor={`evidence-${requirement.id}`}
+                                    className="text-xs font-medium"
+                                >
+                                    {requirement.summary}
+                                </Label>
+                                <Input
+                                    id={`evidence-${requirement.id}`}
+                                    value={answers[requirement.id] ?? ""}
+                                    onChange={(event) =>
+                                        setAnswers((current) => ({
+                                            ...current,
+                                            [requirement.id]:
+                                                event.target.value,
+                                        }))
+                                    }
+                                    placeholder={placeholderFor(requirement)}
+                                />
+                            </div>
+                        ))}
+
+                        {missing.length > 0 ? (
+                            <p className="text-xs text-muted-foreground">
+                                {missing.length === 1
+                                    ? "1 requirement still needs a link."
+                                    : `${missing.length} requirements still need a link.`}
+                            </p>
+                        ) : null}
+                    </div>
+                ) : null}
 
                 <DialogFooter className="gap-2 sm:justify-between">
                     <Button

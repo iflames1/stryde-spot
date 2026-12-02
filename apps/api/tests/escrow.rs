@@ -346,6 +346,15 @@ impl Fixture {
     }
 
     async fn create_stryde(&self, capacity: i32, _review_mode: ReviewMode) -> Uuid {
+        self.create_stryde_with_requirement(capacity, manual_requirement())
+            .await
+    }
+
+    async fn create_stryde_with_requirement(
+        &self,
+        capacity: i32,
+        requirement: RequirementInput,
+    ) -> Uuid {
         let strydes = self.strydes();
 
         let draft = strydes
@@ -365,13 +374,7 @@ impl Fixture {
                     funder_address: self.owner_wallet.clone(),
                     deadline_at: None,
                     requirement_policy: RequirementPolicy::All,
-                    requirements: vec![RequirementInput {
-                        provider: VerificationProvider::Human,
-                        method: "manual_approval".to_string(),
-                        params: serde_json::json!({}),
-                        is_required: true,
-                        mode: RequirementMode::Manual,
-                    }],
+                    requirements: vec![requirement],
                 },
             )
             .await
@@ -385,13 +388,13 @@ impl Fixture {
         draft.id
     }
 
-    fn funded_task(&self, slots: u32, paid_slots: u32) -> OnChainTask {
+    fn funded_task(&self, slots: u32, paid_slots: u32, operator_may_pay: bool) -> OnChainTask {
         OnChainTask {
             funder: self.owner_wallet.clone(),
             amount_per_slot: AMOUNT.to_string(),
             slots,
             paid_slots,
-            operator_may_pay: false,
+            operator_may_pay,
             state: if paid_slots >= slots && slots > 0 {
                 EscrowState::Settled
             } else {
@@ -418,7 +421,15 @@ impl Fixture {
     async fn fund(&self, stryde_id: Uuid, slots: u32) {
         let hash = unique_hash();
 
-        self.chain.set_task(self.funded_task(slots, 0));
+        let review_mode = self
+            .strydes()
+            .view_by_id(&self.owner_actor(), stryde_id)
+            .await
+            .expect("the Stryde")
+            .review_mode;
+
+        self.chain
+            .set_task(self.funded_task(slots, 0, review_mode == ReviewMode::Automatic));
         self.chain.push(self.funding_event(stryde_id, &hash));
 
         self.escrow
@@ -443,6 +454,26 @@ impl Fixture {
             .first()
             .expect("a requirement")
             .id
+    }
+}
+
+fn manual_requirement() -> RequirementInput {
+    RequirementInput {
+        provider: VerificationProvider::Human,
+        method: "manual_approval".to_string(),
+        params: serde_json::json!({}),
+        is_required: true,
+        mode: RequirementMode::Manual,
+    }
+}
+
+fn merged_pull_request_requirement() -> RequirementInput {
+    RequirementInput {
+        provider: VerificationProvider::Github,
+        method: "pr_merged".to_string(),
+        params: serde_json::json!({ "repository": "acme/core" }),
+        is_required: true,
+        mode: RequirementMode::Automatic,
     }
 }
 
@@ -492,7 +523,7 @@ async fn a_funded_stryde_is_opened_and_paid_once_its_only_place_fills() {
     assert_eq!(instruction.call.contributor, fixture.contributor_wallet);
 
     let payout = unique_hash();
-    fixture.chain.set_task(fixture.funded_task(1, 1));
+    fixture.chain.set_task(fixture.funded_task(1, 1, false));
     fixture.chain.push(VerifiedEscrowEvent {
         kind: EscrowTransactionKind::Payout,
         task_key: task_key(stryde_id),
@@ -558,7 +589,9 @@ async fn a_second_place_is_paid_independently_and_completes_the_stryde_at_the_la
 
     for (index, instruction, submission_id) in [(0, &one, first.id), (1, &two, second.id)] {
         let payout = unique_hash();
-        fixture.chain.set_task(fixture.funded_task(2, index + 1));
+        fixture
+            .chain
+            .set_task(fixture.funded_task(2, index + 1, false));
         fixture.chain.push(VerifiedEscrowEvent {
             kind: EscrowTransactionKind::Payout,
             task_key: task_key(stryde_id),
@@ -602,9 +635,34 @@ async fn a_contributor_without_a_wallet_cannot_submit() {
 }
 
 #[tokio::test]
-async fn a_submission_without_evidence_for_every_requirement_is_refused() {
+async fn a_manual_submission_needs_no_evidence() {
     let fixture = Fixture::new(1, ReviewMode::Manual).await;
     let stryde_id = fixture.create_stryde(1, ReviewMode::Manual).await;
+    fixture.fund(stryde_id, 1).await;
+
+    let submission = fixture
+        .submissions()
+        .submit(
+            &fixture.contributor_actor(),
+            stryde_id,
+            SubmitRequest {
+                summary: "Shipped the demo.".to_string(),
+                content: Some("The contract and the application agree.".to_string()),
+                evidence: Vec::new(),
+            },
+        )
+        .await
+        .expect("a person reviews the submission itself");
+
+    assert!(submission.evidence.is_empty());
+}
+
+#[tokio::test]
+async fn a_link_checked_submission_without_evidence_is_refused() {
+    let fixture = Fixture::new(1, ReviewMode::Automatic).await;
+    let stryde_id = fixture
+        .create_stryde_with_requirement(1, merged_pull_request_requirement())
+        .await;
     fixture.fund(stryde_id, 1).await;
 
     let error = fixture
@@ -619,7 +677,7 @@ async fn a_submission_without_evidence_for_every_requirement_is_refused() {
             },
         )
         .await
-        .expect_err("evidence is required");
+        .expect_err("a pull request link is required");
 
     assert_eq!(error.status(), axum::http::StatusCode::UNPROCESSABLE_ENTITY);
 }
