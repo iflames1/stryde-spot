@@ -340,7 +340,7 @@ fn pkce_challenge(verifier: &str) -> String {
 }
 
 /// Percent-encode a query value.
-fn urlencode(value: &str) -> String {
+pub fn urlencode(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
 
     for byte in value.bytes() {
