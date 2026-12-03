@@ -362,6 +362,11 @@ pub async fn update_me(
         display_name: request.display_name,
         bio: request.bio.map(Some),
         avatar_url: request.avatar_url,
+        website_url: request.website_url,
+        github_url: request.github_url,
+        x_url: request.x_url,
+        other_links: request.other_links,
+        skills: request.skills,
     };
 
     Ok(Json(

@@ -27,13 +27,38 @@ import {
 export function StrydeActions({
     stryde,
     onSubmitWork,
+    onRequestParticipation,
+    participationStatus,
 }: {
     stryde: StrydeView
     /** Present for a signed-in contributor while the Stryde takes submissions. */
     onSubmitWork?: () => void
+    onRequestParticipation?: string
+    participationStatus?: string | null
 }) {
     const token = useAuthToken()
     const signedIn = useIsSignedIn()
+    const queryClient = useQueryClient()
+    const requestParticipation = useMutation({
+        mutationFn: () =>
+            strydes.requestParticipation(
+                onRequestParticipation ?? "",
+                token ?? ""
+            ),
+        onSuccess: async () => {
+            await queryClient.invalidateQueries({ queryKey: ["stryde"] })
+            await queryClient.invalidateQueries({
+                queryKey: ["stryde", stryde.path, "participation", token],
+            })
+            toast.success("Participation request sent.")
+        },
+        onError: (error) =>
+            toast.error(
+                error instanceof ApiError
+                    ? error.message
+                    : "Could not send the request."
+            ),
+    })
 
     if (!signedIn) {
         return (
@@ -57,7 +82,12 @@ export function StrydeActions({
         ACTIONS.includes(trigger)
     )
 
-    if (visible.length === 0 && !onSubmitWork) {
+    if (
+        visible.length === 0 &&
+        !onSubmitWork &&
+        !onRequestParticipation &&
+        !participationStatus
+    ) {
         return null
     }
 
@@ -74,6 +104,27 @@ export function StrydeActions({
                 <Button size="sm" onClick={onSubmitWork}>
                     Submit work
                 </Button>
+            ) : null}
+
+            {onRequestParticipation ? (
+                participationStatus === "pending" ? (
+                    <p className="text-sm text-muted-foreground">
+                        Participation request pending
+                    </p>
+                ) : (
+                    <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => requestParticipation.mutate()}
+                        disabled={requestParticipation.isPending}
+                    >
+                        {requestParticipation.isPending
+                            ? "Sending request…"
+                            : participationStatus === "rejected"
+                              ? "Request again"
+                              : "Request to participate"}
+                    </Button>
+                )
             ) : null}
 
             {visible.map((trigger) => (

@@ -52,9 +52,6 @@ export function DashboardOverview() {
                         <ButtonLink href="/strydes" variant="outline" size="sm">
                             Find Strydes
                         </ButtonLink>
-                        <ButtonLink href="/me" variant="ghost" size="sm">
-                            Your Strydes
-                        </ButtonLink>
                     </>
                 }
             />

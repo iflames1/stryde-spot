@@ -25,7 +25,7 @@ export default async function ProfilePage({ params }: Params) {
     const { handle } = await params
 
     return (
-        <PageContainer width="form" className="py-10">
+        <PageContainer width="wide" className="py-10">
             <ProfileView handle={handle} />
         </PageContainer>
     )

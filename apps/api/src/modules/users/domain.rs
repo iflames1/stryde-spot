@@ -19,6 +19,11 @@ pub struct User {
     pub display_name: String,
     pub avatar_url: Option<String>,
     pub bio: Option<String>,
+    pub website_url: Option<String>,
+    pub github_url: Option<String>,
+    pub x_url: Option<String>,
+    pub other_links: serde_json::Value,
+    pub skills: Vec<String>,
     pub primary_email: Option<String>,
     pub email_verified_at: Option<DateTime<Utc>>,
     pub status: UserStatus,
@@ -51,20 +56,24 @@ pub struct PublicProfile {
     pub display_name: String,
     pub avatar_url: Option<String>,
     pub bio: Option<String>,
+    pub website_url: Option<String>,
+    pub github_url: Option<String>,
+    pub x_url: Option<String>,
+    pub other_links: serde_json::Value,
+    pub skills: Vec<String>,
+    pub completed_strydes: i64,
+    pub organizations_worked_with: i64,
+    pub approved_contributions: i64,
+    pub contribution_history: Vec<ContributionView>,
     pub created_at: DateTime<Utc>,
 }
 
-impl From<&User> for PublicProfile {
-    fn from(user: &User) -> Self {
-        Self {
-            id: user.id,
-            handle: user.handle.clone(),
-            display_name: user.display_name.clone(),
-            avatar_url: user.avatar_url.clone(),
-            bio: user.bio.clone(),
-            created_at: user.created_at,
-        }
-    }
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ContributionView {
+    pub stryde_path: String,
+    pub title: String,
+    pub organization_name: String,
+    pub completed_at: Option<DateTime<Utc>>,
 }
 
 /// The private view of the requesting user's own account.
@@ -75,6 +84,11 @@ pub struct OwnProfile {
     pub display_name: String,
     pub avatar_url: Option<String>,
     pub bio: Option<String>,
+    pub website_url: Option<String>,
+    pub github_url: Option<String>,
+    pub x_url: Option<String>,
+    pub other_links: serde_json::Value,
+    pub skills: Vec<String>,
     pub email: Option<String>,
     pub email_verified: bool,
     pub status: UserStatus,
@@ -90,6 +104,11 @@ impl From<&User> for OwnProfile {
             display_name: user.display_name.clone(),
             avatar_url: user.avatar_url.clone(),
             bio: user.bio.clone(),
+            website_url: user.website_url.clone(),
+            github_url: user.github_url.clone(),
+            x_url: user.x_url.clone(),
+            other_links: user.other_links.clone(),
+            skills: user.skills.clone(),
             email: user.primary_email.clone(),
             email_verified: user.email_is_verified(),
             status: user.status,
@@ -114,6 +133,11 @@ pub struct ProfileUpdate {
     pub display_name: Option<String>,
     pub bio: Option<Option<String>>,
     pub avatar_url: Option<Option<String>>,
+    pub website_url: Option<Option<String>>,
+    pub github_url: Option<Option<String>>,
+    pub x_url: Option<Option<String>>,
+    pub other_links: Option<serde_json::Value>,
+    pub skills: Option<Vec<String>>,
 }
 
 /// The maximum handle length, matching `users_handle_format`.
@@ -428,6 +452,11 @@ mod tests {
             display_name: "Alice".into(),
             avatar_url: None,
             bio: Some("Builds things".into()),
+            website_url: None,
+            github_url: None,
+            x_url: None,
+            other_links: serde_json::json!([]),
+            skills: vec![],
             primary_email: Some("alice@example.com".into()),
             email_verified_at: Some(Utc::now()),
             status: UserStatus::Active,
@@ -436,7 +465,24 @@ mod tests {
             updated_at: Utc::now(),
         };
 
-        let json = serde_json::to_string(&PublicProfile::from(&user)).expect("serialisable");
+        let public = PublicProfile {
+            id: user.id,
+            handle: user.handle.clone(),
+            display_name: user.display_name.clone(),
+            avatar_url: user.avatar_url.clone(),
+            bio: user.bio.clone(),
+            website_url: user.website_url.clone(),
+            github_url: user.github_url.clone(),
+            x_url: user.x_url.clone(),
+            other_links: user.other_links.clone(),
+            skills: user.skills.clone(),
+            completed_strydes: 0,
+            organizations_worked_with: 0,
+            approved_contributions: 0,
+            contribution_history: vec![],
+            created_at: user.created_at,
+        };
+        let json = serde_json::to_string(&public).expect("serialisable");
 
         assert!(!json.contains("alice@example.com"), "email must not leak");
         assert!(

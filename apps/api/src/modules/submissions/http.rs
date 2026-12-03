@@ -12,6 +12,110 @@ use crate::modules::escrow::service::PayoutInstruction;
 use crate::modules::submissions::service::{ReviewRequest, SubmissionQuery, SubmitRequest};
 use crate::modules::submissions::{SubmissionPage, SubmissionView};
 
+#[derive(Debug, serde::Deserialize, utoipa::ToSchema)]
+pub struct ParticipationRequestInput {
+    pub message: Option<String>,
+}
+
+#[derive(Debug, serde::Deserialize, utoipa::ToSchema)]
+pub struct ParticipationDecisionInput {
+    pub approved: bool,
+    pub note: Option<String>,
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/strydes/{stryde_id}/participation-requests",
+    tag = "submissions",
+    request_body = ParticipationRequestInput,
+    responses(
+        (status = 201, description = "Participation request created"),
+        (status = 422, description = "This Stryde does not accept participation requests"),
+    ),
+)]
+pub async fn request_participation(
+    State(state): State<AppState>,
+    authorized: Authorized,
+    Path(stryde_id): Path<Uuid>,
+    Json(request): Json<ParticipationRequestInput>,
+) -> AppResult<StatusCode> {
+    state
+        .submissions
+        .request_participation(&authorized.actor, stryde_id, request.message)
+        .await?;
+    Ok(StatusCode::CREATED)
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/strydes/{stryde_id}/participation-requests",
+    tag = "submissions",
+    responses(
+        (status = 200, description = "Participation requests", body = [crate::modules::submissions::service::ParticipationRequestView]),
+        (status = 403, description = "Not permitted to review this Stryde"),
+    ),
+)]
+pub async fn list_participation_requests(
+    State(state): State<AppState>,
+    authorized: Authorized,
+    Path(stryde_id): Path<Uuid>,
+) -> AppResult<Json<Vec<crate::modules::submissions::service::ParticipationRequestView>>> {
+    Ok(Json(
+        state
+            .submissions
+            .list_participation_requests(&authorized.actor, stryde_id)
+            .await?,
+    ))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/strydes/{stryde_id}/participation",
+    tag = "submissions",
+    responses((status = 200, description = "The requesting user's participation state")),
+)]
+pub async fn participation_status(
+    State(state): State<AppState>,
+    actor: MaybeActor,
+    Path(stryde_id): Path<Uuid>,
+) -> AppResult<Json<Option<String>>> {
+    Ok(Json(
+        state
+            .submissions
+            .participation_status(&actor.0, stryde_id)
+            .await?,
+    ))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/participation-requests/{request_id}",
+    tag = "submissions",
+    request_body = ParticipationDecisionInput,
+    responses(
+        (status = 200, description = "Participation request decided"),
+        (status = 403, description = "Not permitted to review this Stryde"),
+        (status = 409, description = "Request already decided"),
+    ),
+)]
+pub async fn decide_participation(
+    State(state): State<AppState>,
+    authorized: Authorized,
+    Path(request_id): Path<Uuid>,
+    Json(request): Json<ParticipationDecisionInput>,
+) -> AppResult<StatusCode> {
+    state
+        .submissions
+        .decide_participation(
+            &authorized.actor,
+            request_id,
+            request.approved,
+            request.note,
+        )
+        .await?;
+    Ok(StatusCode::OK)
+}
+
 /// Deliver work against a Stryde.
 #[utoipa::path(
     post,

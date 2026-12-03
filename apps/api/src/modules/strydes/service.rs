@@ -16,8 +16,8 @@ use uuid::Uuid;
 
 use crate::authz::{Action, Actor, AuthzContext, Resource, StrydeView};
 use crate::domain::{
-    ActivityKind, RequirementMode, RequirementPolicy, ReviewMode, RewardAsset, StrydeKind,
-    StrydeStatus, VerificationProvider, Visibility,
+    ActivityKind, ApplicationMode, RequirementMode, RequirementPolicy, ReviewMode, RewardAsset,
+    StrydeKind, StrydeStatus, VerificationProvider, Visibility,
 };
 use crate::error::{AppError, AppResult, codes};
 use crate::modules::activity;
@@ -50,6 +50,7 @@ pub struct StrydeViewFull {
     pub description: Option<String>,
     pub kind: StrydeKind,
     pub status: StrydeStatus,
+    pub application_mode: ApplicationMode,
     pub visibility: Visibility,
     /// How a delivered submission is decided.
     pub review_mode: ReviewMode,
@@ -161,6 +162,7 @@ impl StrydeViewFull {
             description: stryde.description.clone(),
             kind: stryde.kind,
             status: stryde.status,
+            application_mode: stryde.application_mode,
             visibility: stryde.visibility,
             review_mode: stryde.review_mode,
             capacity: stryde.capacity,
@@ -199,6 +201,7 @@ pub struct StrydeSummary {
     pub summary: Option<String>,
     pub kind: StrydeKind,
     pub status: StrydeStatus,
+    pub application_mode: ApplicationMode,
     pub review_mode: ReviewMode,
     pub capacity: i32,
     pub reward: RewardView,
@@ -319,6 +322,7 @@ pub struct CreateStrydeRequest {
     pub summary: Option<String>,
     pub description: Option<String>,
     pub kind: StrydeKind,
+    pub application_mode: ApplicationMode,
     #[serde(default = "default_visibility")]
     pub visibility: Visibility,
     /// How many places the reward funds.
@@ -355,6 +359,7 @@ pub struct UpdateStrydeRequest {
     pub summary: Option<String>,
     pub description: Option<String>,
     pub kind: Option<StrydeKind>,
+    pub application_mode: Option<ApplicationMode>,
     pub visibility: Option<Visibility>,
     pub capacity: Option<i32>,
     pub reward_amount: Option<String>,
@@ -1268,6 +1273,7 @@ fn summary_of(row: &StrydeRow) -> StrydeSummary {
         summary: row.stryde.summary.clone(),
         kind: row.stryde.kind,
         status: row.stryde.status,
+        application_mode: row.stryde.application_mode,
         review_mode: row.stryde.review_mode,
         capacity: row.stryde.capacity,
         reward: RewardView {
@@ -1333,6 +1339,12 @@ fn has_github_repository_condition(requirements: &[RequirementInput]) -> bool {
 }
 
 fn validate_create(request: &CreateStrydeRequest) -> AppResult<NewStryde> {
+    if request.application_mode == ApplicationMode::Invited {
+        return Err(AppError::field(
+            "application_mode",
+            "Invite-only Strydes are coming soon.",
+        ));
+    }
     let title = validate_title(&request.title)?;
     let summary = validate_optional(&request.summary, 280, "summary")?;
     let description = validate_optional(&request.description, 20_000, "description")?;
@@ -1351,6 +1363,7 @@ fn validate_create(request: &CreateStrydeRequest) -> AppResult<NewStryde> {
         summary,
         description,
         kind: request.kind,
+        application_mode: request.application_mode,
         visibility: request.visibility,
         review_mode: derived_review_mode(&request.requirements),
         capacity,
@@ -1364,6 +1377,12 @@ fn validate_create(request: &CreateStrydeRequest) -> AppResult<NewStryde> {
 }
 
 fn validate_update(current: &Stryde, request: &UpdateStrydeRequest) -> AppResult<StrydeUpdate> {
+    if request.application_mode == Some(ApplicationMode::Invited) {
+        return Err(AppError::field(
+            "application_mode",
+            "Invite-only Strydes are coming soon.",
+        ));
+    }
     // A reward may be edited while the Stryde is a draft and nothing has been
     // allocated, which is the only state `PATCH` is accepted in.
     let title = match &request.title {
@@ -1425,6 +1444,7 @@ fn validate_update(current: &Stryde, request: &UpdateStrydeRequest) -> AppResult
         summary,
         description,
         kind: request.kind,
+        application_mode: request.application_mode,
         visibility: request.visibility,
         // Replacing the conditions can change who decides: a manual condition
         // means a person reviews, so the Stryde can no longer pay automatically.

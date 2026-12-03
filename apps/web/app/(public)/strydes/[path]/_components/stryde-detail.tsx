@@ -14,6 +14,7 @@ import { StrydeTimeline } from "./stryde-timeline"
 import { StrydeAside } from "./stryde-aside"
 import { StrydeSubmissions } from "./stryde-submissions"
 import { SubmitWorkDialog } from "./stryde-submit-form"
+import { ParticipationRequests } from "./participation-requests"
 import { StrydeEscrow } from "./stryde-escrow"
 import { StrydeDraftRequirements } from "./stryde-draft-requirements"
 
@@ -48,6 +49,12 @@ export function StrydeDetail({ reference }: { reference: string }) {
         enabled: stryde !== undefined,
     })
 
+    const { data: participationStatus } = useQuery({
+        queryKey: ["stryde", reference, "participation", token],
+        queryFn: () => strydes.participationStatus(stryde!.id, token),
+        enabled: stryde !== undefined && token !== null,
+    })
+
     const { data: timeline } = useQuery({
         queryKey: ["stryde", reference, "timeline"],
         queryFn: () => strydes.timeline(stryde!.id, { token, limit: 25 }),
@@ -67,7 +74,16 @@ export function StrydeDetail({ reference }: { reference: string }) {
     const canSubmit =
         stryde.status === "open" &&
         stryde.slots_remaining > 0 &&
-        !stryde.viewer.is_contributor
+        !stryde.viewer.is_contributor &&
+        (stryde.application_mode === "open" ||
+            participationStatus === "approved")
+
+    const canRequestParticipation =
+        stryde.status === "open" &&
+        stryde.slots_remaining > 0 &&
+        !stryde.viewer.is_contributor &&
+        stryde.application_mode === "approval_required" &&
+        participationStatus !== "approved"
 
     return (
         <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start">
@@ -79,6 +95,10 @@ export function StrydeDetail({ reference }: { reference: string }) {
                     onSubmitWork={
                         canSubmit ? () => setSubmitting(true) : undefined
                     }
+                    onRequestParticipation={
+                        canRequestParticipation ? stryde.id : undefined
+                    }
+                    participationStatus={participationStatus}
                 />
 
                 <StrydeDraftRequirements
@@ -107,6 +127,11 @@ export function StrydeDetail({ reference }: { reference: string }) {
                 ) : null}
 
                 <StrydeRequirements requirements={requirements?.data ?? []} />
+
+                {stryde.application_mode === "approval_required" &&
+                stryde.viewer.can_review ? (
+                    <ParticipationRequests strydeId={stryde.id} />
+                ) : null}
 
                 {seesSubmissions ? (
                     <StrydeSubmissions

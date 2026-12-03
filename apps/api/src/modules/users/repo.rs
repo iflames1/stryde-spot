@@ -18,7 +18,8 @@ use crate::platform::db::Conn;
 macro_rules! user_columns {
     () => {
         "id, handle, display_name, avatar_url, bio, primary_email, \
-         email_verified_at, status, platform_role, created_at, updated_at"
+         email_verified_at, status, platform_role, website_url, github_url, x_url, \
+         other_links, skills, created_at, updated_at"
     };
 }
 
@@ -32,6 +33,11 @@ fn map_user(row: &sqlx::postgres::PgRow) -> Result<User, sqlx::Error> {
         display_name: row.try_get("display_name")?,
         avatar_url: row.try_get("avatar_url")?,
         bio: row.try_get("bio")?,
+        website_url: row.try_get("website_url")?,
+        github_url: row.try_get("github_url")?,
+        x_url: row.try_get("x_url")?,
+        other_links: row.try_get("other_links")?,
+        skills: row.try_get("skills")?,
         primary_email: row.try_get("primary_email")?,
         email_verified_at: row.try_get("email_verified_at")?,
         // A value the schema's CHECK should have prevented. Reported rather than
@@ -133,7 +139,12 @@ pub async fn apply_profile_update(
         "UPDATE users
          SET display_name = COALESCE($2, display_name),
              bio = CASE WHEN $3 THEN $4 ELSE bio END,
-             avatar_url = CASE WHEN $5 THEN $6 ELSE avatar_url END
+             avatar_url = CASE WHEN $5 THEN $6 ELSE avatar_url END,
+             website_url = CASE WHEN $7 THEN $8 ELSE website_url END,
+             github_url = CASE WHEN $9 THEN $10 ELSE github_url END,
+             x_url = CASE WHEN $11 THEN $12 ELSE x_url END,
+             other_links = COALESCE($13, other_links),
+             skills = COALESCE($14, skills)
          WHERE id = $1
          RETURNING ",
         user_columns!()
@@ -146,6 +157,14 @@ pub async fn apply_profile_update(
     .bind(update.bio.clone().flatten())
     .bind(update.avatar_url.is_some())
     .bind(update.avatar_url.clone().flatten())
+    .bind(update.website_url.is_some())
+    .bind(update.website_url.clone().flatten())
+    .bind(update.github_url.is_some())
+    .bind(update.github_url.clone().flatten())
+    .bind(update.x_url.is_some())
+    .bind(update.x_url.clone().flatten())
+    .bind(update.other_links.clone())
+    .bind(update.skills.clone())
     .fetch_optional(&mut *conn)
     .await?;
 

@@ -105,6 +105,14 @@ pub struct UpdateProfileRequest {
     /// Present and empty clears the field; absent leaves it unchanged.
     #[serde(default, deserialize_with = "double_option")]
     pub avatar_url: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub website_url: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub github_url: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub x_url: Option<Option<String>>,
+    pub other_links: Option<serde_json::Value>,
+    pub skills: Option<Vec<String>>,
 }
 
 /// Distinguish an absent JSON field from an explicit `null`.

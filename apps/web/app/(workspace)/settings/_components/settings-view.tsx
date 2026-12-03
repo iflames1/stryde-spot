@@ -1,24 +1,23 @@
 "use client"
 
-import { useState } from "react"
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQuery } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { ApiError, auth } from "@/lib/api"
-import { useAuthToken, useAuthUser, useAuthActions } from "@/stores/auth-store"
+import { useAuthActions, useAuthToken, useAuthUser } from "@/stores/auth-store"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { PageContainer } from "@/components/layout/page-container"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import { Badge } from "@/components/ui/badge"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { WalletSignIn } from "@/app/(public)/auth/_components/wallet-sign-in"
 import { relativeTime } from "@/lib/format"
 import { ConnectedAccounts } from "./connected-accounts"
+import Link from "next/link"
 
 /** Account settings: who you are, how you sign in, and the wallets you own. */
 export function SettingsView() {
+    const user = useAuthUser()
     return (
         <PageContainer width="form" className="py-10">
             <header className="mb-8 space-y-1.5">
@@ -29,20 +28,24 @@ export function SettingsView() {
                     Your account, the ways you sign in, and the accounts you
                     have connected for verification.
                 </p>
+                {user ? (
+                    <Link
+                        href={`/u/${user.handle}`}
+                        className="inline-block text-sm font-medium underline-offset-4 hover:underline"
+                    >
+                        Edit public profile
+                    </Link>
+                ) : null}
             </header>
 
-            <Tabs defaultValue="profile">
+            <Tabs defaultValue="sign-in">
                 <TabsList>
-                    <TabsTrigger value="profile">Profile</TabsTrigger>
                     <TabsTrigger value="sign-in">Sign-in methods</TabsTrigger>
                     <TabsTrigger value="connections">Connected</TabsTrigger>
                     <TabsTrigger value="wallets">Wallets</TabsTrigger>
                     <TabsTrigger value="sessions">Devices</TabsTrigger>
                 </TabsList>
 
-                <TabsContent value="profile" className="pt-6">
-                    <ProfileSettings />
-                </TabsContent>
                 <TabsContent value="sign-in" className="pt-6">
                     <IdentitySettings />
                 </TabsContent>
@@ -57,98 +60,6 @@ export function SettingsView() {
                 </TabsContent>
             </Tabs>
         </PageContainer>
-    )
-}
-
-function ProfileSettings() {
-    const user = useAuthUser()
-    const token = useAuthToken()
-    const queryClient = useQueryClient()
-    const { setUser } = useAuthActions()
-
-    const [displayName, setDisplayName] = useState(user?.display_name ?? "")
-    const [bio, setBio] = useState(user?.bio ?? "")
-
-    const save = useMutation({
-        mutationFn: () =>
-            auth.updateMe(token ?? "", {
-                display_name: displayName,
-                bio,
-            }),
-        onSuccess: async (updated) => {
-            setUser(updated)
-            await queryClient.invalidateQueries({ queryKey: ["profile"] })
-            toast.success("Saved.")
-        },
-        onError: (error) => {
-            toast.error(
-                error instanceof ApiError ? error.message : "Could not save."
-            )
-        },
-    })
-
-    if (!user) return <Skeleton className="h-40 w-full" />
-
-    return (
-        <form
-            className="space-y-4"
-            onSubmit={(event) => {
-                event.preventDefault()
-                save.mutate()
-            }}
-        >
-            <div className="space-y-1.5">
-                <Label>Handle</Label>
-                <Input value={`@${user.handle}`} disabled />
-                <p className="text-xs text-muted-foreground">
-                    Your handle identifies you in links and cannot be changed
-                    yet.
-                </p>
-            </div>
-
-            <div className="space-y-1.5">
-                <Label htmlFor="display-name">Display name</Label>
-                <Input
-                    id="display-name"
-                    value={displayName}
-                    onChange={(event) => setDisplayName(event.target.value)}
-                />
-            </div>
-
-            <div className="space-y-1.5">
-                <Label htmlFor="bio">About</Label>
-                <Input
-                    id="bio"
-                    value={bio}
-                    onChange={(event) => setBio(event.target.value)}
-                    placeholder="What you work on"
-                />
-            </div>
-
-            {user.email ? (
-                <div className="space-y-1.5">
-                    <Label>Email</Label>
-                    <div className="flex items-center gap-2">
-                        <Input value={user.email} disabled />
-                        {user.email_verified ? (
-                            <Badge variant="secondary">Confirmed</Badge>
-                        ) : (
-                            <Badge variant="destructive">Not confirmed</Badge>
-                        )}
-                    </div>
-                    {!user.email_verified ? (
-                        <p className="text-xs text-muted-foreground">
-                            Confirming your address is what lets you publish
-                            work.
-                        </p>
-                    ) : null}
-                </div>
-            ) : null}
-
-            <Button type="submit" disabled={save.isPending}>
-                {save.isPending ? "Saving…" : "Save"}
-            </Button>
-        </form>
     )
 }
 

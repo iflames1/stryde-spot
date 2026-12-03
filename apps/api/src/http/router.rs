@@ -149,6 +149,18 @@ fn stryde_routes() -> Router<AppState> {
         .route("/strydes/{stryde_id}/events", get(strydes::events))
         .route("/strydes/{stryde_id}/cancel", post(strydes::cancel))
         .route(
+            "/strydes/{stryde_id}/participation",
+            get(submissions::participation_status),
+        )
+        .route(
+            "/strydes/{stryde_id}/participation-requests",
+            get(submissions::list_participation_requests).post(submissions::request_participation),
+        )
+        .route(
+            "/participation-requests/{request_id}",
+            post(submissions::decide_participation),
+        )
+        .route(
             "/strydes/{stryde_id}/submissions",
             get(submissions::list).post(submissions::submit),
         )
@@ -409,6 +421,10 @@ async fn list_chains() -> impl IntoResponse {
         crate::modules::strydes::http::events,
         crate::modules::submissions::http::submit,
         crate::modules::submissions::http::list,
+        crate::modules::submissions::http::list_participation_requests,
+        crate::modules::submissions::http::participation_status,
+        crate::modules::submissions::http::request_participation,
+        crate::modules::submissions::http::decide_participation,
         crate::modules::submissions::http::approve,
         crate::modules::submissions::http::reject,
         crate::modules::submissions::http::request_payout,
@@ -445,6 +461,7 @@ async fn list_chains() -> impl IntoResponse {
         crate::domain::RewardAsset,
         crate::domain::Visibility,
         crate::domain::ReviewMode,
+        crate::domain::ApplicationMode,
         crate::domain::VerificationProvider,
         crate::domain::RequirementMode,
         crate::domain::OrgRole,
@@ -486,6 +503,9 @@ async fn list_chains() -> impl IntoResponse {
         crate::modules::submissions::service::SubmitRequest,
         crate::modules::submissions::service::EvidenceInput,
         crate::modules::submissions::service::ReviewRequest,
+        crate::modules::submissions::service::ParticipationRequestView,
+        crate::modules::submissions::http::ParticipationRequestInput,
+        crate::modules::submissions::http::ParticipationDecisionInput,
         crate::domain::EvidenceKind,
         crate::domain::ReviewDecision,
         crate::domain::SubmissionStatus,

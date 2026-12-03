@@ -5,6 +5,7 @@ import { Reward } from "./reward"
 import { OrgMark } from "@/components/organizations/org-mark"
 import { deadlineLabel, humanise, relativeTime } from "@/lib/format"
 import { cn } from "@/lib/utils"
+import { LockKeyhole } from "lucide-react"
 
 /**
  * A Stryde in a list.
@@ -87,6 +88,28 @@ export function StrydeCard({
                 <span className="truncate capitalize">
                     {humanise(stryde.kind)}
                 </span>
+
+                {stryde.application_mode !== "open" ? (
+                    <>
+                        <Dot />
+                        <span
+                            className="inline-flex items-center gap-1 truncate"
+                            title={
+                                stryde.application_mode === "invited"
+                                    ? "Invite only"
+                                    : "Approval required"
+                            }
+                        >
+                            <LockKeyhole
+                                aria-hidden="true"
+                                className="size-3"
+                            />
+                            {stryde.application_mode === "invited"
+                                ? "Invite only"
+                                : "Approval required"}
+                        </span>
+                    </>
+                ) : null}
 
                 {stryde.capacity > 1 ? (
                     <>

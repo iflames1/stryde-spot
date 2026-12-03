@@ -59,6 +59,14 @@ export function StrydeAside({
                         {labelFor(REVIEW_MODES, stryde.review_mode)}
                     </Fact>
 
+                    <Fact label="Participation">
+                        {stryde.application_mode === "open"
+                            ? "Open"
+                            : stryde.application_mode === "invited"
+                              ? "Invite only · Coming soon"
+                              : "Approval required"}
+                    </Fact>
+
                     <Fact label="Project">
                         <Link
                             href={`/o/${stryde.organization_slug}/${stryde.project_slug}`}

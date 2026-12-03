@@ -2,6 +2,7 @@
 
 import { api, buildQuery, type Query } from "./client"
 import type {
+    ApplicationMode,
     ActivityEntry,
     ConditionCatalog,
     PreviewedCondition,
@@ -49,6 +50,7 @@ export type CreateStrydeInput = {
     summary?: string
     description?: string
     kind: string
+    application_mode: ApplicationMode
     visibility?: string
     capacity: number
     /** The reward for one place, as a whole number in the smallest unit. */
@@ -59,6 +61,15 @@ export type CreateStrydeInput = {
     funder_address: string
     requirement_policy?: "all" | "any"
     requirements?: RequirementInput[]
+}
+
+export type ParticipationRequest = {
+    id: string
+    contributor_handle: string
+    contributor_name: string
+    message: string | null
+    status: "pending" | "approved" | "rejected"
+    created_at: string
 }
 
 export type UpdateStrydeInput = Partial<CreateStrydeInput> & {
@@ -123,6 +134,33 @@ export const strydes = {
         api.post<CreatedStryde>(
             `/api/v1/organizations/${encodeURIComponent(reference.organization)}/projects/${encodeURIComponent(reference.project)}/strydes`,
             input,
+            { token }
+        ),
+
+    requestParticipation: (id: string, token: string, message?: string) =>
+        api.post<void>(
+            `/api/v1/strydes/${encodeURIComponent(id)}/participation-requests`,
+            { message },
+            { token }
+        ),
+    participationStatus: (id: string, token?: string | null) =>
+        api.get<string | null>(
+            `/api/v1/strydes/${encodeURIComponent(id)}/participation`,
+            { token }
+        ),
+    participationRequests: (id: string, token: string) =>
+        api.get<ParticipationRequest[]>(
+            `/api/v1/strydes/${encodeURIComponent(id)}/participation-requests`,
+            { token }
+        ),
+    decideParticipation: (
+        requestId: string,
+        token: string,
+        approved: boolean
+    ) =>
+        api.post<void>(
+            `/api/v1/participation-requests/${encodeURIComponent(requestId)}`,
+            { approved },
             { token }
         ),
 

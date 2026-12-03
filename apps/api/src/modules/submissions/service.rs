@@ -8,11 +8,12 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use sqlx::Row;
 use uuid::Uuid;
 
 use crate::authz::{Action, Actor, AuthzContext};
 use crate::domain::{
-    ActivityKind, EvidenceKind, ReviewDecision, ReviewMode, SubmissionStatus,
+    ActivityKind, ApplicationMode, EvidenceKind, ReviewDecision, ReviewMode, SubmissionStatus,
     SubmissionVerification,
 };
 use crate::error::{AppError, AppResult, codes};
@@ -31,6 +32,7 @@ use crate::platform::db::{Conn, Db};
 use crate::platform::events::{AggregateType, DomainEventDraft, EventType};
 use crate::platform::ids;
 use crate::platform::pagination::{self, Page};
+use serde::Serialize;
 
 /// Mirrors `submissions_summary_length`.
 const SUMMARY_MAX: usize = 2000;
@@ -43,6 +45,16 @@ const LABEL_MAX: usize = 120;
 const URI_MAX: usize = 2048;
 /// Enough to evidence every requirement on a Stryde with room to spare.
 const EVIDENCE_MAX: usize = 20;
+
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct ParticipationRequestView {
+    pub id: Uuid,
+    pub contributor_handle: String,
+    pub contributor_name: String,
+    pub message: Option<String>,
+    pub status: String,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+}
 
 #[derive(Clone)]
 pub struct SubmissionService {
@@ -57,6 +69,188 @@ impl SubmissionService {
         connections: crate::config::ConnectionsConfig,
     ) -> Self {
         Self { db, connections }
+    }
+
+    pub async fn request_participation(
+        &self,
+        actor: &Actor,
+        stryde_id: Uuid,
+        message: Option<String>,
+    ) -> AppResult<()> {
+        let user_id = require_user(actor)?;
+        let mut conn = self.db.acquire().await?;
+        let row = strydes_repo::find_row(&mut conn, stryde_id)
+            .await?
+            .ok_or_else(hidden)?;
+
+        if row.stryde.application_mode != ApplicationMode::ApprovalRequired {
+            return Err(AppError::unprocessable(
+                codes::INVALID_TRANSITION,
+                "This Stryde does not require a participation request.",
+            ));
+        }
+        if row.stryde.created_by == user_id {
+            return Err(AppError::conflict(
+                codes::CONFLICT,
+                "You cannot request to participate in your own Stryde.",
+            ));
+        }
+        if !row.stryde.accepts_submissions() {
+            return Err(AppError::unprocessable(
+                codes::INVALID_TRANSITION,
+                "This Stryde is not accepting participation requests.",
+            ));
+        }
+        if let Some(message) = message.as_deref()
+            && message.chars().count() > 1000
+        {
+            return Err(AppError::field(
+                "message",
+                "A request message must be 1,000 characters or fewer.",
+            ));
+        }
+
+        sqlx::query(
+            "INSERT INTO participation_requests
+                (id, stryde_id, contributor_user_id, message)
+             VALUES ($1, $2, $3, $4)
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(Uuid::new_v4())
+        .bind(stryde_id)
+        .bind(user_id)
+        .bind(message)
+        .execute(&mut *conn)
+        .await?;
+
+        Ok(())
+    }
+
+    pub async fn list_participation_requests(
+        &self,
+        actor: &Actor,
+        stryde_id: Uuid,
+    ) -> AppResult<Vec<ParticipationRequestView>> {
+        let mut conn = self.db.acquire().await?;
+        let row = strydes_repo::find_row(&mut conn, stryde_id)
+            .await?
+            .ok_or_else(hidden)?;
+        let context = organizations::authz_context(&mut conn, actor, row.organization_id).await?;
+        crate::authz::policy::authorize(
+            actor,
+            Action::ReviewDecide,
+            &resource_of(&row, actor, false),
+            &context,
+        )?;
+
+        let rows = sqlx::query(
+            "SELECT r.id, u.handle AS contributor_handle,
+                    u.display_name AS contributor_name, r.message, r.status, r.created_at
+             FROM participation_requests r
+             JOIN users u ON u.id = r.contributor_user_id
+             WHERE r.stryde_id = $1
+             ORDER BY r.created_at DESC
+             LIMIT 100",
+        )
+        .bind(stryde_id)
+        .fetch_all(&mut *conn)
+        .await?;
+
+        rows.iter()
+            .map(|row| {
+                Ok(ParticipationRequestView {
+                    id: row.try_get("id")?,
+                    contributor_handle: row.try_get("contributor_handle")?,
+                    contributor_name: row.try_get("contributor_name")?,
+                    message: row.try_get("message")?,
+                    status: row.try_get("status")?,
+                    created_at: row.try_get("created_at")?,
+                })
+            })
+            .collect::<Result<Vec<_>, sqlx::Error>>()
+            .map_err(Into::into)
+    }
+
+    pub async fn participation_status(
+        &self,
+        actor: &Actor,
+        stryde_id: Uuid,
+    ) -> AppResult<Option<String>> {
+        let Some(user_id) = actor.acting_user() else {
+            return Ok(None);
+        };
+        let mut conn = self.db.acquire().await?;
+        sqlx::query_scalar(
+            "SELECT status FROM participation_requests
+             WHERE stryde_id = $1 AND contributor_user_id = $2
+             ORDER BY created_at DESC LIMIT 1",
+        )
+        .bind(stryde_id)
+        .bind(user_id)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(Into::into)
+    }
+
+    pub async fn decide_participation(
+        &self,
+        actor: &Actor,
+        request_id: Uuid,
+        approved: bool,
+        note: Option<String>,
+    ) -> AppResult<()> {
+        let mut tx = self.db.begin().await?;
+        let request =
+            sqlx::query("SELECT stryde_id, status FROM participation_requests WHERE id = $1")
+                .bind(request_id)
+                .fetch_optional(&mut *tx)
+                .await?
+                .ok_or_else(|| {
+                    AppError::not_found("That participation request no longer exists.")
+                })?;
+
+        let stryde_id: Uuid = request.try_get("stryde_id")?;
+        let status: String = request.try_get("status")?;
+        if status != "pending" {
+            return Err(AppError::conflict(
+                codes::CONFLICT,
+                "That participation request has already been decided.",
+            ));
+        }
+
+        let row = strydes_repo::lock_for_update(&mut tx, stryde_id)
+            .await?
+            .ok_or_else(hidden)?;
+        let context = organizations::authz_context(&mut tx, actor, row.organization_id).await?;
+        crate::authz::policy::authorize(
+            actor,
+            Action::ReviewDecide,
+            &resource_of(&row, actor, false),
+            &context,
+        )?;
+
+        let decided = sqlx::query(
+            "UPDATE participation_requests
+             SET status = $2, decision_note = $3, decided_by = $4, decided_at = now()
+             WHERE id = $1 AND status = 'pending'",
+        )
+        .bind(request_id)
+        .bind(if approved { "approved" } else { "rejected" })
+        .bind(note)
+        .bind(require_user(actor)?)
+        .execute(&mut *tx)
+        .await?;
+
+        if decided.rows_affected() != 1 {
+            tx.rollback().await?;
+            return Err(AppError::conflict(
+                codes::CONFLICT,
+                "That participation request has already been decided.",
+            ));
+        }
+
+        tx.commit().await?;
+        Ok(())
     }
 
     /// Deliver work.
@@ -81,6 +275,42 @@ impl SubmissionService {
         let row = strydes_repo::lock_for_update(&mut tx, stryde_id)
             .await?
             .ok_or_else(hidden)?;
+
+        if row.stryde.created_by == user_id {
+            return Err(AppError::conflict(
+                codes::CONFLICT,
+                "You cannot submit work to your own Stryde.",
+            ));
+        }
+
+        if row.stryde.application_mode == ApplicationMode::ApprovalRequired {
+            let approved = sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (
+                    SELECT 1 FROM participation_requests
+                    WHERE stryde_id = $1
+                      AND contributor_user_id = $2
+                      AND status = 'approved'
+                )",
+            )
+            .bind(stryde_id)
+            .bind(user_id)
+            .fetch_one(&mut *tx)
+            .await?;
+
+            if !approved {
+                return Err(AppError::unprocessable(
+                    codes::INVALID_TRANSITION,
+                    "Request approval to participate before submitting work.",
+                ));
+            }
+        }
+
+        if row.stryde.application_mode == ApplicationMode::Invited {
+            return Err(AppError::unprocessable(
+                codes::INVALID_TRANSITION,
+                "Invite-only participation is coming soon.",
+            ));
+        }
 
         let context = organizations::authz_context(&mut tx, actor, row.organization_id).await?;
 

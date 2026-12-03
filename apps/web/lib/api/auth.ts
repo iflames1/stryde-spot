@@ -70,6 +70,11 @@ export const auth = {
             display_name?: string
             bio?: string
             avatar_url?: string | null
+            website_url?: string | null
+            github_url?: string | null
+            x_url?: string | null
+            other_links?: { label: string; url: string }[]
+            skills?: string[]
         }
     ) => api.patch<OwnProfile>("/api/v1/me", input, { token }),
 

@@ -5,7 +5,8 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use crate::domain::{
-    ReviewMode, RewardAsset, StrydeKind, StrydeStatus, VerificationProvider, Visibility,
+    ApplicationMode, ReviewMode, RewardAsset, StrydeKind, StrydeStatus, VerificationProvider,
+    Visibility,
 };
 use crate::platform::db::Conn;
 use crate::platform::pagination::Cursor;
@@ -13,7 +14,7 @@ use crate::platform::pagination::Cursor;
 macro_rules! stryde_columns {
     () => {
         "id, path, project_id, created_by, title, summary, description, kind, status, visibility, \
-         review_mode, capacity, reward_asset, reward_amount::text AS reward_amount, \
+         application_mode, review_mode, capacity, reward_asset, reward_amount::text AS reward_amount, \
          reward_chain_id, reward_token_address, reward_currency, deadline_at, published_at, \
          assigned_at, submitted_at, completed_at, cancelled_at, version, created_at, updated_at"
     };
@@ -39,6 +40,7 @@ pub struct Stryde {
     pub kind: StrydeKind,
     pub status: StrydeStatus,
     pub visibility: Visibility,
+    pub application_mode: ApplicationMode,
     /// Whether a submission is decided by a person or by its checks.
     pub review_mode: ReviewMode,
     pub capacity: i32,
@@ -114,6 +116,7 @@ pub struct NewStryde {
     pub description: Option<String>,
     pub kind: StrydeKind,
     pub visibility: Visibility,
+    pub application_mode: ApplicationMode,
     pub review_mode: ReviewMode,
     pub capacity: i32,
     pub reward_asset: RewardAsset,
@@ -148,6 +151,7 @@ pub struct StrydeUpdate {
     pub description: Option<Option<String>>,
     pub kind: Option<StrydeKind>,
     pub visibility: Option<Visibility>,
+    pub application_mode: Option<ApplicationMode>,
     pub review_mode: Option<ReviewMode>,
     pub capacity: Option<i32>,
     pub reward_asset: Option<RewardAsset>,
@@ -167,6 +171,7 @@ fn map_stryde(row: &sqlx::postgres::PgRow) -> Result<Stryde, sqlx::Error> {
     let kind: String = row.try_get("kind")?;
     let status: String = row.try_get("status")?;
     let visibility: String = row.try_get("visibility")?;
+    let application_mode: String = row.try_get("application_mode")?;
     let review_mode: String = row.try_get("review_mode")?;
     let reward_asset: String = row.try_get("reward_asset")?;
 
@@ -182,6 +187,8 @@ fn map_stryde(row: &sqlx::postgres::PgRow) -> Result<Stryde, sqlx::Error> {
         status: StrydeStatus::from_db(&status).map_err(|_| closed(&status, "stryde status"))?,
         visibility: Visibility::from_str(&visibility)
             .map_err(|_| closed(&visibility, "visibility"))?,
+        application_mode: ApplicationMode::from_str(&application_mode)
+            .map_err(|_| closed(&application_mode, "application mode"))?,
         review_mode: ReviewMode::from_str(&review_mode)
             .map_err(|_| closed(&review_mode, "review mode"))?,
         capacity: row.try_get("capacity")?,
@@ -236,7 +243,7 @@ fn map_requirement(row: &sqlx::postgres::PgRow) -> Result<Requirement, sqlx::Err
 macro_rules! owner_columns {
     () => {
         "s.id, s.path, s.project_id, s.created_by, s.title, s.summary, s.description, s.kind, s.status, \
-         s.visibility, s.review_mode, s.capacity, s.reward_asset, \
+         s.visibility, s.application_mode, s.review_mode, s.capacity, s.reward_asset, \
          s.reward_amount::text AS reward_amount, s.reward_chain_id, s.reward_token_address, \
          s.reward_currency, s.deadline_at, s.published_at, s.assigned_at, s.submitted_at, \
          s.completed_at, s.cancelled_at, s.version, s.created_at, s.updated_at, \
@@ -256,9 +263,9 @@ pub async fn insert(conn: &mut Conn, id: Uuid, new: &NewStryde) -> sqlx::Result<
     let row = sqlx::query(concat!(
         "INSERT INTO strydes
              (id, path, project_id, created_by, title, summary, description, kind, visibility,
-              review_mode, capacity, reward_asset, reward_amount, reward_chain_id,
+              application_mode, review_mode, capacity, reward_asset, reward_amount, reward_chain_id,
               reward_token_address, reward_currency, deadline_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::numeric, $14, $15, $16, $17)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::numeric, $15, $16, $17, $18)
          RETURNING ",
         stryde_columns!()
     ))
@@ -271,6 +278,7 @@ pub async fn insert(conn: &mut Conn, id: Uuid, new: &NewStryde) -> sqlx::Result<
     .bind(new.description.as_deref())
     .bind(new.kind.as_str())
     .bind(new.visibility.as_str())
+    .bind(new.application_mode.as_str())
     .bind(new.review_mode.as_str())
     .bind(new.capacity)
     .bind(new.reward_asset.as_str())
@@ -354,14 +362,15 @@ pub async fn apply_update(
              description = CASE WHEN $6 THEN $7 ELSE description END,
              kind = COALESCE($8, kind),
              visibility = COALESCE($9, visibility),
-             review_mode = COALESCE($10, review_mode),
-             capacity = COALESCE($11, capacity),
-             reward_asset = COALESCE($12, reward_asset),
-             reward_amount = CASE WHEN $13 THEN $14::numeric ELSE reward_amount END,
-             reward_chain_id = CASE WHEN $15 THEN $16 ELSE reward_chain_id END,
-             reward_token_address = CASE WHEN $17 THEN lower($18) ELSE reward_token_address END,
-             reward_currency = CASE WHEN $19 THEN $20 ELSE reward_currency END,
-             deadline_at = CASE WHEN $21 THEN $22 ELSE deadline_at END,
+             application_mode = COALESCE($10, application_mode),
+             review_mode = COALESCE($11, review_mode),
+             capacity = COALESCE($12, capacity),
+             reward_asset = COALESCE($13, reward_asset),
+             reward_amount = CASE WHEN $14 THEN $15::numeric ELSE reward_amount END,
+             reward_chain_id = CASE WHEN $16 THEN $17 ELSE reward_chain_id END,
+             reward_token_address = CASE WHEN $18 THEN lower($19) ELSE reward_token_address END,
+             reward_currency = CASE WHEN $20 THEN $21 ELSE reward_currency END,
+             deadline_at = CASE WHEN $22 THEN $23 ELSE deadline_at END,
              version = version + 1
          WHERE id = $1 AND version = $2 AND status = 'draft'
          RETURNING ",
@@ -376,6 +385,7 @@ pub async fn apply_update(
     .bind(update.description.clone().flatten())
     .bind(update.kind.map(|value| value.as_str()))
     .bind(update.visibility.map(|value| value.as_str()))
+    .bind(update.application_mode.map(|value| value.as_str()))
     .bind(update.review_mode.map(|value| value.as_str()))
     .bind(update.capacity)
     .bind(update.reward_asset.map(|value| value.as_str()))

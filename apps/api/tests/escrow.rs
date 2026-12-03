@@ -13,9 +13,9 @@ use sqlx::PgPool;
 use stryde_api::authz::Actor;
 use stryde_api::config::{ConnectionsConfig, EscrowConfig, OAuthClient};
 use stryde_api::domain::{
-    ConnectionProvider, EscrowState, EscrowTransactionKind, EvidenceKind, PlatformRole,
-    RequirementMode, RequirementPolicy, ReviewMode, StrydeKind, StrydeStatus, VerificationProvider,
-    Visibility,
+    ApplicationMode, ConnectionProvider, EscrowState, EscrowTransactionKind, EvidenceKind,
+    PlatformRole, RequirementMode, RequirementPolicy, ReviewMode, StrydeKind, StrydeStatus,
+    VerificationProvider, Visibility,
 };
 use stryde_api::error::{AppError, AppResult};
 use stryde_api::modules::auth::repo as auth_repo;
@@ -395,6 +395,16 @@ impl Fixture {
         capacity: i32,
         requirement: RequirementInput,
     ) -> Uuid {
+        self.create_stryde_with_application_mode(capacity, requirement, ApplicationMode::Open)
+            .await
+    }
+
+    async fn create_stryde_with_application_mode(
+        &self,
+        capacity: i32,
+        requirement: RequirementInput,
+        application_mode: ApplicationMode,
+    ) -> Uuid {
         let strydes = self.strydes();
 
         let draft = strydes
@@ -406,6 +416,7 @@ impl Fixture {
                     summary: Some("Prove the reward settles against delivered work".to_string()),
                     description: None,
                     kind: StrydeKind::Task,
+                    application_mode,
                     visibility: Visibility::Public,
                     capacity,
                     reward_amount: AMOUNT.to_string(),
@@ -720,6 +731,95 @@ async fn a_link_checked_submission_without_evidence_is_refused() {
         .expect_err("a pull request link is required");
 
     assert_eq!(error.status(), axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn approval_required_strydes_need_an_approved_participation_request() {
+    let fixture = Fixture::new(1, ReviewMode::Manual).await;
+    let stryde_id = fixture
+        .create_stryde_with_application_mode(
+            1,
+            manual_requirement(),
+            ApplicationMode::ApprovalRequired,
+        )
+        .await;
+    fixture.fund(stryde_id, 1).await;
+
+    let error = fixture
+        .submissions()
+        .submit(
+            &fixture.contributor_actor(),
+            stryde_id,
+            SubmitRequest {
+                summary: "I would like to participate.".to_string(),
+                content: None,
+                evidence: Vec::new(),
+            },
+        )
+        .await
+        .expect_err("submission must wait for approval");
+    assert_eq!(error.status(), axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+
+    fixture
+        .submissions()
+        .request_participation(
+            &fixture.contributor_actor(),
+            stryde_id,
+            Some("I have relevant experience.".to_string()),
+        )
+        .await
+        .expect("a participation request");
+
+    let requests = fixture
+        .submissions()
+        .list_participation_requests(&fixture.owner_actor(), stryde_id)
+        .await
+        .expect("organization can review requests");
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].status, "pending");
+
+    fixture
+        .submissions()
+        .decide_participation(&fixture.owner_actor(), requests[0].id, true, None)
+        .await
+        .expect("organization approves participation");
+
+    fixture
+        .submissions()
+        .submit(
+            &fixture.contributor_actor(),
+            stryde_id,
+            SubmitRequest {
+                summary: "I completed the work.".to_string(),
+                content: None,
+                evidence: Vec::new(),
+            },
+        )
+        .await
+        .expect("approved contributor can submit");
+}
+
+#[tokio::test]
+async fn stryde_creators_cannot_submit_to_their_own_stryde() {
+    let fixture = Fixture::new(1, ReviewMode::Manual).await;
+    let stryde_id = fixture.create_stryde(1, ReviewMode::Manual).await;
+    fixture.fund(stryde_id, 1).await;
+
+    let error = fixture
+        .submissions()
+        .submit(
+            &fixture.owner_actor(),
+            stryde_id,
+            SubmitRequest {
+                summary: "I completed my own work.".to_string(),
+                content: None,
+                evidence: Vec::new(),
+            },
+        )
+        .await
+        .expect_err("the Stryde creator cannot submit work");
+
+    assert_eq!(error.status(), axum::http::StatusCode::CONFLICT);
 }
 
 #[tokio::test]

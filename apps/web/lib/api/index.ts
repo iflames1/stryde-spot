@@ -8,6 +8,7 @@ export type {
     UpdateStrydeInput,
     CreatedStryde,
     CancelResult,
+    ParticipationRequest,
     EvidenceInput,
     SubmitWorkInput,
     ReviewInput,

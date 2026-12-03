@@ -15,7 +15,6 @@ export const STRYDE_KINDS: Labelled<StrydeKind>[] = [
     { value: "bounty", label: "Bounty" },
     { value: "grant", label: "Grant" },
     { value: "challenge", label: "Challenge" },
-    { value: "milestone", label: "Milestone" },
     { value: "content", label: "Content" },
     { value: "research", label: "Research" },
     { value: "community", label: "Community" },

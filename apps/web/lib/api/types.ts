@@ -16,7 +16,6 @@ export type StrydeKind =
     | "bounty"
     | "grant"
     | "challenge"
-    | "milestone"
     | "content"
     | "research"
     | "community"
@@ -26,6 +25,7 @@ export type RewardAsset = "none" | "native" | "erc20" | "fiat"
 export type Visibility = "public" | "unlisted"
 /** How a delivered submission is decided. */
 export type ReviewMode = "manual" | "automatic"
+export type ApplicationMode = "open" | "approval_required" | "invited"
 export type OrgRole = "owner" | "admin" | "member"
 export type PlatformRole = "user" | "admin"
 export type VerificationProvider =
@@ -74,6 +74,7 @@ export type StrydeView = {
     description: string | null
     kind: StrydeKind
     status: StrydeStatus
+    application_mode: ApplicationMode
     visibility: Visibility
     review_mode: ReviewMode
     capacity: number
@@ -101,6 +102,7 @@ export type StrydeSummary = {
     summary: string | null
     kind: StrydeKind
     status: StrydeStatus
+    application_mode: ApplicationMode
     review_mode: ReviewMode
     capacity: number
     reward: RewardView
@@ -155,6 +157,20 @@ export type PublicProfile = {
     display_name: string
     avatar_url: string | null
     bio: string | null
+    website_url: string | null
+    github_url: string | null
+    x_url: string | null
+    other_links: { label: string; url: string }[]
+    skills: string[]
+    completed_strydes: number
+    organizations_worked_with: number
+    approved_contributions: number
+    contribution_history: {
+        stryde_path: string
+        title: string
+        organization_name: string
+        completed_at: string | null
+    }[]
     created_at: string
 }
 
@@ -164,6 +180,11 @@ export type OwnProfile = {
     display_name: string
     avatar_url: string | null
     bio: string | null
+    website_url: string | null
+    github_url: string | null
+    x_url: string | null
+    other_links: { label: string; url: string }[]
+    skills: string[]
     email: string | null
     email_verified: boolean
     status: "active" | "suspended" | "deactivated"

@@ -262,11 +262,22 @@ text_enum! {
         Bounty => "bounty",
         Grant => "grant",
         Challenge => "challenge",
-        Milestone => "milestone",
         Content => "content",
         Research => "research",
         Community => "community",
         Other => "other",
+    }
+}
+
+text_enum! {
+    /// How contributors may enter a Stryde.
+    pub enum ApplicationMode {
+        /// Contributors can submit work without a participation request.
+        Open => "open",
+        /// Contributors must receive approval before submitting.
+        ApprovalRequired => "approval_required",
+        /// Reserved for a future invite-only flow.
+        Invited => "invited",
     }
 }
 
@@ -741,7 +752,6 @@ mod tests {
                 "bounty",
                 "grant",
                 "challenge",
-                "milestone",
                 "content",
                 "research",
                 "community",

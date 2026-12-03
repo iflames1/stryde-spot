@@ -30,6 +30,7 @@ export type StrydeDraft = {
     summary: string
     description: string
     kind: string
+    applicationMode: "" | "open" | "approval_required" | "invited"
     capacity: number
     /** Dollars, as typed. Empty means the opportunity is unpaid. */
     rewardAmount: string
@@ -44,6 +45,7 @@ function blankDraft(): StrydeDraft {
         summary: "",
         description: "",
         kind: "task",
+        applicationMode: "",
         capacity: 1,
         rewardAmount: "",
         conditions: [],

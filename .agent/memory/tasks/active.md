@@ -182,3 +182,26 @@ inspection complete.
   contributor account and use **Retry payout**. The current failed payout has
   no signed/broadcast transaction, so the reserved slot can be safely redirected.
 
+## Follow-up — application modes and contributor profiles (2026-12-03)
+
+Status: implementation is on `feat/application-modes-and-contributor-profile`;
+not yet committed, merged, or pushed.
+
+- Removed Milestone as a Stryde kind and added a forward migration that deletes
+  any existing Milestone Strydes. Added open, approval-required, and invite-only
+  modes; invite-only is marked coming soon. Participation requests are checked
+  server-side before submissions, and cards/details identify the mode.
+- Added public contributor portfolios at `/u/{username}` with profile editing,
+  links, skills, stats, and contribution history. Moved account settings to
+  `/settings`, removed the dedicated `/me` page without a redirect, and removed
+  profile editing from settings.
+- Added profile-data constraints in migration 0015. Migration 0014 applied
+  locally earlier; 0015 could not be applied because the configured DB timed out.
+- Read-only review found creators could submit to their own Strydes. Added a
+  server-side conflict check and an integration test for this case.
+- Verified web formatting, lint, typecheck, and production build; Rust format,
+  clippy, and integration-test compilation pass. Runtime integration tests
+  could not connect to PostgreSQL (`PoolTimedOut`). Browser checks confirmed
+  `/me` returns 404 and `/settings` redirects signed-out visitors to sign-in;
+  profile data could not be verified because the local API was unavailable.
+

@@ -53,7 +53,8 @@ export function ProjectStrydeForm({
     const router = useRouter()
     const token = useAuthToken()
     const queryClient = useQueryClient()
-    const { reset } = useStrydeActions()
+    const { reset, set } = useStrydeActions()
+    const applicationMode = useStrydeField("applicationMode")
 
     const [errors, setErrors] = useState<Record<string, string>>({})
     const [busy, setBusy] = useState<string | null>(null)
@@ -241,11 +242,20 @@ export function ProjectStrydeForm({
             return
         }
 
+        if (!draft.applicationMode) {
+            setErrors({
+                form: "Choose who can participate in this Stryde.",
+            })
+            return
+        }
+
         create.mutate({
             title: draft.title,
             summary: draft.summary.trim() || undefined,
             description: draft.description.trim() || undefined,
             kind: draft.kind,
+            application_mode: draft.applicationMode as
+                "open" | "approval_required" | "invited",
             capacity: draft.capacity,
             reward_amount: rewardAmount,
             reward_chain_id: AEVUM_TESTNET.chainId,
@@ -326,6 +336,72 @@ export function ProjectStrydeForm({
                         labelFor(STRYDE_KINDS, value as never)
                     }
                 />
+
+                <fieldset className="space-y-3">
+                    <legend className="text-sm font-medium">
+                        Who can participate
+                    </legend>
+                    <p className="text-xs text-muted-foreground">
+                        Choose how contributors enter this Stryde.
+                    </p>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                        {[
+                            {
+                                value: "open",
+                                title: "Open",
+                                description:
+                                    "Anyone can submit work immediately.",
+                            },
+                            {
+                                value: "approval_required",
+                                title: "Approval required",
+                                description:
+                                    "Contributors request to participate before submitting.",
+                            },
+                            {
+                                value: "invited",
+                                title: "Invite only",
+                                description: "Coming soon.",
+                                disabled: true,
+                            },
+                        ].map((option) => (
+                            <label
+                                key={option.value}
+                                className={`flex items-start gap-3 rounded-lg border p-3 ${
+                                    option.disabled
+                                        ? "cursor-not-allowed opacity-60"
+                                        : "cursor-pointer"
+                                }`}
+                            >
+                                <input
+                                    type="radio"
+                                    name="applicationMode"
+                                    value={option.value}
+                                    checked={applicationMode === option.value}
+                                    disabled={option.disabled}
+                                    onChange={() =>
+                                        set(
+                                            "applicationMode",
+                                            option.value as
+                                                | "open"
+                                                | "approval_required"
+                                                | "invited"
+                                        )
+                                    }
+                                    className="mt-0.5"
+                                />
+                                <span>
+                                    <span className="block text-sm font-medium">
+                                        {option.title}
+                                    </span>
+                                    <span className="mt-0.5 block text-xs text-muted-foreground">
+                                        {option.description}
+                                    </span>
+                                </span>
+                            </label>
+                        ))}
+                    </div>
+                </fieldset>
 
                 <RewardField totalDisplay={totalDisplay} errors={errors} />
 

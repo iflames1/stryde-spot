@@ -52,7 +52,6 @@ export function SiteFooter() {
                             },
                             { href: "/strydes/new", label: "Post a Stryde" },
                             { href: "/dashboard", label: "Your dashboard" },
-                            { href: "/me", label: "Your Strydes" },
                         ].map((item) => (
                             <li key={item.href}>
                                 <Link

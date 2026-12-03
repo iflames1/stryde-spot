@@ -494,7 +494,7 @@ export function StrydeEscrow({ stryde }: { stryde: StrydeView }) {
                     <p className="text-xs text-muted-foreground">
                         You will connect and sign once. That wallet funds the
                         reward and receives any refund.{" "}
-                        <Link href="/me/settings" className="underline">
+                        <Link href="/settings" className="underline">
                             Manage wallets
                         </Link>
                     </p>

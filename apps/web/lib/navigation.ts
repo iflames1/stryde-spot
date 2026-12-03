@@ -47,10 +47,7 @@ export function primaryNavigation(signedIn: boolean): NavItem[] {
  * any future surface agree about where they point.
  */
 export function secondaryNavigation(): NavItem[] {
-    return [
-        { href: "/me", label: "Your Strydes" },
-        { href: "/organizations", label: "Organizations" },
-    ]
+    return [{ href: "/organizations", label: "Organizations" }]
 }
 
 /** The organization slug in the path, or an empty string. */

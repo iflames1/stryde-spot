@@ -116,7 +116,7 @@ export function AccountMenu({ user }: { user: OwnProfile }) {
                         {item.label}
                     </DropdownMenuItem>
                 ))}
-                <DropdownMenuItem render={<Link href="/me/settings" />}>
+                <DropdownMenuItem render={<Link href="/settings" />}>
                     Settings
                 </DropdownMenuItem>
 
