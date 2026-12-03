@@ -100,6 +100,10 @@ impl WalletService {
 
         let mut tx = self.db.begin().await?;
 
+        if !crate::modules::auth::repo::lock_user(&mut tx, user_id).await? {
+            return Err(AppError::not_found("That account no longer exists."));
+        }
+
         if crate::modules::auth::repo::find_identity_by_wallet(&mut tx, wallet_id)
             .await?
             .is_some()

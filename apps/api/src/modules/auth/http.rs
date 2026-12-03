@@ -15,8 +15,8 @@ use crate::http::AppState;
 use crate::http::extract::Authorized;
 use crate::modules::auth::domain::{
     ForgotPasswordRequest, LoginRequest, RegisterRequest, RegisterResponse, ResetPasswordRequest,
-    SessionResponse, UpdateProfileRequest, VerifyEmailRequest, WalletChallengeRequest,
-    WalletChallengeResponse, WalletVerifyRequest,
+    SessionResponse, SetPasswordRequest, UpdateProfileRequest, VerifyEmailRequest,
+    WalletChallengeRequest, WalletChallengeResponse, WalletVerifyRequest,
 };
 use crate::modules::auth::siwe::WalletPurpose;
 use crate::modules::users::domain::OwnProfile;
@@ -436,6 +436,36 @@ pub async fn unlink_identity(
     state
         .auth
         .unlink_identity(authorized.user_id(), identity_id)
+        .await?;
+
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Add password sign-in or change the current password.
+#[utoipa::path(
+    post,
+    path = "/api/v1/me/password",
+    tag = "auth",
+    request_body = SetPasswordRequest,
+    responses(
+        (status = 204, description = "Password sign-in added or updated"),
+        (status = 401, description = "Current password is incorrect"),
+        (status = 422, description = "A verified email or valid password is required"),
+    ),
+)]
+pub async fn set_password(
+    State(state): State<AppState>,
+    authorized: Authorized,
+    Json(request): Json<SetPasswordRequest>,
+) -> AppResult<StatusCode> {
+    state
+        .auth
+        .set_password(
+            authorized.user_id(),
+            authorized.session_id,
+            request.current_password.as_deref(),
+            &request.new_password,
+        )
         .await?;
 
     Ok(StatusCode::NO_CONTENT)

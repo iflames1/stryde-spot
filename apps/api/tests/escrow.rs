@@ -11,14 +11,17 @@ use async_trait::async_trait;
 use parking_lot::Mutex;
 use sqlx::PgPool;
 use stryde_api::authz::Actor;
-use stryde_api::config::{ConnectionsConfig, EscrowConfig, OAuthClient};
+use stryde_api::config::{ConnectionsConfig, EscrowConfig, GoogleConfig, OAuthClient};
 use stryde_api::domain::{
     ApplicationMode, ConnectionProvider, EscrowState, EscrowTransactionKind, EvidenceKind,
     PlatformRole, RequirementMode, RequirementPolicy, ReviewMode, StrydeKind, StrydeStatus,
     VerificationProvider, Visibility,
 };
 use stryde_api::error::{AppError, AppResult};
+use stryde_api::modules::auth::AuthService;
+use stryde_api::modules::auth::google::GoogleService;
 use stryde_api::modules::auth::repo as auth_repo;
+use stryde_api::modules::auth::siwe::SiweService;
 use stryde_api::modules::connections::repo as connections_repo;
 use stryde_api::modules::connections::repo::NewConnection;
 use stryde_api::modules::escrow::domain::{OnChainTask, VerifiedEscrowEvent, task_key};
@@ -36,8 +39,9 @@ use stryde_api::modules::submissions::service::{EvidenceInput, SubmissionService
 use stryde_api::modules::users::domain::NewUser;
 use stryde_api::modules::users::repo as users_repo;
 use stryde_api::modules::wallets::repo as wallets_repo;
+use stryde_api::platform::cache::Cache;
 use stryde_api::platform::clock::SystemClock;
-use stryde_api::platform::crypto::hash_password;
+use stryde_api::platform::crypto::{Secret, hash_password, verify_password};
 use stryde_api::platform::ids;
 use uuid::Uuid;
 
@@ -110,11 +114,232 @@ async fn create_user(pool: &PgPool, prefix: &str) -> Uuid {
         user.id,
         &format!("{handle}@example.com"),
         &hash_password(SECRET).expect("a hash"),
+        Some(chrono::Utc::now()),
     )
     .await
     .expect("an identity");
 
     user.id
+}
+
+#[tokio::test]
+async fn a_verified_google_account_can_add_and_update_password_sign_in() {
+    let pool = pool().await;
+    let mut conn = pool.acquire().await.expect("a connection");
+    let suffix = unique_suffix();
+    let handle = format!("dual-sign-in-{suffix}");
+    let email = format!("{handle}@example.com");
+    let user = users_repo::insert(
+        &mut conn,
+        ids::new_id(),
+        &NewUser {
+            handle: handle.clone(),
+            display_name: format!("Dual sign-in {suffix}"),
+            primary_email: Some(email.clone()),
+            email_verified_at: Some(chrono::Utc::now()),
+        },
+    )
+    .await
+    .expect("a verified Google account");
+    let user_id = user.id;
+    let google_identity = auth_repo::insert_google_identity(
+        &mut conn,
+        ids::new_id(),
+        user_id,
+        &format!("google-{}", unique_suffix()),
+        Some(&email),
+        user.email_verified_at,
+        serde_json::json!({}),
+    )
+    .await
+    .expect("Google sign-in can use the same verified email");
+
+    let unverified_handle = format!("unverified-{suffix}");
+    let unverified_user = users_repo::insert(
+        &mut conn,
+        ids::new_id(),
+        &NewUser {
+            handle: unverified_handle.clone(),
+            display_name: format!("Unverified {suffix}"),
+            primary_email: Some(format!("{unverified_handle}@example.com")),
+            email_verified_at: None,
+        },
+    )
+    .await
+    .expect("an unverified account");
+
+    let current_session_id = ids::new_id();
+    let other_session_id = ids::new_id();
+    let expires_at = chrono::Utc::now() + chrono::Duration::days(1);
+    for session_id in [current_session_id, other_session_id] {
+        auth_repo::insert_session(
+            &mut conn,
+            &auth_repo::NewSession {
+                id: session_id,
+                user_id,
+                auth_identity_id: None,
+                refresh_token_hash: format!("refresh-{}", unique_suffix()),
+                family_id: session_id,
+                rotated_from: None,
+                user_agent: None,
+                ip: None,
+                expires_at,
+            },
+        )
+        .await
+        .expect("a session");
+    }
+    drop(conn);
+
+    let clock: Arc<dyn stryde_api::platform::clock::Clock> = Arc::new(SystemClock);
+    let cache = Cache::connect("redis://127.0.0.1:6379").expect("a cache URL");
+    let siwe = SiweService::new(
+        cache.clone(),
+        clock.clone(),
+        "localhost".to_string(),
+        "http://localhost:3000".to_string(),
+        "Sign in to StrydeSpot".to_string(),
+        Duration::from_secs(300),
+    );
+    let google = GoogleService::new(GoogleConfig::default(), cache, clock.clone());
+    let jwt_secret = Secret::new(SECRET.to_string());
+    let auth = AuthService::new(
+        pool.clone(),
+        clock,
+        &jwt_secret,
+        Duration::from_secs(900),
+        Duration::from_secs(3600),
+        siwe,
+        google,
+        false,
+        "http://localhost:3000".to_string(),
+    );
+    let password = "correct horse battery staple";
+
+    let error = auth
+        .set_password(unverified_user.id, ids::new_id(), None, password)
+        .await
+        .expect_err("an unverified email cannot add password sign-in");
+    assert_eq!(error.status(), axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+
+    auth.set_password(user_id, current_session_id, None, password)
+        .await
+        .expect("a verified account can add password sign-in");
+
+    let error = auth
+        .set_password(user_id, current_session_id, None, "a different password")
+        .await
+        .expect_err("updating requires the current password");
+    assert_eq!(error.status(), axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+
+    let error = auth
+        .set_password(
+            user_id,
+            current_session_id,
+            Some("an incorrect password"),
+            "a different password",
+        )
+        .await
+        .expect_err("the current password must be correct");
+    assert_eq!(error.status(), axum::http::StatusCode::UNAUTHORIZED);
+
+    let new_password = "a secure replacement phrase";
+    auth.set_password(user_id, current_session_id, Some(password), new_password)
+        .await
+        .expect("the password can be updated");
+
+    let error = auth
+        .login(&email, password, None, None)
+        .await
+        .expect_err("the previous password no longer works");
+    assert_eq!(error.status(), axum::http::StatusCode::UNAUTHORIZED);
+    auth.login(&email, new_password, None, None)
+        .await
+        .expect("the new password can sign in");
+
+    let mut conn = pool.acquire().await.expect("a connection");
+    let password_identity = auth_repo::find_identity_by_user_and_provider(
+        &mut conn,
+        user_id,
+        stryde_api::domain::IdentityProvider::Password,
+    )
+    .await
+    .expect("a password identity lookup")
+    .expect("password sign-in remains available");
+    assert!(password_identity.email_verified_at.is_some());
+    assert!(verify_password(
+        new_password,
+        password_identity
+            .password_hash
+            .as_deref()
+            .expect("a password hash")
+    ));
+
+    let current_session = auth_repo::find_session(&mut conn, current_session_id)
+        .await
+        .expect("a current session lookup")
+        .expect("the current session exists");
+    let other_session = auth_repo::find_session(&mut conn, other_session_id)
+        .await
+        .expect("an other session lookup")
+        .expect("the other session exists");
+    assert!(current_session.revoked_at.is_none());
+    assert!(other_session.revoked_at.is_some());
+    drop(conn);
+
+    auth.unlink_identity(user_id, google_identity.id)
+        .await
+        .expect("the Google method can be removed while password sign-in remains");
+
+    let mut conn = pool.acquire().await.expect("a connection");
+    let wallet = wallets_repo::insert(
+        &mut conn,
+        ids::new_id(),
+        user_id,
+        CHAIN,
+        &unique_address(0x22),
+        Some("sign-in wallet"),
+        true,
+    )
+    .await
+    .expect("a sign-in wallet");
+    auth_repo::insert_wallet_identity(&mut conn, ids::new_id(), user_id, wallet.id)
+        .await
+        .expect("a wallet sign-in method");
+    let password_identity = auth_repo::find_identity_by_user_and_provider(
+        &mut conn,
+        user_id,
+        stryde_api::domain::IdentityProvider::Password,
+    )
+    .await
+    .expect("a password identity lookup")
+    .expect("password sign-in remains available");
+    drop(conn);
+
+    let wallet_service = stryde_api::modules::wallets::WalletService::new(pool.clone());
+    let actor = Actor::user(user_id, PlatformRole::User);
+    let (identity_removal, wallet_removal) = tokio::join!(
+        auth.unlink_identity(user_id, password_identity.id),
+        wallet_service.remove(&actor, wallet.id),
+    );
+    assert_eq!(
+        usize::from(identity_removal.is_ok()) + usize::from(wallet_removal.is_ok()),
+        1,
+        "concurrent removals must leave one sign-in method"
+    );
+    let conflict = identity_removal
+        .err()
+        .or_else(|| wallet_removal.err())
+        .expect("one removal must be refused");
+    assert_eq!(conflict.status(), axum::http::StatusCode::CONFLICT);
+
+    let mut conn = pool.acquire().await.expect("a connection");
+    assert_eq!(
+        auth_repo::count_identities(&mut conn, user_id)
+            .await
+            .expect("the remaining sign-in method count"),
+        1
+    );
 }
 
 async fn link_wallet(pool: &PgPool, user_id: Uuid) -> String {
@@ -780,9 +1005,24 @@ async fn approval_required_strydes_need_an_approved_participation_request() {
 
     fixture
         .submissions()
+        .decide_participation(&fixture.owner_actor(), requests[0].id, false, None)
+        .await
+        .expect("organization rejects participation");
+
+    fixture
+        .submissions()
         .decide_participation(&fixture.owner_actor(), requests[0].id, true, None)
         .await
-        .expect("organization approves participation");
+        .expect("organization can approve a previously rejected request");
+
+    assert_eq!(
+        fixture
+            .submissions()
+            .participation_status(&fixture.contributor_actor(), stryde_id)
+            .await
+            .expect("participation status"),
+        Some("approved".to_string())
+    );
 
     fixture
         .submissions()
@@ -797,6 +1037,197 @@ async fn approval_required_strydes_need_an_approved_participation_request() {
         )
         .await
         .expect("approved contributor can submit");
+}
+
+#[tokio::test]
+async fn participation_requests_cannot_be_approved_after_a_stryde_is_paused() {
+    let fixture = Fixture::new(1, ReviewMode::Manual).await;
+    let stryde_id = fixture
+        .create_stryde_with_application_mode(
+            1,
+            manual_requirement(),
+            ApplicationMode::ApprovalRequired,
+        )
+        .await;
+    fixture.fund(stryde_id, 1).await;
+    fixture
+        .submissions()
+        .request_participation(&fixture.contributor_actor(), stryde_id, None)
+        .await
+        .expect("a participation request");
+    let request = fixture
+        .submissions()
+        .list_participation_requests(&fixture.owner_actor(), stryde_id)
+        .await
+        .expect("organization can list requests")
+        .into_iter()
+        .next()
+        .expect("the request exists");
+
+    let view = fixture
+        .strydes()
+        .view_by_id(&fixture.owner_actor(), stryde_id)
+        .await
+        .expect("the Stryde");
+    fixture
+        .strydes()
+        .transition(
+            &fixture.owner_actor(),
+            stryde_id,
+            stryde_api::modules::strydes::service::TransitionRequest {
+                trigger: stryde_api::modules::strydes::domain::Trigger::Pause,
+                version: view.version,
+                note: None,
+            },
+        )
+        .await
+        .expect("the Stryde can be paused");
+
+    let error = fixture
+        .submissions()
+        .decide_participation(&fixture.owner_actor(), request.id, true, None)
+        .await
+        .expect_err("a paused Stryde cannot approve participation");
+    assert_eq!(error.status(), axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn participation_requests_cannot_be_approved_when_capacity_is_full() {
+    let fixture = Fixture::new(1, ReviewMode::Manual).await;
+    let stryde_id = fixture
+        .create_stryde_with_application_mode(
+            1,
+            manual_requirement(),
+            ApplicationMode::ApprovalRequired,
+        )
+        .await;
+    fixture.fund(stryde_id, 1).await;
+    fixture
+        .submissions()
+        .request_participation(&fixture.contributor_actor(), stryde_id, None)
+        .await
+        .expect("a participation request");
+
+    let slot_holder = create_user(&fixture.pool, "slot-holder").await;
+    link_wallet(&fixture.pool, slot_holder).await;
+    let slot_holder_actor = Actor::user(slot_holder, PlatformRole::User);
+    fixture
+        .submissions()
+        .request_participation(
+            &slot_holder_actor,
+            stryde_id,
+            Some("place holder".to_string()),
+        )
+        .await
+        .expect("the slot holder requests participation");
+    let requests = fixture
+        .submissions()
+        .list_participation_requests(&fixture.owner_actor(), stryde_id)
+        .await
+        .expect("organization can list requests");
+    let slot_holder_request = requests
+        .iter()
+        .find(|request| request.message.as_deref() == Some("place holder"))
+        .expect("the slot holder request exists");
+    fixture
+        .submissions()
+        .decide_participation(&fixture.owner_actor(), slot_holder_request.id, true, None)
+        .await
+        .expect("the slot holder request can be approved while a place remains");
+
+    let requirement_id = fixture.requirement_id(stryde_id).await;
+    let submission = fixture
+        .submissions()
+        .submit(&slot_holder_actor, stryde_id, work(requirement_id))
+        .await
+        .expect("another contributor can submit");
+    fixture
+        .escrow
+        .approve(&fixture.owner_actor(), submission.id)
+        .await
+        .expect("the submission reserves the only place");
+
+    let pending_request = fixture
+        .submissions()
+        .list_participation_requests(&fixture.owner_actor(), stryde_id)
+        .await
+        .expect("organization can list requests")
+        .into_iter()
+        .find(|request| request.status == "pending")
+        .expect("the other contributor request remains pending");
+    let error = fixture
+        .submissions()
+        .decide_participation(&fixture.owner_actor(), pending_request.id, true, None)
+        .await
+        .expect_err("a full Stryde cannot approve another participant");
+    assert_eq!(error.status(), axum::http::StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn rejected_participation_requests_can_be_resubmitted() {
+    let fixture = Fixture::new(1, ReviewMode::Manual).await;
+    let stryde_id = fixture
+        .create_stryde_with_application_mode(
+            1,
+            manual_requirement(),
+            ApplicationMode::ApprovalRequired,
+        )
+        .await;
+    fixture.fund(stryde_id, 1).await;
+
+    let contributor = fixture.contributor_actor();
+    fixture
+        .submissions()
+        .request_participation(&contributor, stryde_id, None)
+        .await
+        .expect("the first request");
+    let first = fixture
+        .submissions()
+        .list_participation_requests(&fixture.owner_actor(), stryde_id)
+        .await
+        .expect("organization can list requests")
+        .into_iter()
+        .next()
+        .expect("the first request exists");
+
+    fixture
+        .submissions()
+        .decide_participation(&fixture.owner_actor(), first.id, false, None)
+        .await
+        .expect("organization rejects the first request");
+    fixture
+        .submissions()
+        .request_participation(&contributor, stryde_id, None)
+        .await
+        .expect("the contributor can request again");
+
+    let requests = fixture
+        .submissions()
+        .list_participation_requests(&fixture.owner_actor(), stryde_id)
+        .await
+        .expect("organization can list both requests");
+    assert_eq!(requests.len(), 2);
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|request| request.status == "rejected")
+            .count(),
+        1
+    );
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|request| request.status == "pending")
+            .count(),
+        1
+    );
+
+    let error = fixture
+        .submissions()
+        .decide_participation(&fixture.owner_actor(), first.id, true, None)
+        .await
+        .expect_err("the older rejected request cannot bypass the pending one");
+    assert_eq!(error.status(), axum::http::StatusCode::CONFLICT);
 }
 
 #[tokio::test]

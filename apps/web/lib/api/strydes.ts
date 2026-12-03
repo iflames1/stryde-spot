@@ -67,6 +67,7 @@ export type ParticipationRequest = {
     id: string
     contributor_handle: string
     contributor_name: string
+    avatar_url: string | null
     message: string | null
     status: "pending" | "approved" | "rejected"
     created_at: string

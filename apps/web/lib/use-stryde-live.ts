@@ -30,6 +30,9 @@ export function useStrydeLive(strydeId: string | undefined) {
             void queryClient.invalidateQueries({
                 queryKey: ["submissions", strydeId],
             })
+            void queryClient.invalidateQueries({
+                queryKey: ["participation-requests", strydeId],
+            })
         }
 
         source.addEventListener("stryde", refresh)

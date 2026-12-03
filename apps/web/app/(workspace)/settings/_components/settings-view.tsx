@@ -1,5 +1,6 @@
 "use client"
 
+import { useState } from "react"
 import { useMutation, useQuery } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { ApiError, auth } from "@/lib/api"
@@ -8,6 +9,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { PageContainer } from "@/components/layout/page-container"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { WalletSignIn } from "@/app/(public)/auth/_components/wallet-sign-in"
@@ -65,11 +68,48 @@ export function SettingsView() {
 
 function IdentitySettings() {
     const token = useAuthToken()
+    const user = useAuthUser()
+    const [currentPassword, setCurrentPassword] = useState("")
+    const [newPassword, setNewPassword] = useState("")
+    const [confirmPassword, setConfirmPassword] = useState("")
 
     const { data, isPending, refetch } = useQuery({
         queryKey: ["identities"],
         queryFn: () => auth.identities(token ?? ""),
         enabled: token !== null,
+    })
+
+    const identities = data ?? []
+    const hasPassword = identities.some(
+        (identity) => identity.provider === "password"
+    )
+    const passwordsMatch =
+        newPassword.length > 0 && newPassword === confirmPassword
+
+    const setPassword = useMutation({
+        mutationFn: () =>
+            auth.setPassword(token ?? "", {
+                ...(hasPassword ? { current_password: currentPassword } : {}),
+                new_password: newPassword,
+            }),
+        onSuccess: async () => {
+            await refetch()
+            setCurrentPassword("")
+            setNewPassword("")
+            setConfirmPassword("")
+            toast.success(
+                hasPassword
+                    ? "Password updated. Other devices have been signed out."
+                    : "Password sign-in added."
+            )
+        },
+        onError: (error) => {
+            toast.error(
+                error instanceof ApiError
+                    ? error.message
+                    : "Could not save your password."
+            )
+        },
     })
 
     const unlink = useMutation({
@@ -88,8 +128,6 @@ function IdentitySettings() {
     })
 
     if (isPending) return <Skeleton className="h-32 w-full" />
-
-    const identities = data ?? []
 
     return (
         <div className="space-y-4">
@@ -131,6 +169,119 @@ function IdentitySettings() {
                 Removing every way to sign in is not possible: an account nobody
                 can reach cannot be recovered.
             </p>
+
+            <section className="space-y-4 rounded-lg border border-border p-4 sm:p-5">
+                <div className="space-y-1">
+                    <h3 className="text-sm font-semibold">
+                        {hasPassword
+                            ? "Update password"
+                            : "Add password sign-in"}
+                    </h3>
+                    <p className="text-xs text-muted-foreground">
+                        {hasPassword
+                            ? "Changing your password signs out your other devices."
+                            : "Use your verified account email and this password to sign in."}
+                    </p>
+                </div>
+
+                <form
+                    className="space-y-4"
+                    onSubmit={(event) => {
+                        event.preventDefault()
+                        setPassword.mutate()
+                    }}
+                >
+                    {hasPassword ? (
+                        <div className="space-y-1.5">
+                            <Label htmlFor="current-password">
+                                Current password
+                            </Label>
+                            <Input
+                                id="current-password"
+                                type="password"
+                                autoComplete="current-password"
+                                required
+                                value={currentPassword}
+                                onChange={(event) =>
+                                    setCurrentPassword(event.target.value)
+                                }
+                            />
+                        </div>
+                    ) : !user?.email_verified ? (
+                        <p
+                            className="text-sm text-muted-foreground"
+                            role="status"
+                        >
+                            Verify your account email before adding password
+                            sign-in.
+                        </p>
+                    ) : null}
+
+                    <div className="space-y-1.5">
+                        <Label htmlFor="new-password">New password</Label>
+                        <Input
+                            id="new-password"
+                            type="password"
+                            autoComplete="new-password"
+                            minLength={12}
+                            maxLength={256}
+                            required
+                            value={newPassword}
+                            onChange={(event) =>
+                                setNewPassword(event.target.value)
+                            }
+                        />
+                        <p className="text-xs text-muted-foreground">
+                            Use at least 12 characters.
+                        </p>
+                    </div>
+
+                    <div className="space-y-1.5">
+                        <Label htmlFor="confirm-password">
+                            Confirm new password
+                        </Label>
+                        <Input
+                            id="confirm-password"
+                            type="password"
+                            autoComplete="new-password"
+                            maxLength={256}
+                            required
+                            value={confirmPassword}
+                            aria-invalid={
+                                confirmPassword.length > 0 && !passwordsMatch
+                            }
+                            onChange={(event) =>
+                                setConfirmPassword(event.target.value)
+                            }
+                        />
+                        {confirmPassword.length > 0 && !passwordsMatch ? (
+                            <p
+                                className="text-xs text-destructive"
+                                role="alert"
+                            >
+                                The passwords do not match.
+                            </p>
+                        ) : null}
+                    </div>
+
+                    <Button
+                        type="submit"
+                        disabled={
+                            newPassword.length < 12 ||
+                            !passwordsMatch ||
+                            (hasPassword && !currentPassword) ||
+                            (!hasPassword && !user?.email_verified) ||
+                            setPassword.isPending
+                        }
+                    >
+                        {setPassword.isPending
+                            ? "Saving…"
+                            : hasPassword
+                              ? "Update password"
+                              : "Add password"}
+                    </Button>
+                </form>
+            </section>
         </div>
     )
 }

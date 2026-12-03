@@ -93,6 +93,11 @@ export const auth = {
     unlinkIdentity: (token: string, id: string) =>
         api.delete<void>(`/api/v1/me/identities/${id}`, { token }),
 
+    setPassword: (
+        token: string,
+        input: { current_password?: string; new_password: string }
+    ) => api.post<void>("/api/v1/me/password", input, { token }),
+
     wallets: (token: string) =>
         api.get<WalletView[]>("/api/v1/me/wallets", { token }),
 

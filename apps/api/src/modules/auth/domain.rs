@@ -99,6 +99,12 @@ pub struct ResetPasswordRequest {
 }
 
 #[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct SetPasswordRequest {
+    pub current_password: Option<String>,
+    pub new_password: String,
+}
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct UpdateProfileRequest {
     pub display_name: Option<String>,
     pub bio: Option<String>,

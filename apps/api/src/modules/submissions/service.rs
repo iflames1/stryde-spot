@@ -51,6 +51,7 @@ pub struct ParticipationRequestView {
     pub id: Uuid,
     pub contributor_handle: String,
     pub contributor_name: String,
+    pub avatar_url: Option<String>,
     pub message: Option<String>,
     pub status: String,
     pub created_at: chrono::DateTime<chrono::Utc>,
@@ -78,8 +79,8 @@ impl SubmissionService {
         message: Option<String>,
     ) -> AppResult<()> {
         let user_id = require_user(actor)?;
-        let mut conn = self.db.acquire().await?;
-        let row = strydes_repo::find_row(&mut conn, stryde_id)
+        let mut tx = self.db.begin().await?;
+        let row = strydes_repo::lock_for_update(&mut tx, stryde_id)
             .await?
             .ok_or_else(hidden)?;
 
@@ -120,9 +121,10 @@ impl SubmissionService {
         .bind(stryde_id)
         .bind(user_id)
         .bind(message)
-        .execute(&mut *conn)
+        .execute(&mut *tx)
         .await?;
 
+        tx.commit().await?;
         Ok(())
     }
 
@@ -144,7 +146,7 @@ impl SubmissionService {
         )?;
 
         let rows = sqlx::query(
-            "SELECT r.id, u.handle AS contributor_handle,
+            "SELECT r.id, u.handle AS contributor_handle, u.avatar_url,
                     u.display_name AS contributor_name, r.message, r.status, r.created_at
              FROM participation_requests r
              JOIN users u ON u.id = r.contributor_user_id
@@ -162,6 +164,7 @@ impl SubmissionService {
                     id: row.try_get("id")?,
                     contributor_handle: row.try_get("contributor_handle")?,
                     contributor_name: row.try_get("contributor_name")?,
+                    avatar_url: row.try_get("avatar_url")?,
                     message: row.try_get("message")?,
                     status: row.try_get("status")?,
                     created_at: row.try_get("created_at")?,
@@ -183,7 +186,12 @@ impl SubmissionService {
         sqlx::query_scalar(
             "SELECT status FROM participation_requests
              WHERE stryde_id = $1 AND contributor_user_id = $2
-             ORDER BY created_at DESC LIMIT 1",
+             ORDER BY CASE status
+                 WHEN 'approved' THEN 0
+                 WHEN 'pending' THEN 1
+                 ELSE 2
+             END, created_at DESC
+             LIMIT 1",
         )
         .bind(stryde_id)
         .bind(user_id)
@@ -200,27 +208,38 @@ impl SubmissionService {
         note: Option<String>,
     ) -> AppResult<()> {
         let mut tx = self.db.begin().await?;
-        let request =
-            sqlx::query("SELECT stryde_id, status FROM participation_requests WHERE id = $1")
-                .bind(request_id)
-                .fetch_optional(&mut *tx)
-                .await?
-                .ok_or_else(|| {
-                    AppError::not_found("That participation request no longer exists.")
-                })?;
+        let request = sqlx::query("SELECT stryde_id FROM participation_requests WHERE id = $1")
+            .bind(request_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| AppError::not_found("That participation request no longer exists."))?;
 
         let stryde_id: Uuid = request.try_get("stryde_id")?;
+
+        let row = strydes_repo::lock_for_update(&mut tx, stryde_id)
+            .await?
+            .ok_or_else(hidden)?;
+
+        let request = sqlx::query(
+            "SELECT status, contributor_user_id
+             FROM participation_requests
+             WHERE id = $1
+             FOR UPDATE",
+        )
+        .bind(request_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::not_found("That participation request no longer exists."))?;
         let status: String = request.try_get("status")?;
-        if status != "pending" {
+        let contributor_user_id: Uuid = request.try_get("contributor_user_id")?;
+
+        if status != "pending" && !(approved && status == "rejected") {
             return Err(AppError::conflict(
                 codes::CONFLICT,
                 "That participation request has already been decided.",
             ));
         }
 
-        let row = strydes_repo::lock_for_update(&mut tx, stryde_id)
-            .await?
-            .ok_or_else(hidden)?;
         let context = organizations::authz_context(&mut tx, actor, row.organization_id).await?;
         crate::authz::policy::authorize(
             actor,
@@ -229,10 +248,52 @@ impl SubmissionService {
             &context,
         )?;
 
+        if approved {
+            if !row.stryde.accepts_submissions() {
+                return Err(AppError::unprocessable(
+                    codes::INVALID_TRANSITION,
+                    "This Stryde is not accepting participation requests.",
+                ));
+            }
+
+            let filled = strydes_repo::count_filled_slots(&mut tx, stryde_id).await? as i32;
+            if filled >= row.stryde.capacity {
+                return Err(AppError::conflict(
+                    codes::CONFLICT,
+                    "Every place on this Stryde has been filled.",
+                ));
+            }
+        }
+
+        if approved && status == "rejected" {
+            let another_active_request = sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (
+                    SELECT 1 FROM participation_requests
+                    WHERE stryde_id = $1
+                      AND contributor_user_id = $2
+                      AND id <> $3
+                      AND status IN ('pending', 'approved')
+                )",
+            )
+            .bind(stryde_id)
+            .bind(contributor_user_id)
+            .bind(request_id)
+            .fetch_one(&mut *tx)
+            .await?;
+
+            if another_active_request {
+                return Err(AppError::conflict(
+                    codes::CONFLICT,
+                    "This contributor has a newer open request. Review that request instead.",
+                ));
+            }
+        }
+
         let decided = sqlx::query(
             "UPDATE participation_requests
              SET status = $2, decision_note = $3, decided_by = $4, decided_at = now()
-             WHERE id = $1 AND status = 'pending'",
+             WHERE id = $1
+               AND (status = 'pending' OR (status = 'rejected' AND $2 = 'approved'))",
         )
         .bind(request_id)
         .bind(if approved { "approved" } else { "rejected" })

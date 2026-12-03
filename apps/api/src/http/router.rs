@@ -245,6 +245,7 @@ fn account_routes() -> Router<AppState> {
             "/me/identities/{identity_id}",
             delete(auth::unlink_identity),
         )
+        .route("/me/password", post(auth::set_password))
         .route("/me/wallets", get(auth::list_wallets))
         .route(
             "/me/wallets/link/challenge",
@@ -440,6 +441,7 @@ async fn list_chains() -> impl IntoResponse {
         crate::modules::auth::http::verify_email,
         crate::modules::auth::http::resend_verification,
         crate::modules::auth::http::login,
+        crate::modules::auth::http::set_password,
         crate::modules::auth::http::wallet_challenge,
         crate::modules::escrow::http::config,
         crate::modules::escrow::http::view,

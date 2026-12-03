@@ -522,6 +522,7 @@ impl AuthService {
             user.id,
             &email,
             &password_hash,
+            None,
         )
         .await?;
 
@@ -610,10 +611,8 @@ impl AuthService {
         // The identity carries its own verification timestamp, because a
         // wallet-only account can hold a verified email that is not its sign-in
         // address.
-        if let Some(email) = &user.primary_email
-            && let Some(identity) = repo::find_identity_by_email(&mut tx, email).await?
-        {
-            repo::mark_identity_email_verified(&mut tx, identity.id).await?;
+        if let Some(email) = &user.primary_email {
+            repo::mark_user_identities_email_verified(&mut tx, user.id, email).await?;
         }
 
         crate::platform::events::append(
@@ -645,31 +644,62 @@ impl AuthService {
 
         let mut conn = self.db.acquire().await?;
 
-        let identity = repo::find_identity_by_email(&mut conn, &email).await?;
+        let identity = repo::find_identity_by_email_and_provider(
+            &mut conn,
+            &email,
+            IdentityProvider::Password,
+        )
+        .await?;
 
         let Some(identity) = identity else {
+            let has_non_password_identity = repo::find_identity_by_email(&mut conn, &email)
+                .await?
+                .is_some();
             // Spend the same time as a real verification, so response latency
             // does not reveal which addresses are registered.
             burn_password_verification_time(password);
-            return Err(invalid_credentials());
+            return if has_non_password_identity {
+                Err(AppError::unauthenticated(
+                    codes::METHOD_UNAVAILABLE,
+                    "That account signs in with Google or a wallet. Use that method instead.",
+                ))
+            } else {
+                Err(invalid_credentials())
+            };
         };
 
-        let Some(stored) = identity.password_hash.as_deref() else {
-            burn_password_verification_time(password);
-            return Err(AppError::unauthenticated(
-                codes::METHOD_UNAVAILABLE,
-                "That account signs in with Google or a wallet. Use that method instead.",
-            ));
-        };
+        let stored_hash = identity.password_hash.as_deref().ok_or_else(|| {
+            AppError::internal(anyhow::anyhow!(
+                "a password identity has no stored password hash"
+            ))
+        })?;
 
-        if !verify_password(password, stored) {
+        if !verify_password(password, stored_hash) {
             return Err(invalid_credentials());
         }
 
-        let user = users_repo::find_by_id(&mut conn, identity.user_id)
+        drop(conn);
+
+        let user_id = identity.user_id;
+        let identity_id = identity.id;
+        let mut tx = self.db.begin().await?;
+
+        if !repo::lock_user(&mut tx, user_id).await? {
+            return Err(AppError::not_found("That account no longer exists."));
+        }
+
+        let current_identity =
+            repo::find_identity_by_user_and_provider(&mut tx, user_id, IdentityProvider::Password)
+                .await?;
+        let Some(current_identity) = current_identity.filter(|current| {
+            current.id == identity_id && current.password_hash.as_deref() == Some(stored_hash)
+        }) else {
+            return Err(invalid_credentials());
+        };
+
+        let user = users_repo::find_by_id(&mut tx, user_id)
             .await?
             .ok_or_else(|| AppError::not_found("That account no longer exists."))?;
-
         if !user.is_active() {
             return Err(AppError::forbidden(
                 codes::ACCOUNT_SUSPENDED,
@@ -677,12 +707,17 @@ impl AuthService {
             ));
         }
 
-        let mut tx = self.db.begin().await?;
-
-        repo::touch_identity(&mut tx, identity.id).await?;
+        repo::touch_identity(&mut tx, current_identity.id).await?;
 
         let session = self
-            .issue_session(&mut tx, &user, Some(identity.id), None, user_agent, ip)
+            .issue_session(
+                &mut tx,
+                &user,
+                Some(current_identity.id),
+                None,
+                user_agent,
+                ip,
+            )
             .await?;
 
         tx.commit().await?;
@@ -1049,11 +1084,10 @@ impl AuthService {
         // Only accounts that actually have a password can reset one. A wallet or
         // Google account has nothing to reset, and sending a link that cannot
         // work would be worse than sending nothing.
-        let identity = repo::find_identity_by_email(&mut tx, &email).await?;
-        if !matches!(
-            identity.as_ref().map(|i| i.provider),
-            Some(IdentityProvider::Password)
-        ) {
+        let identity =
+            repo::find_identity_by_email_and_provider(&mut tx, &email, IdentityProvider::Password)
+                .await?;
+        if identity.is_none() {
             tx.rollback().await?;
             return Ok(());
         }
@@ -1087,6 +1121,10 @@ impl AuthService {
             )
         })?;
 
+        if !repo::lock_user(&mut tx, row.user_id).await? {
+            return Err(AppError::not_found("That account no longer exists."));
+        }
+
         // Read the account first: a nested `&mut tx` in an argument list would
         // borrow the transaction twice.
         let account = users_repo::find_by_id(&mut tx, row.user_id)
@@ -1094,11 +1132,18 @@ impl AuthService {
             .ok_or_else(|| AppError::not_found("That account no longer exists."))?;
 
         let identity = match &account.primary_email {
-            Some(email) => repo::find_identity_by_email(&mut tx, email).await?,
+            Some(email) => {
+                repo::find_identity_by_email_and_provider(
+                    &mut tx,
+                    email,
+                    IdentityProvider::Password,
+                )
+                .await?
+            }
             None => None,
         };
 
-        let Some(identity) = identity.filter(|i| i.provider == IdentityProvider::Password) else {
+        let Some(identity) = identity else {
             tx.rollback().await?;
             return Err(AppError::unprocessable(
                 codes::METHOD_UNAVAILABLE,
@@ -1135,6 +1180,116 @@ impl AuthService {
         Ok(())
     }
 
+    /// Add password sign-in to a verified-email account, or change the password.
+    ///
+    /// Changing an existing password requires the current one and revokes other
+    /// sessions. Adding a first password relies on the authenticated session and
+    /// a verified account email.
+    pub async fn set_password(
+        &self,
+        user_id: Uuid,
+        current_session_id: Uuid,
+        current_password: Option<&str>,
+        new_password: &str,
+    ) -> AppResult<()> {
+        validate_password(new_password)?;
+
+        let mut tx = self.db.begin().await?;
+        if !repo::lock_user(&mut tx, user_id).await? {
+            return Err(AppError::not_found("That account no longer exists."));
+        }
+
+        let user = users_repo::find_by_id(&mut tx, user_id)
+            .await?
+            .ok_or_else(|| AppError::not_found("That account no longer exists."))?;
+        let identity =
+            repo::find_identity_by_user_and_provider(&mut tx, user_id, IdentityProvider::Password)
+                .await?;
+
+        if let Some(identity) = identity {
+            let current_password = current_password.ok_or_else(|| {
+                AppError::field("current_password", "Enter your current password.")
+            })?;
+            let stored_hash = identity.password_hash.as_deref().ok_or_else(|| {
+                AppError::internal(anyhow::anyhow!(
+                    "a password identity has no stored password hash"
+                ))
+            })?;
+            if !verify_password(current_password, stored_hash) {
+                return Err(invalid_credentials());
+            }
+
+            let password_hash = hash_password(new_password)?;
+            if !repo::update_password_hash(&mut tx, user_id, identity.id, &password_hash).await? {
+                return Err(AppError::not_found("That sign-in method no longer exists."));
+            }
+
+            repo::revoke_other_sessions(
+                &mut tx,
+                user_id,
+                current_session_id,
+                RevokeReason::PasswordChanged,
+            )
+            .await?;
+
+            crate::platform::events::append(
+                &mut tx,
+                DomainEventDraft::new(
+                    EventType::PasswordChanged,
+                    AggregateType::User,
+                    user_id,
+                    ActorRef::user(user_id),
+                    serde_json::json!({ "via": "settings" }),
+                ),
+            )
+            .await?;
+        } else {
+            let Some(email) = user
+                .primary_email
+                .as_deref()
+                .filter(|_| user.email_is_verified())
+            else {
+                return Err(AppError::unprocessable(
+                    codes::METHOD_UNAVAILABLE,
+                    "A verified email is required to add password sign-in.",
+                ));
+            };
+
+            if current_password.is_some() {
+                return Err(AppError::field(
+                    "current_password",
+                    "There is no current password to verify.",
+                ));
+            }
+
+            let password_hash = hash_password(new_password)?;
+            let identity = repo::insert_password_identity(
+                &mut tx,
+                crate::platform::ids::new_id(),
+                user_id,
+                email,
+                &password_hash,
+                user.email_verified_at,
+            )
+            .await?;
+
+            crate::platform::events::append(
+                &mut tx,
+                DomainEventDraft::new(
+                    EventType::IdentityLinked,
+                    AggregateType::Identity,
+                    identity.id,
+                    ActorRef::user(user_id),
+                    serde_json::json!({ "provider": "password" }),
+                ),
+            )
+            .await?;
+        }
+
+        tx.commit().await?;
+        Ok(())
+    }
+
     pub async fn list_identities(&self, user_id: Uuid) -> AppResult<Vec<IdentitySummary>> {
         let mut conn = self.db.acquire().await?;
         let identities = repo::list_identities(&mut conn, user_id).await?;
@@ -1158,6 +1313,10 @@ impl AuthService {
     /// nobody can recover.
     pub async fn unlink_identity(&self, user_id: Uuid, identity_id: Uuid) -> AppResult<()> {
         let mut tx = self.db.begin().await?;
+
+        if !repo::lock_user(&mut tx, user_id).await? {
+            return Err(AppError::not_found("That account no longer exists."));
+        }
 
         let identities = repo::count_identities(&mut tx, user_id).await?;
 

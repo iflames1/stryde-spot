@@ -21,6 +21,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton"
 import { ErrorState } from "@/components/states/error-state"
 import { formatDate } from "@/lib/format"
+import { Badge } from "@/components/ui/badge"
 import { Globe2, LinkIcon } from "lucide-react"
 
 export function ProfileView({ handle }: { handle: string }) {
@@ -110,84 +111,94 @@ export function ProfileView({ handle }: { handle: string }) {
         .toUpperCase()
 
     return (
-        <div className="grid gap-8 lg:grid-cols-[280px_minmax(0,1fr)]">
-            <aside className="space-y-5">
-                <Avatar className="size-24">
-                    {data.avatar_url ? (
-                        <AvatarImage src={data.avatar_url} alt="" />
+        <div className="min-w-0 space-y-8 sm:space-y-10">
+            <header className="space-y-5 rounded-xl border border-border p-4 sm:p-6">
+                <div className="flex items-start justify-between gap-3 sm:gap-5">
+                    <div className="flex min-w-0 items-center gap-3 sm:gap-5">
+                        <Avatar className="size-16 sm:size-20">
+                            {data.avatar_url ? (
+                                <AvatarImage src={data.avatar_url} alt="" />
+                            ) : null}
+                            <AvatarFallback className="text-lg sm:text-xl">
+                                {initials}
+                            </AvatarFallback>
+                        </Avatar>
+                        <div className="min-w-0">
+                            <h1 className="text-xl font-semibold tracking-tight break-words sm:text-2xl">
+                                {data.display_name}
+                            </h1>
+                            <p className="text-sm break-all text-muted-foreground">
+                                @{data.handle}
+                            </p>
+                        </div>
+                    </div>
+                    {isOwner ? (
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            className="shrink-0"
+                            onClick={openEditor}
+                        >
+                            Edit profile
+                        </Button>
                     ) : null}
-                    <AvatarFallback className="text-xl">
-                        {initials}
-                    </AvatarFallback>
-                </Avatar>
-                <div>
-                    <h1 className="text-2xl font-semibold tracking-tight">
-                        {data.display_name}
-                    </h1>
-                    <p className="text-sm text-muted-foreground">
-                        @{data.handle}
-                    </p>
                 </div>
+
                 {data.bio ? (
-                    <p className="text-sm whitespace-pre-wrap text-muted-foreground">
+                    <p className="max-w-3xl text-sm whitespace-pre-wrap text-muted-foreground">
                         {data.bio}
                     </p>
                 ) : null}
-                <div className="space-y-2 text-sm">
+
+                <div className="flex flex-wrap gap-2">
                     {data.website_url ? (
-                        <a
-                            className="flex items-center gap-2 hover:underline"
+                        <ProfileLink
                             href={data.website_url}
-                            target="_blank"
-                            rel="noreferrer"
-                        >
-                            <Globe2 className="size-4" /> Website
-                        </a>
+                            label="Website"
+                            icon={
+                                <Globe2
+                                    aria-hidden="true"
+                                    className="size-4 shrink-0"
+                                />
+                            }
+                        />
                     ) : null}
                     {data.github_url ? (
-                        <a
-                            className="flex items-center gap-2 hover:underline"
+                        <ProfileLink
                             href={data.github_url}
-                            target="_blank"
-                            rel="noreferrer"
-                        >
-                            <LinkIcon className="size-4" /> GitHub
-                        </a>
+                            label="GitHub"
+                            icon={<GithubBrandIcon />}
+                        />
                     ) : null}
                     {data.x_url ? (
-                        <a
-                            className="flex items-center gap-2 hover:underline"
+                        <ProfileLink
                             href={data.x_url}
-                            target="_blank"
-                            rel="noreferrer"
-                        >
-                            <LinkIcon className="size-4" /> X
-                        </a>
+                            label="X"
+                            icon={<XBrandIcon />}
+                        />
                     ) : null}
                     {data.other_links.map((link) => (
-                        <a
+                        <ProfileLink
                             key={`${link.label}:${link.url}`}
-                            className="flex items-center gap-2 hover:underline"
                             href={link.url}
-                            target="_blank"
-                            rel="noreferrer"
-                        >
-                            <LinkIcon className="size-4" /> {link.label}
-                        </a>
+                            label={link.label}
+                            icon={
+                                <LinkIcon
+                                    aria-hidden="true"
+                                    className="size-4 shrink-0"
+                                />
+                            }
+                        />
                     ))}
                 </div>
-                {isOwner ? (
-                    <Button size="sm" variant="outline" onClick={openEditor}>
-                        Edit profile
-                    </Button>
-                ) : null}
+
                 <p className="text-xs text-muted-foreground">
                     Joined {formatDate(data.created_at)}
                 </p>
-            </aside>
+            </header>
 
             <div className="min-w-0 space-y-8">
-                <section className="grid grid-cols-3 gap-3">
+                <section className="grid grid-cols-3 gap-2 sm:gap-3">
                     <Stat
                         value={data.completed_strydes}
                         label="Completed Strydes"
@@ -209,12 +220,9 @@ export function ProfileView({ handle }: { handle: string }) {
                     {data.skills.length > 0 ? (
                         <div className="flex flex-wrap gap-2">
                             {data.skills.map((skill) => (
-                                <span
-                                    key={skill}
-                                    className="rounded-full border border-border px-3 py-1 text-sm"
-                                >
+                                <Badge key={skill} variant="outline">
                                     {skill}
-                                </span>
+                                </Badge>
                             ))}
                         </div>
                     ) : (
@@ -238,18 +246,18 @@ export function ProfileView({ handle }: { handle: string }) {
                                 <Link
                                     key={item.stryde_path}
                                     href={`/strydes/${item.stryde_path}`}
-                                    className="flex items-baseline justify-between gap-4 py-4 hover:text-foreground"
+                                    className="flex min-w-0 flex-col gap-1 py-4 hover:text-foreground sm:flex-row sm:items-center sm:justify-between sm:gap-4"
                                 >
-                                    <div>
-                                        <p className="text-sm font-medium text-foreground">
+                                    <div className="min-w-0">
+                                        <p className="text-sm font-medium break-words text-foreground">
                                             {item.title}
                                         </p>
-                                        <p className="text-xs text-muted-foreground">
+                                        <p className="text-xs break-words text-muted-foreground">
                                             {item.organization_name}
                                         </p>
                                     </div>
                                     {item.completed_at ? (
-                                        <p className="shrink-0 text-xs text-muted-foreground">
+                                        <p className="text-xs text-muted-foreground sm:shrink-0">
                                             {formatDate(item.completed_at)}
                                         </p>
                                     ) : null}
@@ -261,7 +269,7 @@ export function ProfileView({ handle }: { handle: string }) {
             </div>
 
             <Dialog open={editing} onOpenChange={setEditing}>
-                <DialogContent>
+                <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
                     <DialogHeader>
                         <DialogTitle>Edit public profile</DialogTitle>
                     </DialogHeader>
@@ -353,10 +361,58 @@ export function ProfileView({ handle }: { handle: string }) {
 
 function Stat({ value, label }: { value: number; label: string }) {
     return (
-        <div className="rounded-lg border border-border p-4">
-            <p className="text-xl font-semibold">{value}</p>
-            <p className="text-xs text-muted-foreground">{label}</p>
+        <div className="min-w-0 rounded-lg border border-border p-2.5 sm:p-4">
+            <p className="text-lg font-semibold sm:text-xl">{value}</p>
+            <p className="text-[11px] leading-tight text-muted-foreground sm:text-xs">
+                {label}
+            </p>
         </div>
+    )
+}
+
+function ProfileLink({
+    href,
+    label,
+    icon,
+}: {
+    href: string
+    label: string
+    icon: React.ReactNode
+}) {
+    return (
+        <a
+            className="inline-flex min-h-10 max-w-full items-center gap-2 rounded-md border border-border px-3 text-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            href={href}
+            target="_blank"
+            rel="noreferrer"
+        >
+            {icon}
+            <span className="truncate">{label}</span>
+        </a>
+    )
+}
+
+function XBrandIcon() {
+    return (
+        <svg
+            aria-hidden="true"
+            className="size-4 shrink-0 fill-current"
+            viewBox="0 0 24 24"
+        >
+            <path d="M18.901 1.153h3.68L14.54 11.004 24 22.847h-7.406l-5.8-7.583-6.64 7.583H.472l8.6-9.83L0 1.154h7.594l5.243 6.932zm-1.29 19.61h2.039L6.486 3.127H4.298z" />
+        </svg>
+    )
+}
+
+function GithubBrandIcon() {
+    return (
+        <svg
+            aria-hidden="true"
+            className="size-4 shrink-0 fill-current"
+            viewBox="0 0 24 24"
+        >
+            <path d="M12 .297a12 12 0 0 0-3.797 23.382c.6.112.82-.258.82-.577v-2.234c-3.338.726-4.043-1.416-4.043-1.416-.546-1.387-1.333-1.757-1.333-1.757-1.09-.745.083-.729.083-.729 1.205.084 1.84 1.237 1.84 1.237 1.07 1.835 2.807 1.305 3.492.998.108-.776.418-1.305.762-1.605-2.665-.3-5.467-1.334-5.467-5.931 0-1.31.469-2.381 1.236-3.221-.124-.303-.536-1.524.117-3.176 0 0 1.008-.322 3.301 1.23a11.5 11.5 0 0 1 6.006 0c2.292-1.552 3.3-1.23 3.3-1.23.654 1.653.243 2.874.12 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.628-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .32.216.694.825.576A12.001 12.001 0 0 0 12 .297" />
+        </svg>
     )
 }
 

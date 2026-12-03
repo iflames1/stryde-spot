@@ -209,6 +209,25 @@ pub async fn revoke_all_sessions(
     Ok(result.rows_affected())
 }
 
+pub async fn revoke_other_sessions(
+    conn: &mut Conn,
+    user_id: Uuid,
+    current_session_id: Uuid,
+    reason: RevokeReason,
+) -> sqlx::Result<u64> {
+    let result = sqlx::query(
+        "UPDATE sessions SET revoked_at = now(), revoke_reason = $3
+         WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL",
+    )
+    .bind(user_id)
+    .bind(current_session_id)
+    .bind(reason.as_str())
+    .execute(&mut *conn)
+    .await?;
+
+    Ok(result.rows_affected())
+}
+
 pub async fn list_sessions(conn: &mut Conn, user_id: Uuid) -> sqlx::Result<Vec<SessionRow>> {
     let rows = sqlx::query(concat!(
         "SELECT ",
@@ -279,16 +298,19 @@ pub async fn insert_password_identity(
     user_id: Uuid,
     email: &str,
     password_hash: &str,
+    email_verified_at: Option<DateTime<Utc>>,
 ) -> sqlx::Result<IdentityRow> {
     let row = sqlx::query(concat!(
-        "INSERT INTO auth_identities (id, user_id, provider, email, password_hash)
-         VALUES ($1, $2, 'password', lower($3), $4)
+        "INSERT INTO auth_identities
+             (id, user_id, provider, email, email_verified_at, password_hash)
+         VALUES ($1, $2, 'password', lower($3), $4, $5)
          RETURNING ",
         identity_columns!()
     ))
     .bind(id)
     .bind(user_id)
     .bind(email)
+    .bind(email_verified_at)
     .bind(password_hash)
     .fetch_one(&mut *conn)
     .await?;
@@ -369,6 +391,71 @@ pub async fn find_identity_by_email(
     row.as_ref().map(map_identity).transpose()
 }
 
+pub async fn find_identity_by_email_and_provider(
+    conn: &mut Conn,
+    email: &str,
+    provider: IdentityProvider,
+) -> sqlx::Result<Option<IdentityRow>> {
+    let row = sqlx::query(concat!(
+        "SELECT ",
+        identity_columns!(),
+        " FROM auth_identities
+         WHERE provider = $1 AND email = lower($2)"
+    ))
+    .bind(provider.as_str())
+    .bind(email)
+    .fetch_optional(&mut *conn)
+    .await?;
+
+    row.as_ref().map(map_identity).transpose()
+}
+
+pub async fn find_identity_by_user_and_provider(
+    conn: &mut Conn,
+    user_id: Uuid,
+    provider: IdentityProvider,
+) -> sqlx::Result<Option<IdentityRow>> {
+    let row = sqlx::query(concat!(
+        "SELECT ",
+        identity_columns!(),
+        " FROM auth_identities
+         WHERE user_id = $1 AND provider = $2"
+    ))
+    .bind(user_id)
+    .bind(provider.as_str())
+    .fetch_optional(&mut *conn)
+    .await?;
+
+    row.as_ref().map(map_identity).transpose()
+}
+
+pub async fn lock_user(conn: &mut Conn, user_id: Uuid) -> sqlx::Result<bool> {
+    Ok(sqlx::query("SELECT id FROM users WHERE id = $1 FOR UPDATE")
+        .bind(user_id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .is_some())
+}
+
+pub async fn update_password_hash(
+    conn: &mut Conn,
+    user_id: Uuid,
+    identity_id: Uuid,
+    password_hash: &str,
+) -> sqlx::Result<bool> {
+    let result = sqlx::query(
+        "UPDATE auth_identities SET password_hash = $3
+         WHERE id = $1 AND user_id = $2 AND provider = 'password'",
+    )
+    .bind(identity_id)
+    .bind(user_id)
+    .bind(password_hash)
+    .execute(&mut *conn)
+    .await?;
+
+    Ok(result.rows_affected() == 1)
+}
+
 pub async fn find_identity_by_subject(
     conn: &mut Conn,
     provider: IdentityProvider,
@@ -444,12 +531,17 @@ pub async fn touch_identity(conn: &mut Conn, id: Uuid) -> sqlx::Result<()> {
     Ok(())
 }
 
-pub async fn mark_identity_email_verified(conn: &mut Conn, id: Uuid) -> sqlx::Result<()> {
+pub async fn mark_user_identities_email_verified(
+    conn: &mut Conn,
+    user_id: Uuid,
+    email: &str,
+) -> sqlx::Result<()> {
     sqlx::query(
         "UPDATE auth_identities SET email_verified_at = COALESCE(email_verified_at, now())
-         WHERE id = $1",
+         WHERE user_id = $1 AND email = lower($2)",
     )
-    .bind(id)
+    .bind(user_id)
+    .bind(email)
     .execute(&mut *conn)
     .await?;
 

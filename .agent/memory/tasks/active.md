@@ -124,6 +124,36 @@ inspection complete.
   two anonymous `/auth/refresh` 401s; Next runtime diagnostics were otherwise
   clear.
 
+## Follow-up — profile, password, and participation UX (2026-12-03)
+
+Status: implemented and verified on `feat/profile-ux-password-participation`.
+The user authorized a local merge into `dev`; no remote push was made.
+
+- Updated the public `/u/{username}` profile for mobile, with GitHub and X brand
+  marks, and added a same-page profile editor. Settings now includes password
+  setup and change flows; adding requires a verified email, and changing
+  requires the current password.
+- Migration 0016 permits a verified email to have both Google and password
+  identities. Password login, reset, and account identity removal now serialize
+  through the user row so password changes cannot race session issuance and
+  concurrent removals cannot remove every sign-in method.
+- Participation review has Pending, Approved, and Rejected tabs, contributor
+  profile links and avatars, re-request after rejection, and approval of
+  rejected requests. The Stryde live-update fingerprint includes participation
+  changes. Approval now checks the Stryde is open and has remaining capacity
+  while holding its row lock.
+- A read-only review found the login/reset race, last-method removal race, and
+  approval-after-close/full cases. The fixes add regression coverage for
+  concurrent identity removal, paused/full approval, and old/new password
+  login behavior.
+- Applied pending migrations 0015 and 0016 to the configured development
+  database. API verification passed: formatting, 360 unit tests, 22 integration
+  tests, and clippy. Web formatting, lint, typecheck, and production build
+  passed.
+- A mocked profile was visually checked at 390px with no horizontal overflow.
+  An authenticated browser session was unavailable for verifying the Settings
+  password form.
+
 ## Follow-up — payout recovery and migration safety (2026-12-02)
 
 - Diagnosed the reported payout failure: migration 0010's `escrow_slots_paid_complete`

@@ -353,6 +353,15 @@ async fn fingerprint(db: &crate::platform::db::Db, stryde_id: Uuid) -> sqlx::Res
                 FROM background_jobs j
                 JOIN submissions b ON j.payload ->> 'submission_id' = b.id::text
                WHERE j.kind = 'escrow.payout' AND b.stryde_id = s.id),
+             (SELECT md5(concat_ws('|',
+                 count(*),
+                 count(*) FILTER (WHERE p.status = 'pending'),
+                 count(*) FILTER (WHERE p.status = 'approved'),
+                 count(*) FILTER (WHERE p.status = 'rejected'),
+                 COALESCE(max(p.created_at), 'epoch')::text,
+                 COALESCE(max(p.decided_at), 'epoch')::text
+             ))
+                FROM participation_requests p WHERE p.stryde_id = s.id),
              (SELECT COALESCE(sum(t.paid_slots), 0) FROM escrow_tasks t WHERE t.stryde_id = s.id)
          )
          FROM strydes s WHERE s.id = $1",
