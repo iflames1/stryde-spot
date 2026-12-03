@@ -62,12 +62,16 @@ delivered can still be decided.
 
 `paySlot` reverts for an already-paid place, so two reviewers racing cannot pay
 twice; the database has the same rule with a unique `(task, slot)` index.
+The payout address must also differ from the address that funded the Stryde.
+The API uses the contributor's preferred linked wallet when it is eligible, or
+another linked wallet otherwise. If no eligible wallet exists, the contributor
+must link another wallet before the payout can proceed.
 
 ## Evidence
 
-`paySlot` anchors `keccak256("stryde-escrow-evidence:v2|stryde|submission|revision|sha256(evidence)")`.
-The API recomputes it from the approved revision and refuses a transaction that
-names a different hash, so an approval cannot be moved to a different revision.
+`paySlot` anchors `keccak256("stryde-escrow-evidence:v3|stryde|submission|sha256(evidence)")`.
+The API recomputes it from the approved submission and refuses a transaction
+that names a different hash, so an approval cannot be moved to different work.
 
 ## Refunds and cancellation
 
@@ -81,7 +85,9 @@ Every confirmation takes a transaction hash. Repeating the same hash returns the
 same view; a different one for the same step is a conflict. `POST
 /strydes/{id}/escrow/reconcile` replays the task's logs and repairs a
 confirmation whose response was lost, including an automatic payout whose
-receipt arrived after the worker gave up.
+receipt arrived after the worker gave up. An automatic payout retry can redirect
+a reserved slot to an eligible wallet only before its transaction is signed or
+broadcast; once a transaction is prepared, the recipient is immutable.
 
 ## Endpoints
 
@@ -101,7 +107,7 @@ receipt arrived after the worker gave up.
 
 | Attack | Refused by |
 | :--- | :--- |
-| Pay a submission nobody approved | `paySlot` requires the funder or an opted-in operator; the API checks the approved revision |
+| Pay a submission nobody approved | `paySlot` requires the funder or an opted-in operator; the API checks the approved submission |
 | Redirect a payment | Settlement names the contributor address and evidence hash; the API compares both |
 | Double payment of one place | Contract refuses a paid slot; unique `(task, slot)` in the database |
 | Pay beyond capacity | Contract refuses `slotIndex >= slots`; the API checks free places |

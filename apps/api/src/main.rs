@@ -138,7 +138,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     // with one command. In production they are an explicit step, because several
     // instances start at once and a schema change deserves its own moment.
     if !config.environment.is_production() {
-        db::migrate(&database)
+        db::migrate(&database, config.environment)
             .await
             .context("applying migrations")?;
     }
@@ -160,7 +160,9 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         Arc::new(SystemClock),
     );
 
-    let state = bootstrap::assemble(Dependencies {
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+
+    let mut state = bootstrap::assemble(Dependencies {
         config: config.clone(),
         db: database,
         cache,
@@ -169,6 +171,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         events: Arc::new(events::EventBus::empty()),
         jobs: Arc::new(workers::build_registry(email_sender, verification, None)),
     });
+    state.shutdown = Some(shutdown_rx.clone());
 
     let app = router::build(state);
     let address = config.api.socket_addr();
@@ -185,8 +188,6 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         "api listening"
     );
 
-    let (shutdown_tx, mut shutdown_rx) = tokio::sync::watch::channel(false);
-
     tokio::spawn(async move {
         if let Err(error) = shutdown_signal().await {
             tracing::error!(error = ?error, "failed to listen for a shutdown signal");
@@ -194,17 +195,27 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         let _ = shutdown_tx.send(true);
     });
 
-    axum::serve(
+    let mut graceful_shutdown = shutdown_rx.clone();
+    let server = axum::serve(
         listener,
         app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
     .with_graceful_shutdown(async move {
-        // `changed()` resolves on the first send; an error means the sender was
-        // dropped, which also means stop.
-        let _ = shutdown_rx.changed().await;
-    })
-    .await
-    .context("serving")?;
+        let _ = graceful_shutdown.wait_for(|shutdown| *shutdown).await;
+    });
+    let server = std::future::IntoFuture::into_future(server);
+    tokio::pin!(server);
+
+    let mut shutdown_observer = shutdown_rx.clone();
+    tokio::select! {
+        result = &mut server => result.context("serving")?,
+        _ = shutdown_observer.wait_for(|shutdown| *shutdown) => {
+            match tokio::time::timeout(std::time::Duration::from_secs(10), &mut server).await {
+                Ok(result) => result.context("serving")?,
+                Err(_) => tracing::warn!("api shutdown timed out while draining active connections"),
+            }
+        }
+    }
 
     tracing::info!("api stopped");
     Ok(())
@@ -279,7 +290,7 @@ async fn migrate(config: Config) -> anyhow::Result<()> {
         .await
         .context("connecting to the database")?;
 
-    db::migrate(&database)
+    db::migrate(&database, config.environment)
         .await
         .context("applying migrations")?;
 

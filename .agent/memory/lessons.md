@@ -64,3 +64,36 @@
   `PRIVATE_KEY_EVM` as a string and `vm.parseUint` it after prefixing.
 - The seeded demo Strydes are drafts with prepared escrow; fund one to demo the
   real flow.
+
+## Submission safeguards (2026-12-02)
+
+- `0011_single_submission.sql` drops revision history and adds the unique
+  `(stryde_id, contributor_user_id)` constraint. Rejection is final; keep the
+  service error and database invariant aligned.
+- Completion closure belongs in the Stryde completion transaction. Use an
+  unbounded completion-specific query rather than the paginated review queue,
+  so no contributor remains pending after the decision window closes.
+- GitHub OAuth currently requests `read:user` and `public_repo`; public
+  repository checks are supported. Do not claim `repo` is requested for private
+  work unless the requirement model gains an explicit private-repository path.
+- Verification holds a submission row lock while it writes check results.
+  Background delivery skips the stable `submission_closed` error instead of
+  retrying a job whose target was already decided.
+- `viewer.has_live_submission` means only submitted/verified; `viewer.is_contributor`
+  means the viewer has ever submitted on this Stryde. With final submissions,
+  gate the submit action on the latter, or a decided submission makes the UI
+  offer an action the API must reject.
+- A reserved payout slot may need a transaction hash before it is paid; its
+  database constraint must allow that pending state. Persist the signed payload
+  and its hash before RPC broadcast so a retry cannot sign a duplicate payment.
+  Coordinate operator nonce reservations across worker instances in the database;
+  transaction-scoped advisory locks plus a durable next-nonce counter avoid
+  assigning the same chain nonce to different payouts.
+- The escrow contract forbids paying the funder address back to itself. Select
+  another linked contributor wallet before approval; an existing slot can only
+  be redirected while it has no signed transaction or hash.
+- GitHub repository endpoints use 403 for more than private-repository access.
+  Treat only known rate limits as retryable rate limits; keep ambiguous 403s
+  inconclusive instead of telling users their repository is private. GitHub
+  signals secondary rate limits through `Retry-After` or the response message,
+  even when the primary rate-limit quota remains.

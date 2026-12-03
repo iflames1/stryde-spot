@@ -39,9 +39,9 @@ workflow — post, deliver, review — with the reward made real:
   as payment. It verifies the receipt, the contract event, the sender, the actor,
   the amount and `getTask` before writing a row.
 - **Evidence is a commitment, not a description.** The contributor signs a hash
-  derived from the exact submission revision and its evidence. Settlement names
-  that hash, so the payment cannot be redirected — not by a later revision, and
-  not by a re-anchor signed after approval.
+  derived from the exact submission and its evidence. Settlement names that hash,
+  so the payment cannot be redirected — not by newer work, and not by a re-anchor
+  signed after approval.
 - **The funder cannot take the money back after delivery.** A refund returns every
   unpaid place and is refused once one has been paid; the API also refuses
   cancellation while a submission awaits a decision.

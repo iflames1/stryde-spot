@@ -67,7 +67,7 @@ export function StrydeDetail({ reference }: { reference: string }) {
     const canSubmit =
         stryde.status === "open" &&
         stryde.slots_remaining > 0 &&
-        !stryde.viewer.has_live_submission
+        !stryde.viewer.is_contributor
 
     return (
         <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start">

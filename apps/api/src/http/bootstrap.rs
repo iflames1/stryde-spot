@@ -141,7 +141,11 @@ pub fn assemble(deps: Dependencies) -> AppState {
             .with_escrow(config.escrow.enabled()),
     );
     let submissions = Arc::new(
-        crate::modules::submissions::service::SubmissionService::new(db.clone(), clock.clone()),
+        crate::modules::submissions::service::SubmissionService::new(
+            db.clone(),
+            clock.clone(),
+            config.connections.clone(),
+        ),
     );
 
     // The credential key is passed by value rather than read from config inside

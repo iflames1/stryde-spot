@@ -47,6 +47,8 @@ pub struct AppState {
     pub email: Arc<dyn EmailSender>,
     pub events: Arc<EventBus>,
     pub jobs: Arc<JobRegistry>,
+    /// Set by the serving process so long-lived streams end during shutdown.
+    pub shutdown: Option<tokio::sync::watch::Receiver<bool>>,
 
     pub tokens: Arc<TokenIssuer>,
     pub auth: Arc<AuthService>,
@@ -81,6 +83,7 @@ impl AppState {
             email,
             events,
             jobs,
+            shutdown: None,
             tokens: services.tokens,
             auth: services.auth,
             users: services.users,

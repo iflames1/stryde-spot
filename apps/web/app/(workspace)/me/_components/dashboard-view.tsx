@@ -85,8 +85,7 @@ export function DashboardView() {
                                 </span>
                             </div>
                             <p className="mt-1 text-xs text-muted-foreground">
-                                {item.organization_name} · Revision{" "}
-                                {item.revision} ·{" "}
+                                {item.organization_name} ·{" "}
                                 {submissionStatusLabel(item.status)} ·{" "}
                                 {relativeTime(item.created_at)}
                             </p>
@@ -115,7 +114,7 @@ export function DashboardView() {
                                     {item.title}
                                 </p>
                                 <span className="text-xs text-muted-foreground">
-                                    Revision {item.revision}
+                                    {relativeTime(item.submitted_at)}
                                 </span>
                             </div>
                             <p className="mt-1 text-xs text-muted-foreground">

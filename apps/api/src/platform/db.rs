@@ -6,7 +6,10 @@ use std::time::Duration;
 use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 
-use crate::config::DatabaseConfig;
+use crate::config::{DatabaseConfig, Environment};
+
+const DESTRUCTIVE_SUBMISSION_MIGRATION: i64 = 11;
+const DESTRUCTIVE_SUBMISSION_MIGRATION_APPROVAL: &str = "ALLOW_DESTRUCTIVE_SUBMISSION_MIGRATION";
 
 /// The database handle passed to repositories.
 pub type Db = PgPool;
@@ -52,8 +55,52 @@ pub async fn connect(config: &DatabaseConfig) -> anyhow::Result<Db> {
 ///
 /// Migrations are embedded in the binary, so a deploy cannot run a version of
 /// the server without the schema it expects.
-pub async fn migrate(pool: &Db) -> anyhow::Result<()> {
+pub async fn migrate(pool: &Db, environment: Environment) -> anyhow::Result<()> {
+    if environment.is_production() {
+        let migration_table_exists: bool =
+            sqlx::query_scalar("SELECT to_regclass('_sqlx_migrations') IS NOT NULL")
+                .fetch_one(pool)
+                .await?;
+
+        let submission_migration_applied = if migration_table_exists {
+            sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (
+                    SELECT 1 FROM _sqlx_migrations
+                    WHERE version = $1 AND success
+                )",
+            )
+            .bind(DESTRUCTIVE_SUBMISSION_MIGRATION)
+            .fetch_one(pool)
+            .await?
+        } else {
+            false
+        };
+
+        let explicitly_approved = std::env::var(DESTRUCTIVE_SUBMISSION_MIGRATION_APPROVAL)
+            .is_ok_and(|value| value.eq_ignore_ascii_case("true"));
+
+        ensure_destructive_migration_approval(
+            environment,
+            submission_migration_applied,
+            explicitly_approved,
+        )?;
+    }
+
     sqlx::migrate!("./migrations").run(pool).await?;
+    Ok(())
+}
+
+fn ensure_destructive_migration_approval(
+    environment: Environment,
+    migration_applied: bool,
+    explicitly_approved: bool,
+) -> anyhow::Result<()> {
+    if environment.is_production() && !migration_applied && !explicitly_approved {
+        anyhow::bail!(
+            "migration 0011 deletes existing Stryde submission history; set {DESTRUCTIVE_SUBMISSION_MIGRATION_APPROVAL}=true only after explicitly approving that data loss"
+        );
+    }
+
     Ok(())
 }
 
@@ -77,4 +124,25 @@ pub async fn connect_from_env() -> anyhow::Result<Db> {
         .await?;
 
     Ok(pool)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn destructive_submission_migration_requires_explicit_production_approval() {
+        assert!(
+            ensure_destructive_migration_approval(Environment::Production, false, false).is_err()
+        );
+        assert!(
+            ensure_destructive_migration_approval(Environment::Production, false, true).is_ok()
+        );
+        assert!(
+            ensure_destructive_migration_approval(Environment::Development, false, false).is_ok()
+        );
+        assert!(
+            ensure_destructive_migration_approval(Environment::Production, true, false).is_ok()
+        );
+    }
 }

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react"
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { ArrowLeft, Check, Plus, X } from "lucide-react"
 import {
+    ApiError,
     verification,
     type ConditionOption,
     type PreviewedCondition,
@@ -29,6 +30,7 @@ import {
     SelectValue,
 } from "@/components/ui/select"
 import { cn } from "@/lib/utils"
+import { useAuthToken } from "@/stores/auth-store"
 import {
     useStrydeActions,
     useStrydeField,
@@ -351,6 +353,12 @@ function ConditionDialog({
     onSave: (condition: DraftCondition) => void
 }) {
     const [working, setWorking] = useState<DraftCondition>(draft)
+    const token = useAuthToken()
+    const [repositoryCheck, setRepositoryCheck] = useState<{
+        repository: string
+        status: "checking" | "public" | "error"
+        message?: string
+    } | null>(null)
     // Re-opening a condition that already has a provider would start here
     // anyway, and changing the source throws the configured detail away, so
     // beginning at the detail is the honest place to begin.
@@ -367,6 +375,41 @@ function ConditionDialog({
     })).filter((entry) => entry.example !== undefined)
 
     const { previewed, current } = useConditionPreview(working)
+    const repository =
+        typeof working.params.repository === "string"
+            ? working.params.repository.trim()
+            : ""
+    const needsPublicRepository =
+        working.provider === "github" &&
+        (option?.fields.some((field) => field.name === "repository") ?? false)
+    const currentRepositoryCheck =
+        repositoryCheck?.repository === repository ? repositoryCheck : null
+
+    async function checkRepository() {
+        if (!token) {
+            setRepositoryCheck({
+                repository,
+                status: "error",
+                message: "Sign in before checking repository visibility.",
+            })
+            return
+        }
+
+        setRepositoryCheck({ repository, status: "checking" })
+        try {
+            await verification.checkGithubRepository(repository, token)
+            setRepositoryCheck({ repository, status: "public" })
+        } catch (error) {
+            setRepositoryCheck({
+                repository,
+                status: "error",
+                message:
+                    error instanceof ApiError
+                        ? error.message
+                        : "GitHub could not check this repository. Try again shortly.",
+            })
+        }
+    }
 
     const incomplete = (option?.fields ?? []).filter(
         (field) => field.required && !isFilled(working.params[field.name])
@@ -376,7 +419,10 @@ function ConditionDialog({
     // condition could be listed with no sentence, and the creator would have no
     // way to tell a value the API rejected from one it accepted.
     const ready =
-        incomplete.length === 0 && current && previewed?.valid === true
+        incomplete.length === 0 &&
+        current &&
+        previewed?.valid === true &&
+        (!needsPublicRepository || currentRepositoryCheck?.status === "public")
 
     function chooseSource(chosen: string) {
         const first = catalog.find((candidate) => candidate.group === chosen)
@@ -496,6 +542,16 @@ function ConditionDialog({
                                                     [field.name]: value,
                                                 },
                                             })
+                                        }
+                                        repositoryCheck={
+                                            field.name === "repository"
+                                                ? currentRepositoryCheck
+                                                : undefined
+                                        }
+                                        onCheckRepository={
+                                            field.name === "repository"
+                                                ? () => void checkRepository()
+                                                : undefined
                                         }
                                     />
                                 ))}
@@ -640,10 +696,18 @@ function FieldControl({
     field,
     value,
     onChange,
+    repositoryCheck,
+    onCheckRepository,
 }: {
     field: ConditionOption["fields"][number]
     value: unknown
     onChange: (value: unknown) => void
+    repositoryCheck?: {
+        repository: string
+        status: "checking" | "public" | "error"
+        message?: string
+    } | null
+    onCheckRepository?: () => void
 }) {
     const id = `condition-field-${field.name}`
 
@@ -688,21 +752,49 @@ function FieldControl({
                 ) : null}
             </Label>
 
-            <Input
-                id={id}
-                value={valueToText(value)}
-                inputMode={field.kind === "hours" ? "numeric" : "text"}
-                placeholder={placeholderFor(field)}
-                onChange={(event) =>
-                    onChange(
-                        field.kind === "hours"
-                            ? numberOrText(event.target.value)
-                            : event.target.value
-                    )
-                }
-            />
+            <div className="flex min-w-0 items-center gap-2">
+                <Input
+                    id={id}
+                    className="min-w-0 flex-1"
+                    value={valueToText(value)}
+                    inputMode={field.kind === "hours" ? "numeric" : "text"}
+                    placeholder={placeholderFor(field)}
+                    onChange={(event) =>
+                        onChange(
+                            field.kind === "hours"
+                                ? numberOrText(event.target.value)
+                                : event.target.value
+                        )
+                    }
+                />
+                {onCheckRepository ? (
+                    <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={
+                            repositoryCheck?.status === "checking" ||
+                            valueToText(value).trim() === ""
+                        }
+                        onClick={onCheckRepository}
+                    >
+                        {repositoryCheck?.status === "checking"
+                            ? "Checking…"
+                            : "Check"}
+                    </Button>
+                ) : null}
+            </div>
 
             <p className="text-xs text-muted-foreground">{field.help}</p>
+            {repositoryCheck?.status === "public" ? (
+                <p className="text-xs text-tone-good" role="status">
+                    Public repository confirmed.
+                </p>
+            ) : repositoryCheck?.status === "error" ? (
+                <p className="text-xs text-destructive" role="alert">
+                    {repositoryCheck.message}
+                </p>
+            ) : null}
         </div>
     )
 }

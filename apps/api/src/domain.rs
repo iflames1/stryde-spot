@@ -344,10 +344,8 @@ text_enum! {
         Verified => "verified",
         /// Accepted and paid. A place is allocated.
         Approved => "approved",
-        /// Not accepted. The contributor may try again while places remain.
+        /// Not accepted. A contributor submits once, so this is final.
         Rejected => "rejected",
-        /// Replaced by a later revision.
-        Superseded => "superseded",
     }
 }
 
@@ -378,7 +376,7 @@ impl ReviewDecision {
     /// Whether the decision requires the reviewer to explain themselves.
     ///
     /// Mirrors the `reviews_negative_decision_explains` constraint: a rejection
-    /// has to be actionable, so the next attempt can be right.
+    /// must explain the decision to the contributor.
     pub fn requires_comment(&self) -> bool {
         matches!(self, ReviewDecision::Rejected)
     }
@@ -766,13 +764,7 @@ mod tests {
             "verification_token_purpose" => {
                 &["email_verification", "password_reset", "email_change"]
             }
-            "submission_status" => &[
-                "submitted",
-                "verified",
-                "approved",
-                "rejected",
-                "superseded",
-            ],
+            "submission_status" => &["submitted", "verified", "approved", "rejected"],
             "review_decision" => &["approved", "rejected"],
             "evidence_kind" => &[
                 "text",
@@ -1048,7 +1040,6 @@ mod tests {
         assert!(SubmissionStatus::Verified.awaits_decision());
         assert!(!SubmissionStatus::Approved.awaits_decision());
         assert!(!SubmissionStatus::Rejected.awaits_decision());
-        assert!(!SubmissionStatus::Superseded.awaits_decision());
     }
 
     /// The default audience matters because the cost of getting it wrong is

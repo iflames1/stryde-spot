@@ -15,8 +15,8 @@ submission delivered
       → manual:    a person decides
   → record a verification run per condition (result, reason, attempt)
   → evaluate the policy (all / any)
-  → the revision's report: requirements_met | requirements_unmet |
-                            manual_review | pending | not_run
+  → the submission's report: requirements_met | requirements_unmet |
+                              manual_review | pending | not_run
 ```
 
 A submission does not wait for checks to be a submission. Delivery happens,
@@ -62,7 +62,7 @@ on one deployment and invalid on another.
 
 | Provider | Conditions | Notes |
 | :--- | :--- | :--- |
-| `github` | `pr_merged`, `pr_opened`, `issue_opened`, `pr_reviewed` | Reads the contributor's connected GitHub account; private repositories need the matching scope |
+| `github` | `pr_merged`, `pr_opened`, `issue_opened`, `pr_reviewed` | Reads the contributor's connected GitHub account; current checks support public repositories |
 | `x` | `post_created`, `account_interaction`, `mentions_account` | Reads the contributor's connected X account |
 | `human` | `manual_approval` | A person decides; a place to describe what to submit |
 | `chain` | on-chain state | Reserved: the enum exists, the catalog offers no condition yet |
@@ -94,8 +94,8 @@ A submission carries:
 - `evidence[]`: `{ kind, uri?, label?, payload?, requirement_id? }`.
 
 Evidence kinds: `url`, `text`, `github_pr`, `onchain_tx`, `file`,
-`api_response`. The evidence hash used by escrow is derived from the revision and
-its evidence, so it commits to both.
+`api_response`. The evidence hash used by escrow is derived from the submission
+and its evidence, so it commits to both.
 
 ## Re-running a check
 
@@ -105,6 +105,6 @@ twice and the first answer was different" is information a reviewer needs.
 
 ## Reading a report
 
-`GET /api/v1/strydes/{id}/submissions` returns, per revision, the conditions, the
-result of each, and the reason. The UI shows the failing condition's reason
+`GET /api/v1/strydes/{id}/submissions` returns, per submission, the conditions,
+the result of each, and the reason. The UI shows the failing condition's reason
 verbatim — a contributor who has to guess what failed cannot fix it.

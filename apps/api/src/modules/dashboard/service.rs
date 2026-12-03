@@ -60,7 +60,6 @@ impl DashboardService {
                     .map(|row| {
                         Ok(DashboardSubmission {
                             id: row.submission_id,
-                            revision: row.revision,
                             stryde_id: row.stryde_id,
                             stryde_path: row.stryde_path,
                             title: row.title,
@@ -82,7 +81,6 @@ impl DashboardService {
                     .into_iter()
                     .map(|row| DashboardReview {
                         submission_id: row.submission_id,
-                        revision: row.revision,
                         stryde_id: row.stryde_id,
                         stryde_path: row.stryde_path,
                         title: row.title,
@@ -188,7 +186,6 @@ pub struct SubmissionsSummary {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct DashboardSubmission {
     pub id: Uuid,
-    pub revision: i32,
     pub stryde_id: Uuid,
     pub stryde_path: String,
     pub title: String,
@@ -209,7 +206,6 @@ pub struct ReviewsSummary {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct DashboardReview {
     pub submission_id: Uuid,
-    pub revision: i32,
     pub stryde_id: Uuid,
     pub stryde_path: String,
     pub title: String,

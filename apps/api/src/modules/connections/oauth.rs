@@ -41,9 +41,9 @@ pub struct ProviderSpec {
     pub credentials_in_body: bool,
 }
 
-/// GitHub. `read:user` identifies the account; `public_repo` covers the public
-/// repository checks. Private repositories need `repo`, which is requested only
-/// when a Stryde actually requires one, because it is a much wider grant.
+/// GitHub. `read:user` identifies the account; `public_repo` covers the
+/// repository checks currently offered by the requirement catalog. Private
+/// repositories are not supported by those checks.
 pub const GITHUB: ProviderSpec = ProviderSpec {
     provider: ConnectionProvider::Github,
     authorization_endpoint: "https://github.com/login/oauth/authorize",

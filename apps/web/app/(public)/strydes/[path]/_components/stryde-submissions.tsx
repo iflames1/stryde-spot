@@ -44,6 +44,7 @@ import {
     formatDate,
     relativeTime,
     reviewDecisionLabel,
+    reviewerLabel,
 } from "@/lib/format"
 
 /**
@@ -72,10 +73,10 @@ export function StrydeSubmissions({
         enabled: Boolean(token),
     })
 
-    const revisions = data?.data ?? []
+    const deliveries = data?.data ?? []
     // Read from the refreshed list rather than copied into state, so a decision
     // made in the dialog is what the dialog then shows.
-    const opened = revisions.find((item) => item.id === openId) ?? null
+    const opened = deliveries.find((item) => item.id === openId) ?? null
 
     function show(submission: SubmissionView, startRejecting = false) {
         setRejecting(startRejecting)
@@ -91,7 +92,7 @@ export function StrydeSubmissions({
                         : "Submitted work"}
                 </h2>
 
-                {onSubmitWork && !stryde.viewer.has_live_submission ? (
+                {onSubmitWork && !stryde.viewer.is_contributor ? (
                     <Button size="sm" variant="outline" onClick={onSubmitWork}>
                         Submit work
                     </Button>
@@ -110,7 +111,7 @@ export function StrydeSubmissions({
                 <ErrorState error={error} onRetry={() => void refetch()} />
             ) : null}
 
-            {!isPending && !error && revisions.length === 0 ? (
+            {!isPending && !error && deliveries.length === 0 ? (
                 <EmptyState
                     title="Nothing delivered yet"
                     description={
@@ -122,7 +123,7 @@ export function StrydeSubmissions({
             ) : null}
 
             <div className="grid gap-3">
-                {revisions.map((submission) => (
+                {deliveries.map((submission) => (
                     <SubmissionCard
                         key={submission.id}
                         stryde={stryde}
@@ -147,20 +148,31 @@ export function StrydeSubmissions({
                         <>
                             <DialogHeader>
                                 <DialogTitle className="flex flex-wrap items-center gap-2 pr-8">
-                                    Revision {opened.revision}
+                                    {opened.contributor_handle
+                                        ? `@${opened.contributor_handle}`
+                                        : "Your submission"}
                                     <SubmissionStatusBadge
                                         status={opened.status}
+                                        verification={
+                                            opened.verification?.status
+                                        }
                                     />
                                 </DialogTitle>
                                 <DialogDescription>
-                                    {opened.contributor_handle
-                                        ? `@${opened.contributor_handle} · `
-                                        : ""}
-                                    {relativeTime(opened.created_at)}
+                                    Submitted {relativeTime(opened.created_at)}
                                 </DialogDescription>
                             </DialogHeader>
 
                             <SubmissionDetail submission={opened} />
+
+                            {opened.actions.can_request_payout ||
+                            opened.payout_status ? (
+                                <PayoutRecoveryAction
+                                    strydeId={stryde.id}
+                                    submission={opened}
+                                    onDone={() => void refetch()}
+                                />
+                            ) : null}
 
                             {opened.actions.can_review &&
                             stryde.status !== "cancelled" ? (
@@ -211,14 +223,16 @@ function SubmissionCard({
             <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="text-sm font-medium">
-                        Revision {submission.revision}
+                        {submission.contributor_handle
+                            ? `@${submission.contributor_handle}`
+                            : "Your submission"}
                     </span>
-                    <SubmissionStatusBadge status={submission.status} />
+                    <SubmissionStatusBadge
+                        status={submission.status}
+                        verification={submission.verification?.status}
+                    />
 
                     <span className="text-xs text-muted-foreground">
-                        {submission.contributor_handle ? (
-                            <>@{submission.contributor_handle} · </>
-                        ) : null}
                         <time dateTime={submission.created_at}>
                             {relativeTime(submission.created_at)}
                         </time>
@@ -255,6 +269,73 @@ function SubmissionCard({
                 </Button>
             </div>
         </article>
+    )
+}
+
+function PayoutRecoveryAction({
+    strydeId,
+    submission,
+    onDone,
+}: {
+    strydeId: string
+    submission: SubmissionView
+    onDone: () => void
+}) {
+    const token = useAuthToken()
+    const queryClient = useQueryClient()
+
+    const request = useMutation({
+        mutationFn: () => submissions.requestPayout(submission.id, token ?? ""),
+        onSuccess: async () => {
+            toast.success("Payout requested. We’ll keep trying automatically.")
+            await queryClient.invalidateQueries({
+                queryKey: ["submissions", strydeId],
+            })
+            onDone()
+        },
+        onError: (error) =>
+            toast.error(
+                error instanceof ApiError
+                    ? error.message
+                    : "The payout could not be requested."
+            ),
+    })
+
+    const status = (() => {
+        switch (submission.payout_status) {
+            case "requested":
+                return "Payout requested. The worker will process it shortly."
+            case "processing":
+                return "Payout is being processed."
+            case "failed":
+                return "The last payout attempt failed. You can ask us to try again."
+            case "paid":
+                return "Payout confirmed."
+            default:
+                return null
+        }
+    })()
+
+    return (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-3">
+            <p className="text-sm text-muted-foreground">
+                {status ??
+                    "Your checks passed. Request the automatic payout if it has not arrived."}
+            </p>
+            {submission.actions.can_request_payout ? (
+                <Button
+                    size="sm"
+                    onClick={() => request.mutate()}
+                    disabled={!token || request.isPending}
+                >
+                    {request.isPending
+                        ? "Requesting…"
+                        : submission.payout_status === "failed"
+                          ? "Retry payout"
+                          : "Request payout"}
+                </Button>
+            ) : null}
+        </div>
     )
 }
 
@@ -329,15 +410,14 @@ function SubmissionDetail({ submission }: { submission: SubmissionView }) {
                 <div className="rounded-md bg-muted/50 p-3">
                     <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                         <span className="font-medium text-foreground">
-                            {reviewDecisionLabel(submission.review.decision)}
+                            {submission.review.reviewer_kind === "stryde_bot"
+                                ? "Closed by Stryde Bot"
+                                : reviewDecisionLabel(
+                                      submission.review.decision
+                                  )}
                         </span>
-                        {submission.review.reviewer_display_name ||
-                        submission.review.reviewer_handle ? (
-                            <span>
-                                by{" "}
-                                {submission.review.reviewer_display_name ??
-                                    `@${submission.review.reviewer_handle}`}
-                            </span>
+                        {submission.review.reviewer_kind === "person" ? (
+                            <span>by {reviewerLabel(submission.review)}</span>
                         ) : null}
                         <time dateTime={submission.review.created_at}>
                             {formatDate(submission.review.created_at)}
@@ -460,7 +540,7 @@ function ReviewActions({
         mutationFn: () =>
             submissions.reject(submission.id, comment.trim(), token ?? ""),
         onSuccess: async () => {
-            toast.success("Rejected. The contributor can try again.")
+            toast.success("Rejected. Each contributor can submit once.")
             setComment("")
             setRejecting(false)
             await refresh()
@@ -499,7 +579,7 @@ function ReviewActions({
             {rejecting ? (
                 <div className="mt-3 space-y-2">
                     <Label htmlFor={`comment-${submission.id}`}>
-                        What has to change{" "}
+                        Reason for rejection{" "}
                         <span className="font-normal text-muted-foreground">
                             (required, shown to the contributor)
                         </span>
@@ -509,7 +589,7 @@ function ReviewActions({
                         value={comment}
                         onChange={(event) => setComment(event.target.value)}
                         rows={3}
-                        placeholder="Be specific enough that the next attempt can be right"
+                        placeholder="Explain why this submission was not accepted."
                     />
                     <div className="flex items-center gap-2">
                         <Button

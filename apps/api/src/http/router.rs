@@ -162,6 +162,10 @@ fn stryde_routes() -> Router<AppState> {
             post(submissions::reject),
         )
         .route(
+            "/submissions/{submission_id}/payout",
+            post(submissions::request_payout),
+        )
+        .route(
             "/submissions/{submission_id}/verify",
             post(crate::modules::verification::http::reverify),
         )
@@ -172,6 +176,10 @@ fn stryde_routes() -> Router<AppState> {
         .route(
             "/verification/preview",
             post(crate::modules::verification::http::preview),
+        )
+        .route(
+            "/verification/github-repository",
+            post(crate::modules::verification::http::check_github_repository),
         )
         .route(
             "/me/dashboard",
@@ -403,6 +411,7 @@ async fn list_chains() -> impl IntoResponse {
         crate::modules::submissions::http::list,
         crate::modules::submissions::http::approve,
         crate::modules::submissions::http::reject,
+        crate::modules::submissions::http::request_payout,
         crate::modules::verification::http::conditions,
         crate::modules::verification::http::preview,
         crate::modules::verification::http::reverify,

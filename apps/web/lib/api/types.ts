@@ -120,7 +120,7 @@ export type RequirementView = {
     id: string
     provider: VerificationProvider
     method: string
-    params: unknown
+    params: Record<string, unknown>
     is_required: boolean
     mode: RequirementMode
     /** What the contributor has to do, in one sentence. Written by the same
@@ -134,6 +134,8 @@ export type RequirementView = {
     connection_required: ConnectionProvider | null
     /** The permissions a check needs, in plain language. */
     required_access: string[]
+    /** The permission identifiers to request when connecting. */
+    required_scopes: string[]
 }
 
 export type ActivityEntry = {
@@ -268,7 +270,7 @@ export type ProblemDetails = {
 // ─── Delivery and review ──────────────────────────────────────────────────────
 
 export type SubmissionStatus =
-    "submitted" | "verified" | "approved" | "rejected" | "superseded"
+    "submitted" | "verified" | "approved" | "rejected"
 
 export type ReviewDecision = "approved" | "rejected"
 
@@ -292,6 +294,8 @@ export type EvidenceView = {
     created_at: string
 }
 
+export type ReviewerKind = "person" | "stryde_bot"
+
 export type ReviewView = {
     id: string
     decision: ReviewDecision
@@ -299,14 +303,17 @@ export type ReviewView = {
     reviewer_user_id: string | null
     reviewer_handle: string | null
     reviewer_display_name: string | null
+    /** Who decided: an organization member or the platform's Stryde Bot. */
+    reviewer_kind: ReviewerKind
     created_at: string
 }
 
-/** One revision of delivered work. */
+export type PayoutStatus = "requested" | "processing" | "failed" | "paid"
+
+/** One delivery of work. */
 export type SubmissionView = {
     id: string
     stryde_id: string
-    revision: number
     contributor_user_id: string
     contributor_handle: string | null
     summary: string
@@ -317,7 +324,8 @@ export type SubmissionView = {
     evidence: EvidenceView[]
     review: ReviewView | null
     verification: VerificationReport | null
-    actions: { can_review: boolean }
+    payout_status: PayoutStatus | null
+    actions: { can_review: boolean; can_request_payout: boolean }
 }
 
 export type SubmissionPage = {
@@ -392,7 +400,7 @@ export type ConditionResult = {
     detail: Record<string, unknown>
 }
 
-/** The verification results for one revision. */
+/** The verification results for one submission. */
 export type VerificationReport = {
     status: SubmissionVerification
     conditions: ConditionResult[]
@@ -548,7 +556,6 @@ export type PayoutInstruction = {
 
 export type DashboardSubmission = {
     id: string
-    revision: number
     stryde_id: string
     stryde_path: string
     title: string
@@ -563,7 +570,6 @@ export type DashboardSubmission = {
 /** A submission waiting on the caller's decision as an administrator. */
 export type DashboardReview = {
     submission_id: string
-    revision: number
     stryde_id: string
     stryde_path: string
     title: string

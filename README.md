@@ -81,8 +81,8 @@ sequenceDiagram
 - **Escrow is authoritative.** Balances and settlement live on-chain. The API
   writes a row only after verifying the receipt, the event and `getTask`.
 - **Evidence is committed, not described.** With delivery, the contributor signs
-  a hash derived from that exact revision and its evidence. Settlement names that
-  hash, so payment cannot be redirected to a revision nobody approved.
+  a hash derived from that exact submission and its evidence. Settlement names
+  that hash, so payment cannot be redirected to work nobody approved.
 - **The funder cannot take the money back after a place is paid**, and the API
   refuses cancellation while a submission is awaiting a decision. A refund
   returns every unpaid place.

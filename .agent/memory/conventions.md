@@ -35,6 +35,10 @@
 - Database constraints mirror service validation.
 - Tests are behaviour-named sentences
   (`a_second_place_is_paid_independently_and_completes_the_stryde_at_the_last`).
+- One contributor submission per Stryde is final. Do not reintroduce revisions
+  or allow a new submission after rejection without an explicit product change.
+- System closure reviews use the stable `Stryde Bot` agent identity; user-facing
+  UI should distinguish it from a person reviewer.
 
 ## Contracts
 

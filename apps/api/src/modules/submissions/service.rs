@@ -11,7 +11,10 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::authz::{Action, Actor, AuthzContext};
-use crate::domain::{ActivityKind, EvidenceKind, ReviewDecision, SubmissionStatus};
+use crate::domain::{
+    ActivityKind, EvidenceKind, ReviewDecision, ReviewMode, SubmissionStatus,
+    SubmissionVerification,
+};
 use crate::error::{AppError, AppResult, codes};
 use crate::modules::activity;
 use crate::modules::organizations;
@@ -19,7 +22,7 @@ use crate::modules::strydes::repo::{self as strydes_repo, StrydeRow};
 use crate::modules::strydes::service::resource_of;
 use crate::modules::submissions::repo::{self, Submission};
 use crate::modules::submissions::{
-    EvidenceView, ReviewView, SubmissionActions, SubmissionPage, SubmissionView,
+    EvidenceView, PayoutStatus, ReviewView, SubmissionActions, SubmissionPage, SubmissionView,
 };
 use crate::modules::verification::repo as verification_repo;
 use crate::modules::wallets::repo as wallets_repo;
@@ -44,18 +47,24 @@ const EVIDENCE_MAX: usize = 20;
 #[derive(Clone)]
 pub struct SubmissionService {
     db: Db,
+    connections: crate::config::ConnectionsConfig,
 }
 
 impl SubmissionService {
-    pub fn new(db: Db, _clock: Arc<dyn Clock>) -> Self {
-        Self { db }
+    pub fn new(
+        db: Db,
+        _clock: Arc<dyn Clock>,
+        connections: crate::config::ConnectionsConfig,
+    ) -> Self {
+        Self { db, connections }
     }
 
     /// Deliver work.
     ///
     /// Preconditions the API enforces before a row is written: the Stryde is
-    /// open, a place remains, the contributor has a payout wallet, and every
-    /// required condition checked against a link has evidence.
+    /// open, a place remains, the contributor has a payout wallet, every account
+    /// the checks need is connected with the right access, and every required
+    /// condition checked against a link has evidence.
     pub async fn submit(
         &self,
         actor: &Actor,
@@ -95,13 +104,13 @@ impl SubmissionService {
             ));
         }
 
-        if repo::find_live(&mut tx, stryde_id, user_id)
+        if repo::find_for_contributor(&mut tx, stryde_id, user_id)
             .await?
             .is_some()
         {
             return Err(AppError::conflict(
                 codes::CONFLICT,
-                "Your last submission is still waiting on a decision.",
+                "You have already submitted work for this Stryde. Each contributor can submit once.",
             ));
         }
 
@@ -114,16 +123,16 @@ impl SubmissionService {
             ));
         }
 
-        assert_evidence_covers_requirements(&mut tx, stryde_id, &evidence).await?;
+        assert_connections_satisfy_requirements(&mut tx, stryde_id, user_id, &self.connections)
+            .await?;
 
-        let revision = repo::next_revision(&mut tx, stryde_id, user_id).await?;
+        assert_evidence_covers_requirements(&mut tx, stryde_id, &evidence).await?;
 
         let submission = repo::insert(
             &mut tx,
             ids::new_id(),
             stryde_id,
             user_id,
-            revision,
             &summary,
             content.as_deref(),
         )
@@ -152,8 +161,8 @@ impl SubmissionService {
             stryde_id,
             ActivityKind::Submitted,
             actor,
-            format!("Submitted revision {revision}"),
-            serde_json::json!({ "submission_id": submission.id, "revision": revision }),
+            "Submitted work".to_string(),
+            serde_json::json!({ "submission_id": submission.id }),
             crate::domain::ActivityVisibility::Participants,
         )
         .await?;
@@ -165,7 +174,6 @@ impl SubmissionService {
             actor,
             serde_json::json!({
                 "stryde_id": stryde_id,
-                "revision": revision,
             }),
         )
         .await?;
@@ -188,7 +196,7 @@ impl SubmissionService {
         Ok(view)
     }
 
-    /// Mark the revision pending and schedule its checks.
+    /// Mark the submission pending and schedule its checks.
     async fn enqueue_verification(
         &self,
         conn: &mut Conn,
@@ -263,6 +271,80 @@ impl SubmissionService {
             .ok_or_else(vanished)
     }
 
+    /// Ask the worker to retry this contributor's automatic payout.
+    pub async fn request_payout(
+        &self,
+        actor: &Actor,
+        submission_id: Uuid,
+    ) -> AppResult<SubmissionView> {
+        let user_id = require_user(actor)?;
+        let mut tx = self.db.begin().await?;
+
+        let submission = repo::find(&mut tx, submission_id)
+            .await?
+            .ok_or_else(|| AppError::not_found("No such submission."))?;
+
+        if submission.contributor_user_id != user_id {
+            return Err(AppError::not_found("No such submission."));
+        }
+
+        let row = strydes_repo::lock_for_update(&mut tx, submission.stryde_id)
+            .await?
+            .ok_or_else(hidden)?;
+
+        if row.stryde.status.is_terminal() {
+            return Err(AppError::unprocessable(
+                codes::ESCROW_STATE_CONFLICT,
+                "This Stryde is already complete or cancelled.",
+            ));
+        }
+
+        if row.stryde.review_mode != ReviewMode::Automatic {
+            return Err(AppError::unprocessable(
+                codes::ESCROW_STATE_CONFLICT,
+                "This Stryde uses manual review; the organization handles payment.",
+            ));
+        }
+
+        if submission.verification_status != SubmissionVerification::RequirementsMet {
+            return Err(AppError::unprocessable(
+                codes::ESCROW_STATE_CONFLICT,
+                "The automatic checks have not all passed yet.",
+            ));
+        }
+
+        if !(submission.status.is_open() || submission.status == SubmissionStatus::Approved) {
+            return Err(AppError::unprocessable(
+                codes::ESCROW_STATE_CONFLICT,
+                "This submission is no longer eligible for payout.",
+            ));
+        }
+
+        let states = repo::payout_states(&mut tx, &[submission_id]).await?;
+        if states.get(&submission_id).map(String::as_str) == Some("paid") {
+            return Err(AppError::conflict(
+                codes::ESCROW_STATE_CONFLICT,
+                "This payout has already been confirmed.",
+            ));
+        }
+
+        crate::platform::jobs::enqueue_or_requeue(
+            &mut tx,
+            crate::platform::jobs::JobDraft::new(
+                crate::platform::jobs::JobKind::EscrowPayout,
+                crate::workers::EscrowPayoutPayload { submission_id },
+            )
+            .idempotent(format!("escrow-payout:{submission_id}")),
+        )
+        .await?;
+
+        tx.commit().await?;
+
+        tracing::info!(%submission_id, %user_id, "contributor requested an automatic payout retry");
+
+        self.view_one(actor, submission_id).await
+    }
+
     /// Every submission the viewer may read.
     ///
     /// An organization reads the review queue; a contributor reads their own
@@ -331,7 +413,7 @@ impl SubmissionService {
         })
     }
 
-    /// Reject a submission. The contributor may try again while places remain.
+    /// Reject a submission. Rejection is final for this contributor on this Stryde.
     pub async fn reject(
         &self,
         actor: &Actor,
@@ -344,7 +426,7 @@ impl SubmissionService {
         if comment.is_none() {
             return Err(AppError::field(
                 "comment",
-                "Say why it was not accepted, so the next attempt can be right.",
+                "Explain why this submission was not accepted.",
             ));
         }
 
@@ -386,7 +468,7 @@ impl SubmissionService {
             ids::new_id(),
             submission.id,
             row.stryde.id,
-            reviewer,
+            repo::Reviewer::User(reviewer),
             ReviewDecision::Rejected,
             comment.as_deref(),
         )
@@ -400,7 +482,6 @@ impl SubmissionService {
             "Declined a submission".to_string(),
             serde_json::json!({
                 "submission_id": submission.id,
-                "revision": submission.revision,
             }),
             crate::domain::ActivityVisibility::Participants,
         )
@@ -462,6 +543,7 @@ impl SubmissionService {
         let handles = repo::contributor_handles(conn, &ids).await?;
 
         let verification = verification_repo::latest_for(conn, &ids).await?;
+        let mut payout_states = repo::payout_states(conn, &ids).await?;
 
         let may_decide = can_review(row, actor, context);
 
@@ -469,11 +551,32 @@ impl SubmissionService {
             .into_iter()
             .map(|submission| {
                 let awaiting = submission.status.awaits_decision();
+                let payout_status = payout_states.remove(&submission.id).as_deref().and_then(
+                    |status| match status {
+                        "requested" => Some(PayoutStatus::Requested),
+                        "processing" => Some(PayoutStatus::Processing),
+                        "failed" => Some(PayoutStatus::Failed),
+                        "paid" => Some(PayoutStatus::Paid),
+                        _ => None,
+                    },
+                );
+                let can_request_payout = actor.acting_user()
+                    == Some(submission.contributor_user_id)
+                    && row.stryde.review_mode == ReviewMode::Automatic
+                    && !row.stryde.status.is_terminal()
+                    && submission.verification_status == SubmissionVerification::RequirementsMet
+                    && (submission.status.is_open()
+                        || submission.status == SubmissionStatus::Approved)
+                    && !matches!(
+                        payout_status,
+                        Some(
+                            PayoutStatus::Requested | PayoutStatus::Processing | PayoutStatus::Paid
+                        )
+                    );
 
                 SubmissionView {
                     id: submission.id,
                     stryde_id: submission.stryde_id,
-                    revision: submission.revision,
                     contributor_user_id: submission.contributor_user_id,
                     contributor_handle: handles.get(&submission.contributor_user_id).cloned(),
                     summary: submission.summary,
@@ -488,8 +591,10 @@ impl SubmissionService {
                         submission.id,
                         verdict.unwrap_or(submission.verification_status),
                     ),
+                    payout_status,
                     actions: SubmissionActions {
                         can_review: awaiting && may_decide,
+                        can_request_payout,
                     },
                 }
             })
@@ -513,6 +618,178 @@ async fn is_contributor(conn: &mut Conn, row: &StrydeRow, actor: &Actor) -> AppR
         Some(user_id) => Ok(strydes_repo::has_any_submission(conn, row.stryde.id, user_id).await?),
         None => Ok(false),
     }
+}
+
+/// Every required condition that needs a connected account must have one.
+///
+/// This is a hard prerequisite rather than advice: an automatic check cannot
+/// pass without the credential it reads, so accepting the work would mean telling
+/// a contributor their delivery was received and then failing it for a reason
+/// they were never given a chance to fix.
+///
+/// A provider the deployment cannot connect is skipped. That is a deployment
+/// gap, not something the contributor can resolve, and the engine already routes
+/// an unresolvable check to a person.
+async fn assert_connections_satisfy_requirements(
+    conn: &mut Conn,
+    stryde_id: Uuid,
+    contributor: Uuid,
+    config: &crate::config::ConnectionsConfig,
+) -> AppResult<()> {
+    use crate::domain::ConnectionProvider;
+
+    let requirements = strydes_repo::list_requirements(conn, stryde_id).await?;
+
+    // One row per provider, carrying every scope the Stryde's checks need. A
+    // Stryde with two GitHub checks asks for GitHub once.
+    let mut needed: HashMap<ConnectionProvider, Vec<&'static str>> = HashMap::new();
+
+    for requirement in requirements.iter().filter(|item| item.is_required) {
+        let Some(provider) = crate::modules::verification::params::requires_connection(
+            requirement.provider,
+            &requirement.method,
+        ) else {
+            continue;
+        };
+
+        if !config.for_provider(provider).is_configured() {
+            continue;
+        }
+
+        let scopes = crate::modules::verification::params::required_scopes(
+            requirement.provider,
+            &requirement.method,
+        );
+
+        let entry = needed.entry(provider).or_default();
+        for scope in scopes {
+            if !entry.contains(scope) {
+                entry.push(scope);
+            }
+        }
+    }
+
+    for (provider, scopes) in needed {
+        let name = provider.display_name();
+
+        let Some(connection) =
+            crate::modules::connections::repo::find_for_user(conn, contributor, provider).await?
+        else {
+            return Err(AppError::unprocessable(
+                codes::CONNECTION_REQUIRED,
+                format!("Connect {name} before submitting. This Stryde checks work on {name}."),
+            ));
+        };
+
+        if !connection.status.is_usable() {
+            return Err(AppError::unprocessable(
+                codes::CONNECTION_REQUIRED,
+                format!(
+                    "Reconnect {name} before submitting. Your {name} connection is no longer working."
+                ),
+            ));
+        }
+
+        let missing: Vec<String> = scopes
+            .iter()
+            .filter(|scope| !connection.scopes.iter().any(|have| have == *scope))
+            .map(|scope| {
+                crate::modules::connections::oauth::describe_scope(provider, scope).to_string()
+            })
+            .collect();
+
+        if !missing.is_empty() {
+            return Err(AppError::unprocessable(
+                codes::CONNECTION_REQUIRED,
+                format!(
+                    "Reconnect {name} and allow {}. This Stryde's check needs it.",
+                    join_access(&missing)
+                ),
+            ));
+        }
+    }
+
+    Ok(())
+}
+
+/// "a, b and c" — for a sentence rather than a list.
+fn join_access(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [only] => only.clone(),
+        [first, second] => format!("{first} and {second}"),
+        _ => {
+            let (last, rest) = items.split_last().expect("more than one item");
+            format!("{} and {last}", rest.join(", "))
+        }
+    }
+}
+
+/// The reason every remaining submission gets when a Stryde completes.
+///
+/// It acknowledges the work before it explains the outcome, and it deliberately
+/// does not use the word "rejected": the contributor did nothing wrong, the
+/// places simply ran out.
+pub const COMPLETION_CLOSURE: &str = "This Stryde is complete and every place has been filled, so we weren't able to select your submission. Thank you for the work you put in.";
+
+/// Close the submissions a completed Stryde can no longer decide.
+///
+/// Called inside the transaction that completes the Stryde, after the transition
+/// succeeds, so no submission is left waiting on a decision nobody can make.
+/// Idempotent: a second call finds nothing pending and does nothing.
+pub async fn close_pending_for_completion(conn: &mut Conn, stryde_id: Uuid) -> AppResult<usize> {
+    let pending = repo::list_pending_for_completion(conn, stryde_id).await?;
+
+    let mut closed = 0;
+
+    for submission in pending {
+        let Some(decided) =
+            repo::decide_status(conn, submission.id, SubmissionStatus::Rejected).await?
+        else {
+            // Decided by somebody else in the meantime. Their decision stands.
+            continue;
+        };
+
+        repo::insert_review(
+            conn,
+            ids::new_id(),
+            submission.id,
+            stryde_id,
+            repo::Reviewer::Bot,
+            ReviewDecision::Rejected,
+            Some(COMPLETION_CLOSURE),
+        )
+        .await?;
+
+        activity::record_with_visibility(
+            conn,
+            stryde_id,
+            ActivityKind::Rejected,
+            &Actor::System,
+            "Closed a submission when the Stryde completed".to_string(),
+            serde_json::json!({ "submission_id": submission.id }),
+            crate::domain::ActivityVisibility::Participants,
+        )
+        .await?;
+
+        append_event(
+            conn,
+            EventType::ReviewCompleted,
+            decided.id,
+            &Actor::System,
+            serde_json::json!({
+                "stryde_id": stryde_id,
+                "submission_id": decided.id,
+                "decision": "rejected",
+                "reason": "stryde_completed",
+            }),
+        )
+        .await?;
+
+        closed += 1;
+    }
+
+    Ok(closed)
 }
 
 /// Every required condition that is checked against a link must have evidence.
@@ -561,6 +838,77 @@ async fn assert_evidence_covers_requirements(
             "evidence",
             format!("Attach evidence for: {names}"),
         ));
+    }
+
+    for requirement in requirements.iter().filter(|requirement| {
+        requirement.is_required
+            && requirement.provider == crate::domain::VerificationProvider::Github
+            && crate::modules::verification::requires_evidence(
+                requirement.provider,
+                &requirement.method,
+            )
+    }) {
+        let piece = evidence
+            .iter()
+            .find(|piece| piece.requirement_id == Some(requirement.id));
+        let target = piece.and_then(|piece| {
+            piece
+                .uri
+                .as_deref()
+                .and_then(crate::modules::verification::github::read_reference)
+                .or_else(|| {
+                    piece
+                        .payload
+                        .get("url")
+                        .and_then(serde_json::Value::as_str)
+                        .and_then(crate::modules::verification::github::read_reference)
+                })
+        });
+
+        let expected_repository = requirement
+            .params
+            .get("repository")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        let artifact = if requirement.method.starts_with("issue_") {
+            "issue"
+        } else {
+            "pull request"
+        };
+        let link_pattern = if artifact == "issue" {
+            "issues/123"
+        } else {
+            "pull/123"
+        };
+        let example = format!("https://github.com/{expected_repository}/{link_pattern}");
+
+        let Some(target) = target else {
+            return Err(AppError::field(
+                "evidence",
+                format!("Add the full GitHub {artifact} URL, for example {example}."),
+            ));
+        };
+
+        let actual_repository = format!("{}/{}", target.owner, target.repository);
+        let expected_kind = if artifact == "issue" {
+            crate::modules::verification::github::ReferenceKind::Issue
+        } else {
+            crate::modules::verification::github::ReferenceKind::PullRequest
+        };
+
+        if target.kind != expected_kind {
+            return Err(AppError::field(
+                "evidence",
+                format!("Add a full {artifact} URL, for example {example}."),
+            ));
+        }
+
+        if !actual_repository.eq_ignore_ascii_case(expected_repository) {
+            return Err(AppError::field(
+                "evidence",
+                format!("Link a {artifact} in {expected_repository}, for example {example}."),
+            ));
+        }
     }
 
     Ok(())
@@ -617,7 +965,7 @@ pub struct SubmissionQuery {
 #[derive(Debug, Clone, serde::Deserialize, utoipa::ToSchema)]
 pub struct ReviewRequest {
     pub decision: ReviewDecision,
-    /// Required for a rejection, so the next attempt can be right.
+    /// Required for a rejection and shown to the contributor as its reason.
     pub comment: Option<String>,
 }
 

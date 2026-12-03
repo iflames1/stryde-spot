@@ -9,12 +9,13 @@ import {
     connections,
     submissions,
     type ConnectionProvider,
+    type ConnectionView,
     type EvidenceInput,
     type RequirementView,
 } from "@/lib/api"
 import { useAuthToken } from "@/stores/auth-store"
 import { useWalletLink } from "@/lib/wallet/use-wallet-link"
-import { providerName, scopesFor } from "@/lib/connections"
+import { joinWords, providerName } from "@/lib/connections"
 import { ConnectAccountButton } from "@/components/connections/connect-account"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -169,6 +170,48 @@ function SubmitWorkForm({
         ? undefined
         : walletLink.linked.length > 0
 
+    // A GitHub check cannot pass without the account it reads, so the account is
+    // a prerequisite in the same sense as the wallet. The API decides the rule;
+    // this reads its answer and shows the fix in place.
+    const {
+        data: connectionData,
+        isPending: connectionsPending,
+        isError: connectionsError,
+        refetch: refetchConnections,
+    } = useQuery({
+        queryKey: ["connections"],
+        queryFn: () => connections.list(token ?? ""),
+        enabled: Boolean(token),
+    })
+
+    const connectionCheckFailed = connectionsError && !connectionData
+    const connectionsReady = !connectionsPending && !connectionCheckFailed
+    const connectionViews = useMemo(
+        () => connectionData?.data ?? [],
+        [connectionData]
+    )
+    const availableProviders = useMemo(
+        () =>
+            new Set(
+                (connectionData?.available ?? []).map(
+                    (provider) => provider.provider
+                )
+            ),
+        [connectionData]
+    )
+
+    const accountNeeds = accountNeedsFor(required)
+
+    // Blocking only where the deployment can actually connect the provider. An
+    // unconfigured provider is a deployment gap, not something the contributor
+    // can fix; the check routes to a person instead.
+    const unmetAccounts = connectionsReady
+        ? accountNeeds.filter(
+              (need) =>
+                  accountGap(need, connectionViews, availableProviders) !== null
+          )
+        : []
+
     const mutation = useMutation({
         mutationFn: () => {
             const evidence: EvidenceInput[] = evidenceRequirements.map(
@@ -194,7 +237,7 @@ function SubmitWorkForm({
         onSuccess: async () => {
             toast.success("Work submitted.")
             toast.info(
-                "Your submission is being checked. You will hear back on this page."
+                "Your check is running. The result will appear here without a refresh."
             )
             setSummary("")
             setContent("")
@@ -214,7 +257,12 @@ function SubmitWorkForm({
             ),
     })
 
-    const incomplete = summary.trim().length === 0 || missing.length > 0
+    const incomplete =
+        summary.trim().length === 0 ||
+        missing.length > 0 ||
+        unmetAccounts.length > 0
+
+    const prerequisitesPending = accountNeeds.length > 0 && !connectionsReady
 
     return (
         <>
@@ -230,11 +278,18 @@ function SubmitWorkForm({
                 className="space-y-5"
                 onSubmit={(event) => {
                     event.preventDefault()
-                    if (!incomplete && walletReady) mutation.mutate()
+                    if (!incomplete && !prerequisitesPending && walletReady) {
+                        mutation.mutate()
+                    }
                 }}
             >
                 <Prerequisites
-                    requirements={required}
+                    needs={accountNeeds}
+                    connections={connectionViews}
+                    available={availableProviders}
+                    ready={connectionsReady}
+                    checkFailed={connectionCheckFailed}
+                    retryConnections={() => void refetchConnections()}
                     walletLink={walletLink}
                 />
 
@@ -289,8 +344,10 @@ function SubmitWorkForm({
                         <div>
                             <Label>Evidence</Label>
                             <p className="text-xs text-muted-foreground">
-                                One link for each requirement that checks it.
-                                Nothing is submitted until they are filled.
+                                Add the full link for each GitHub pull request
+                                or issue. We check that it is in the named
+                                repository and belongs to your connected GitHub
+                                account.
                             </p>
                         </div>
 
@@ -344,6 +401,15 @@ function SubmitWorkForm({
                     </Button>
 
                     <div className="flex items-center gap-2">
+                        {unmetAccounts.length > 0 ? (
+                            <p className="text-xs text-muted-foreground">
+                                Connect{" "}
+                                {joinProviderNames(
+                                    unmetAccounts.map((need) => need.provider)
+                                )}{" "}
+                                to submit.
+                            </p>
+                        ) : null}
                         <Button
                             type="button"
                             variant="ghost"
@@ -356,6 +422,7 @@ function SubmitWorkForm({
                             disabled={
                                 mutation.isPending ||
                                 incomplete ||
+                                prerequisitesPending ||
                                 walletReady !== true
                             }
                         >
@@ -374,68 +441,33 @@ function SubmitWorkForm({
  * What has to be true before this can be sent.
  *
  * Built from the requirements rather than written out, so a condition that needs
- * a GitHub account produces a row on its own. The payout wallet is the only
- * blocking one — the API refuses a submission without it — while a connection is
- * advisory: the work can be delivered, the automatic check just cannot pass until
- * the account is connected, and a person can still decide by hand.
+ * a GitHub account produces a row on its own. Why a row is unmet:
+ *
+ * - missing: no connection at all;
+ * - unusable: the provider rejected or expired the credential;
+ * - scopes: connected, but without the permission this check reads.
+ *
+ * Each of those has a fix in place. A provider the deployment cannot connect is
+ * not shown as blocking, because there is nothing a contributor could do.
  */
 function Prerequisites({
-    requirements,
+    needs,
+    connections: connected,
+    available,
+    ready,
+    checkFailed,
+    retryConnections,
     walletLink,
 }: {
-    requirements: RequirementView[]
+    needs: AccountNeed[]
+    connections: ConnectionView[]
+    available: Set<ConnectionProvider>
+    ready: boolean
+    checkFailed: boolean
+    retryConnections: () => void
     walletLink: ReturnType<typeof useWalletLink>
 }) {
-    const token = useAuthToken()
     const [linking, setLinking] = useState(false)
-
-    const { data: connectionData } = useQuery({
-        queryKey: ["connections"],
-        queryFn: () => connections.list(token ?? ""),
-        enabled: token !== null,
-    })
-
-    const active = useMemo(
-        () =>
-            new Map(
-                (connectionData?.data ?? [])
-                    .filter((connection) => connection.status === "active")
-                    .map((connection) => [connection.provider, connection])
-            ),
-        [connectionData]
-    )
-
-    const available = new Set(
-        (connectionData?.available ?? []).map((provider) => provider.provider)
-    )
-
-    // One row per provider, carrying every condition that needs it. A Stryde
-    // with two GitHub checks should not ask for GitHub twice.
-    const neededAccounts = useMemo(() => {
-        const grouped = new Map<
-            ConnectionProvider,
-            { access: Set<string>; checks: string[] }
-        >()
-
-        for (const requirement of requirements) {
-            const provider = requirement.connection_required
-            if (!provider) continue
-
-            const entry = grouped.get(provider) ?? {
-                access: new Set<string>(),
-                checks: [],
-            }
-
-            for (const words of requirement.required_access) {
-                entry.access.add(words)
-            }
-            entry.checks.push(requirement.summary)
-
-            grouped.set(provider, entry)
-        }
-
-        return [...grouped.entries()]
-    }, [requirements])
 
     const walletsKnown = !walletLink.wallets.isPending
     // Any linked wallet is enough to be paid: the account proved it owns one, so
@@ -456,7 +488,11 @@ function Prerequisites({
         }
     }
 
-    const rows = neededAccounts.filter(([provider]) => available.has(provider))
+    const rows = needs.filter(
+        (need) =>
+            connected.some((item) => item.provider === need.provider) ||
+            available.has(need.provider)
+    )
 
     return (
         <section className="space-y-3 rounded-xl border border-border bg-muted/20 p-4">
@@ -467,6 +503,26 @@ function Prerequisites({
                     you have written it up.
                 </p>
             </div>
+
+            {checkFailed ? (
+                <div
+                    role="alert"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-tone-warn/30 bg-tone-warn/5 px-3 py-2"
+                >
+                    <p className="text-xs text-muted-foreground">
+                        Couldn’t check your connected accounts. Retry before
+                        submitting.
+                    </p>
+                    <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={retryConnections}
+                    >
+                        Retry
+                    </Button>
+                </div>
+            ) : null}
 
             <ul className="space-y-2">
                 <PrerequisiteRow
@@ -495,30 +551,47 @@ function Prerequisites({
                     }
                 />
 
-                {rows.map(([provider, { access, checks }]) => {
-                    const existing = active.get(provider)
-                    const name = providerName(provider)
+                {rows.map((need) => {
+                    const existing = connected.find(
+                        (item) => item.provider === need.provider
+                    )
+                    const gap = accountGap(need, connected, available)
+                    const name = providerName(need.provider)
 
                     return (
                         <PrerequisiteRow
-                            key={provider}
+                            key={need.provider}
                             title={name}
                             detail={
-                                existing
-                                    ? `Connected${existing.handle ? ` as ${existing.handle}` : ""}`
-                                    : `Needed for ${joinChecks(checks)}. You can still submit, but the check cannot pass until it is connected.`
+                                !ready
+                                    ? `Checking your ${name} connection…`
+                                    : gap === "scopes"
+                                      ? `Connected as ${existing?.handle ?? "your account"}, but it does not allow ${joinWords(need.access)} yet.`
+                                      : gap === "unusable"
+                                        ? `Your ${name} connection is no longer working. Reconnect to check this work.`
+                                        : gap === "missing"
+                                          ? `Required for ${joinChecks(need.checks)}.`
+                                          : `Connected${existing?.handle ? ` as ${existing.handle}` : ""}.`
                             }
-                            done={Boolean(existing)}
+                            done={ready ? gap === null : null}
                             action={
-                                existing ? null : (
+                                !ready || existing === undefined ? (
                                     <ConnectAccountButton
-                                        provider={provider}
-                                        scopes={scopesFor([...access])}
+                                        provider={need.provider}
+                                        scopes={need.scopes}
                                         label={`Connect ${name}`}
                                         variant="outline"
                                         size="sm"
                                     />
-                                )
+                                ) : gap !== null ? (
+                                    <ConnectAccountButton
+                                        provider={need.provider}
+                                        scopes={need.scopes}
+                                        label={`Reconnect ${name}`}
+                                        variant="outline"
+                                        size="sm"
+                                    />
+                                ) : null
                             }
                         />
                     )
@@ -543,7 +616,7 @@ function PrerequisiteRow({
     action?: React.ReactNode
 }) {
     return (
-        <li className="flex items-center gap-3 rounded-lg border border-border bg-background px-3 py-2.5">
+        <li className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-background px-3 py-2.5">
             <span
                 aria-hidden
                 className={cn(
@@ -564,23 +637,102 @@ function PrerequisiteRow({
                 )}
             </span>
 
-            <div className="min-w-0 flex-1">
+            <div className="min-w-0 flex-1 basis-40">
                 <p className="text-sm font-medium">{title}</p>
-                <p className="truncate text-xs text-muted-foreground">
+                <p className="text-xs [overflow-wrap:anywhere] break-words text-muted-foreground">
                     {detail}
                 </p>
             </div>
 
-            {action ? <div className="shrink-0">{action}</div> : null}
+            {action ? <div className="ml-auto shrink-0">{action}</div> : null}
         </li>
     )
+}
+
+/** One provider an account has to be connected for, and why. */
+type AccountNeed = {
+    provider: ConnectionProvider
+    /** The identifiers the connector should request. */
+    scopes: string[]
+    /** The same permissions in words, for the explanation. */
+    access: string[]
+    checks: string[]
+}
+
+/** One need per provider, carrying every condition that depends on it. */
+function accountNeedsFor(requirements: RequirementView[]): AccountNeed[] {
+    const grouped = new Map<ConnectionProvider, AccountNeed>()
+
+    for (const requirement of requirements) {
+        const provider = requirement.connection_required
+        if (!provider) continue
+
+        const entry = grouped.get(provider) ?? {
+            provider,
+            scopes: [],
+            access: [],
+            checks: [],
+        }
+
+        for (const scope of requirement.required_scopes) {
+            if (!entry.scopes.includes(scope)) entry.scopes.push(scope)
+        }
+        for (const words of requirement.required_access) {
+            if (!entry.access.includes(words)) entry.access.push(words)
+        }
+        entry.checks.push(requirement.summary)
+
+        grouped.set(provider, entry)
+    }
+
+    return [...grouped.values()]
+}
+
+/**
+ * What is missing for this account, or `null` when nothing is.
+ *
+ * `null` also covers a provider this deployment cannot connect: that is a
+ * deployment gap, and blocking the form would leave the contributor with no way
+ * forward.
+ */
+function accountGap(
+    need: AccountNeed,
+    connections: ConnectionView[],
+    available: Set<ConnectionProvider>
+): "missing" | "unusable" | "scopes" | null {
+    const connection = connections.find(
+        (item) => item.provider === need.provider
+    )
+
+    if (!connection && !available.has(need.provider)) return null
+    if (!connection) return "missing"
+    if (connection.status !== "active") return "unusable"
+
+    const missingScopes = need.scopes.some(
+        (scope) => !connection.scopes.includes(scope)
+    )
+
+    return missingScopes ? "scopes" : null
+}
+
+/** "GitHub and X" — for a sentence rather than a list. */
+function joinProviderNames(providers: ConnectionProvider[]): string {
+    return joinWords([...new Set(providers)].map(providerName))
 }
 
 /** A placeholder that says what kind of link this check wants. */
 function placeholderFor(requirement: RequirementView): string {
     switch (requirement.connection_required) {
-        case "github":
-            return "https://github.com/…"
+        case "github": {
+            const repository =
+                typeof requirement.params.repository === "string"
+                    ? requirement.params.repository
+                    : "owner/repo"
+            const path = requirement.method.startsWith("issue_")
+                ? "issues"
+                : "pull"
+            return `https://github.com/${repository}/${path}/123`
+        }
         case "x":
             return "https://x.com/…"
         default:

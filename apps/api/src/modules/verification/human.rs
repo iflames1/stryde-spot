@@ -111,6 +111,7 @@ mod tests {
         let ctx = VerificationContext {
             http: &context_without_network(),
             access_token: None,
+            account_handle: None,
             now: chrono::Utc::now(),
         };
 
@@ -139,6 +140,7 @@ mod tests {
         let ctx = VerificationContext {
             http: &context_without_network(),
             access_token: None,
+            account_handle: None,
             now: chrono::Utc::now(),
         };
 
@@ -168,6 +170,7 @@ mod tests {
         let ctx = VerificationContext {
             http: &context_without_network(),
             access_token: None,
+            account_handle: None,
             now: chrono::Utc::now(),
         };
 
@@ -194,6 +197,7 @@ mod tests {
         let ctx = VerificationContext {
             http: &context_without_network(),
             access_token: None,
+            account_handle: None,
             now: chrono::Utc::now(),
         };
 
