@@ -13,7 +13,6 @@ use crate::platform::db::Conn;
 /// A submission the caller has made.
 pub struct SubmissionRow {
     pub submission_id: Uuid,
-    pub revision: i32,
     pub status: String,
     pub created_at: DateTime<Utc>,
     pub stryde_id: Uuid,
@@ -28,7 +27,6 @@ pub struct SubmissionRow {
 /// A submission waiting on the caller's decision.
 pub struct ReviewRow {
     pub submission_id: Uuid,
-    pub revision: i32,
     pub submitted_at: DateTime<Utc>,
     pub stryde_id: Uuid,
     pub stryde_path: String,
@@ -87,7 +85,7 @@ pub async fn recent_submissions(
     limit: i64,
 ) -> sqlx::Result<Vec<SubmissionRow>> {
     let rows = sqlx::query(
-        "SELECT s.id AS submission_id, s.revision, s.status, s.created_at,
+        "SELECT s.id AS submission_id, s.status, s.created_at,
                 st.id AS stryde_id, st.path AS stryde_path, st.title,
                 st.capacity,
                 o.name AS organization_name,
@@ -113,7 +111,6 @@ pub async fn recent_submissions(
         .map(|row| {
             Ok(SubmissionRow {
                 submission_id: row.try_get("submission_id")?,
-                revision: row.try_get("revision")?,
                 status: row.try_get("status")?,
                 created_at: row.try_get("created_at")?,
                 stryde_id: row.try_get("stryde_id")?,
@@ -149,7 +146,7 @@ pub async fn recent_reviews(
     limit: i64,
 ) -> sqlx::Result<Vec<ReviewRow>> {
     let rows = sqlx::query(
-        "SELECT s.id AS submission_id, s.revision, s.created_at AS submitted_at,
+        "SELECT s.id AS submission_id, s.created_at AS submitted_at,
                 st.id AS stryde_id, st.path AS stryde_path, st.title,
                 o.name AS organization_name,
                 u.display_name AS contributor_name
@@ -173,7 +170,6 @@ pub async fn recent_reviews(
         .map(|row| {
             Ok(ReviewRow {
                 submission_id: row.try_get("submission_id")?,
-                revision: row.try_get("revision")?,
                 submitted_at: row.try_get("submitted_at")?,
                 stryde_id: row.try_get("stryde_id")?,
                 stryde_path: row.try_get("stryde_path")?,

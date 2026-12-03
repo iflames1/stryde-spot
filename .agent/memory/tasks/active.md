@@ -1,6 +1,6 @@
 # Active task — v2 escrow rewrite (multi-place, funded at posting)
 
-Updated 2026-11-30. Status: implemented and verified end to end, including one
+Updated 2026-12-02. Status: implemented and verified end to end, including one
 real-chain run on QDay Aevum Testnet.
 
 ## What changed
@@ -65,8 +65,8 @@ conditions are decided from the submission itself, so the form now shows
 
 ## Follow-up — compact review queue and a quieter escrow card (2026-12-02)
 
-- `stryde-submissions.tsx` renders each delivery as a two-line card (revision,
-  status, handle/time, clamped summary) with **Reject** and **Open**. The whole
+- `stryde-submissions.tsx` renders each delivery as a compact card (status,
+  handle/time, clamped summary) with **Reject** and **Open**. The whole
   card opens a dialog holding the full detail plus **Reject / Approve and pay**;
   Reject on the card opens that dialog with the reason field already shown.
   The dialog reads the submission from the refreshed query, so a decision is
@@ -91,4 +91,94 @@ conditions are decided from the submission itself, so the form now shows
   overflows; collapsed content gets a CSS mask fade. Verified in a browser
   against the dev database: the card click, the card Reject (reason field open),
   the dialog, and Read more/Show less.
+
+## Follow-up — linking GitHub and final submissions (2026-12-02)
+
+Status: implementation, read-only review, focused checks, and final diff
+inspection complete.
+
+- GitHub checks now expose scope identifiers on requirement views. When OAuth
+  is configured, a contributor must have an active connection with the needed
+  scopes before submitting; the API repeats the check. Current GitHub checks
+  support public repositories only.
+- Automatic checks remain queued after submission. The worker locks a pending
+  submission during evaluation and skips stale jobs once a decision has closed
+  it. Reverification uses the contributor's connection.
+- Rejections are final, enforced by the service and a unique database index.
+  Completion rejects remaining submissions in the same transaction, attributed
+  to the Stryde Bot reviewer agent.
+- Submission and dashboard views no longer expose revision numbers; escrow
+  evidence hashing now uses v3 without a revision field.
+- Updated OAuth setup instructions and `.env.example`; actual `.env` secrets
+  were not changed. The development migration 0011 was applied as approved.
+- The read-only review caught and the implementation fixed two UX mismatches:
+  the submit action now stays unavailable after any prior submission, and
+  rejection copy explains the decision instead of implying another attempt.
+  Requirements also show an inline connect action to signed-in users with no
+  linked accounts and explain when the provider is unavailable.
+- Verification: `cargo test --all-targets` (358 unit + 11 integration passed),
+  `cargo clippy --all-targets -- -D warnings`, Rust formatting, web Prettier,
+  ESLint, TypeScript, production build, and the Next route compile check passed.
+- Browser smoke check reached `/strydes`; no authenticated account was
+  available to exercise the GitHub submission dialog. Browser console showed
+  two anonymous `/auth/refresh` 401s; Next runtime diagnostics were otherwise
+  clear.
+
+## Follow-up — payout recovery and migration safety (2026-12-02)
+
+- Diagnosed the reported payout failure: migration 0010's `escrow_slots_paid_complete`
+  check required `tx_hash IS NULL` while a slot was reserved, but the automatic
+  worker persisted a transaction hash before confirming payment. That made the
+  database write fail after the chain broadcast; the old combined verification
+  job then retried against an already-approved submission and skipped it.
+- Migration 0012 allows a reserved slot to hold a pending transaction and adds
+  `signed_transaction`. The worker now calculates and stores the signed payload
+  and its transaction hash before broadcast, and rebroadcasts that same payload
+  on retries. The contributor payout retry continues to requeue the independent
+  payout job.
+- Follow-up review found that different payout jobs in multiple worker instances
+  could still select the same operator nonce. Migration 0013 adds a durable
+  per-chain/operator nonce counter; transaction-scoped PostgreSQL advisory locks
+  serialize allocation, and the counter + signed transaction persist atomically.
+- GitHub secondary rate limits are retryable when indicated by `Retry-After` or
+  the response body. Other ambiguous 403s remain inconclusive, and 401 responses
+  explicitly ask the user to reconnect rather than suggesting a private repo.
+- `cargo run -- migrate` refuses to apply destructive migration 0011 in
+  production unless `ALLOW_DESTRUCTIVE_SUBMISSION_MIGRATION=true` is explicitly
+  set. Production API startup continues to leave migration application manual.
+- GitHub repository checks now treat non-rate-limited 403 responses as
+  inconclusive provider/access failures, not definitive private repositories.
+- Applied migrations 0012 and 0013 to the local development database.
+  `a_reserved_slot_can_store_a_pending_signed_transaction` verifies the pending
+  transaction state; `operator_nonce_reservations_advance_past_pending_transactions`
+  verifies concurrent worker reservations against PostgreSQL.
+- Final API validation: `cargo fmt --check`, `cargo check --all-targets`,
+  `cargo clippy --all-targets -- -D warnings`, and `cargo test --all-targets`
+  passed (358 unit tests and 14 integration tests). The full browser-authenticated
+  flow remains unverified because no authenticated browser session/API was
+  available.
+
+## Follow-up — funder-address payout revert (2026-12-03)
+
+- Diagnosed the latest automatic payout failure by simulating the exact pending
+  `paySlot` call. The revert selector matched `ContributorCannotBeFunder()`;
+  the contributor wallet stored in the reserved slot was the same address as
+  the task funder. The slot had no transaction hash or signed transaction, so
+  no payment was broadcast.
+- New approvals now choose the contributor's preferred linked wallet unless it
+  equals the funder, then use another linked wallet. If none exists, approval
+  returns an actionable `payout_wallet_invalid` error.
+- An existing reserved slot with this mismatch can be redirected only while no
+  transaction hash or signed payload exists. Already-prepared transactions are
+  left untouched.
+- Added integration coverage for the no-alternate-wallet guard, selection of an
+  alternate wallet, and repair of the unbroadcast reserved slot.
+- Verification: `cargo fmt --check`, `cargo test --all-targets` (358 unit and 16
+  integration tests), `cargo clippy --all-targets -- -D warnings`, and
+  `git diff --check` passed. The full escrow integration suite passed again after
+  adding the signed-slot immutability assertion. Scoped read-only review found no
+  material issues.
+- To recover this payout after deploying the change, link another wallet to the
+  contributor account and use **Retry payout**. The current failed payout has
+  no signed/broadcast transaction, so the reserved slot can be safely redirected.
 

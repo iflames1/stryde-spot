@@ -306,9 +306,20 @@ pub async fn events(
     let db = state.db.clone();
 
     let stream = futures::stream::unfold(
-        (db, stryde_id, String::new()),
-        |(db, stryde_id, last)| async move {
-            tokio::time::sleep(Duration::from_secs(2)).await;
+        (db, stryde_id, String::new(), state.shutdown.clone()),
+        |(db, stryde_id, last, mut shutdown)| async move {
+            if let Some(receiver) = shutdown.as_mut() {
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+                    result = receiver.changed() => {
+                        if result.is_err() || *receiver.borrow() {
+                            return None;
+                        }
+                    }
+                }
+            } else {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
 
             let current = fingerprint(&db, stryde_id).await.unwrap_or_default();
 
@@ -320,7 +331,7 @@ pub async fn events(
                 Event::default().comment("keep-alive")
             };
 
-            Some((Ok(event), (db, stryde_id, current)))
+            Some((Ok(event), (db, stryde_id, current, shutdown)))
         },
     );
 
@@ -334,6 +345,14 @@ async fn fingerprint(db: &crate::platform::db::Db, stryde_id: Uuid) -> sqlx::Res
              s.version,
              s.status,
              (SELECT count(*) FROM submissions b WHERE b.stryde_id = s.id),
+             (SELECT COALESCE(max(b.updated_at), 'epoch')::text
+                FROM submissions b WHERE b.stryde_id = s.id),
+             (SELECT COALESCE(max(b.verified_at), 'epoch')::text
+                FROM submissions b WHERE b.stryde_id = s.id),
+             (SELECT COALESCE(max(j.updated_at), 'epoch')::text
+                FROM background_jobs j
+                JOIN submissions b ON j.payload ->> 'submission_id' = b.id::text
+               WHERE j.kind = 'escrow.payout' AND b.stryde_id = s.id),
              (SELECT COALESCE(sum(t.paid_slots), 0) FROM escrow_tasks t WHERE t.stryde_id = s.id)
          )
          FROM strydes s WHERE s.id = $1",

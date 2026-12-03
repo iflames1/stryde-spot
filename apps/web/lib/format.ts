@@ -12,6 +12,7 @@ import type {
     ReviewDecision,
     StrydeStatus,
     SubmissionStatus,
+    SubmissionVerification,
 } from "@/lib/api"
 
 /** A reward, phrased for a person. */
@@ -157,25 +158,50 @@ export function deadlineLabel(iso: string | null): string | null {
 }
 
 /**
- * The state of one delivered revision.
+ * The state of one delivery.
  *
- * Separate from a Stryde's status because they answer different questions: a
- * Stryde is `submitted` while a particular revision is `approved`, and a
- * contributor tracking their own work cares about the revision.
+ * The stored status alone cannot say everything a contributor needs: `submitted`
+ * means the checks are still running, or that they passed and the organization
+ * has the work, or that a check could not be met. The verification verdict
+ * supplies that distinction, so the badge never sits on "Checking" after the
+ * answer is already known.
  */
-export function submissionStatusLabel(status: SubmissionStatus): string {
+export function submissionStatusLabel(
+    status: SubmissionStatus,
+    verification?: SubmissionVerification | null
+): string {
     switch (status) {
         case "submitted":
-            return "Checking"
+            if (
+                verification === "pending" ||
+                verification === "not_run" ||
+                verification == null
+            ) {
+                return "Checking"
+            }
+            if (verification === "requirements_unmet") {
+                return "Not met"
+            }
+            return "Waiting on a decision"
         case "verified":
             return "Waiting on a decision"
         case "approved":
             return "Paid"
         case "rejected":
             return "Not accepted"
-        case "superseded":
-            return "Withdrawn"
     }
+}
+
+/** Who decided, in the words a contributor can recognise. */
+export function reviewerLabel(review: {
+    reviewer_kind: "person" | "stryde_bot"
+    reviewer_handle: string | null
+    reviewer_display_name: string | null
+}): string {
+    if (review.reviewer_kind === "stryde_bot") return "Stryde Bot"
+    if (review.reviewer_display_name) return review.reviewer_display_name
+    if (review.reviewer_handle) return `@${review.reviewer_handle}`
+    return "the organization"
 }
 
 /** A reviewer's decision, phrased as the action taken. */

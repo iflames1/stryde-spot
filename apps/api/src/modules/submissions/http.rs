@@ -133,3 +133,28 @@ pub async fn reject(
             .await?,
     ))
 }
+
+/// Queue or retry the contributor's automatic payout.
+#[utoipa::path(
+    post,
+    path = "/api/v1/submissions/{submission_id}/payout",
+    tag = "submissions",
+    params(("submission_id" = Uuid, Path, description = "The submission to pay")),
+    responses(
+        (status = 202, description = "Payout queued or already in progress", body = SubmissionView),
+        (status = 403, description = "Only the contributor may request this payout", body = crate::error::ProblemDetails),
+        (status = 422, description = "The submission is not eligible for automatic payout", body = crate::error::ProblemDetails),
+    ),
+)]
+pub async fn request_payout(
+    State(state): State<AppState>,
+    authorized: Authorized,
+    Path(submission_id): Path<Uuid>,
+) -> AppResult<(StatusCode, Json<SubmissionView>)> {
+    let view = state
+        .submissions
+        .request_payout(&authorized.actor, submission_id)
+        .await?;
+
+    Ok((StatusCode::ACCEPTED, Json(view)))
+}

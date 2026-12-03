@@ -57,6 +57,9 @@ pub mod codes {
     pub const ESCROW_TRANSACTION_INVALID: &str = "escrow_transaction_invalid";
     pub const ESCROW_STATE_CONFLICT: &str = "escrow_state_conflict";
     pub const WALLET_NOT_LINKED: &str = "wallet_not_linked";
+    pub const PAYOUT_WALLET_INVALID: &str = "payout_wallet_invalid";
+    pub const CONNECTION_REQUIRED: &str = "connection_required";
+    pub const SUBMISSION_CLOSED: &str = "submission_closed";
 
     pub const RATE_LIMITED: &str = "rate_limited";
     pub const UNAVAILABLE: &str = "unavailable";

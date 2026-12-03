@@ -91,6 +91,20 @@ export function ConnectAccountButton({
         return () => window.removeEventListener("message", onMessage)
     }, [onMessage])
 
+    useEffect(() => {
+        if (!opening) return
+
+        const interval = window.setInterval(() => {
+            if (!popup.current?.closed) return
+
+            popup.current = null
+            setOpening(false)
+            void queryClient.invalidateQueries({ queryKey: ["connections"] })
+        }, 300)
+
+        return () => window.clearInterval(interval)
+    }, [opening, queryClient])
+
     const start = useMutation({
         mutationFn: () => connections.start(provider, token ?? "", scopes),
         onSuccess: ({ authorize_url }) => {

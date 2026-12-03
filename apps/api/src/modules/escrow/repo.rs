@@ -79,6 +79,7 @@ pub struct EscrowSlot {
     pub evidence_hash: String,
     pub state: String,
     pub tx_hash: Option<String>,
+    pub signed_transaction: Option<String>,
     pub paid_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
 }
@@ -261,18 +262,88 @@ pub async fn observe(
     map_task(&row)
 }
 
-/// Record the transaction that is paying a place, before it is confirmed.
-///
-/// This is what makes a retried automatic payout safe: the second attempt sees
-/// the hash and waits instead of signing a second transaction.
-pub async fn set_slot_tx(conn: &mut Conn, slot_id: Uuid, tx_hash: &str) -> sqlx::Result<()> {
-    sqlx::query("UPDATE escrow_slots SET tx_hash = $2 WHERE id = $1 AND tx_hash IS NULL")
-        .bind(slot_id)
-        .bind(tx_hash)
-        .execute(&mut *conn)
+/// Persist a signed payout before broadcasting it so a retry can resend the
+/// exact same transaction.
+pub async fn set_slot_signed_transaction(
+    conn: &mut Conn,
+    slot_id: Uuid,
+    tx_hash: &str,
+    signed_transaction: &str,
+) -> sqlx::Result<bool> {
+    let result = sqlx::query(
+        "UPDATE escrow_slots
+         SET tx_hash = $2, signed_transaction = $3
+         WHERE id = $1 AND state = 'reserved'
+           AND (tx_hash IS NULL OR tx_hash = $2)
+           AND (signed_transaction IS NULL OR signed_transaction = $3)",
+    )
+    .bind(slot_id)
+    .bind(tx_hash)
+    .bind(signed_transaction)
+    .execute(&mut *conn)
+    .await?;
+
+    Ok(result.rows_affected() == 1)
+}
+
+/// Repair an unbroadcast payout slot when its recipient is the task funder.
+pub async fn update_reserved_slot_recipient(
+    conn: &mut Conn,
+    slot_id: Uuid,
+    contributor_address: &str,
+) -> sqlx::Result<bool> {
+    let result = sqlx::query(
+        "UPDATE escrow_slots
+         SET contributor_address = lower($2)
+         WHERE id = $1 AND state = 'reserved'
+           AND tx_hash IS NULL AND signed_transaction IS NULL",
+    )
+    .bind(slot_id)
+    .bind(contributor_address)
+    .execute(&mut *conn)
+    .await?;
+
+    Ok(result.rows_affected() == 1)
+}
+
+/// Serialize nonce allocation for an operator account across worker instances.
+pub async fn lock_operator_nonce(
+    conn: &mut Conn,
+    chain_id: i64,
+    operator_address: &str,
+) -> sqlx::Result<()> {
+    let lock_key = format!("{chain_id}:{operator_address}");
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(lock_key)
+        .fetch_one(&mut *conn)
         .await?;
 
     Ok(())
+}
+
+/// Reserve a nonce above both the chain's pending nonce and previous reservations.
+pub async fn reserve_operator_nonce(
+    conn: &mut Conn,
+    chain_id: i64,
+    operator_address: &str,
+    chain_pending_nonce: i64,
+) -> sqlx::Result<i64> {
+    sqlx::query_scalar(
+        "INSERT INTO escrow_operator_nonces (chain_id, operator_address, next_nonce)
+         VALUES ($1, $2, $3 + 1)
+         ON CONFLICT (chain_id, operator_address) DO UPDATE
+         SET next_nonce = GREATEST(
+                 escrow_operator_nonces.next_nonce,
+                 EXCLUDED.next_nonce - 1
+             ) + 1,
+             updated_at = now()
+         RETURNING next_nonce - 1",
+    )
+    .bind(chain_id)
+    .bind(operator_address)
+    .bind(chain_pending_nonce)
+    .fetch_one(&mut *conn)
+    .await
 }
 
 /// Record one confirmed place.
@@ -318,7 +389,7 @@ pub async fn increment_paid_slots(conn: &mut Conn, task_id: Uuid) -> sqlx::Resul
 macro_rules! slot_columns {
     () => {
         "id, escrow_task_id, slot_index, contributor_user_id, contributor_address, \
-         submission_id, evidence_hash, state, tx_hash, paid_at, created_at"
+         submission_id, evidence_hash, state, tx_hash, signed_transaction, paid_at, created_at"
     };
 }
 
@@ -333,6 +404,7 @@ fn map_slot(row: &sqlx::postgres::PgRow) -> Result<EscrowSlot, sqlx::Error> {
         evidence_hash: row.try_get("evidence_hash")?,
         state: row.try_get("state")?,
         tx_hash: row.try_get("tx_hash")?,
+        signed_transaction: row.try_get("signed_transaction")?,
         paid_at: row.try_get("paid_at")?,
         created_at: row.try_get("created_at")?,
     })

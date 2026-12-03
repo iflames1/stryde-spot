@@ -248,3 +248,25 @@ pub async fn payout_wallet(conn: &mut Conn, user_id: Uuid) -> sqlx::Result<Optio
 
     row.as_ref().map(map_wallet).transpose()
 }
+
+/// Select the contributor's preferred payout wallet unless it funded this task.
+pub async fn payout_wallet_avoiding(
+    conn: &mut Conn,
+    user_id: Uuid,
+    excluded_address: &str,
+) -> sqlx::Result<Option<Wallet>> {
+    let row = sqlx::query(concat!(
+        "SELECT ",
+        wallet_columns!(),
+        " FROM wallets
+         WHERE user_id = $1 AND lower(address) <> lower($2)
+         ORDER BY is_primary DESC, created_at DESC
+         LIMIT 1"
+    ))
+    .bind(user_id)
+    .bind(excluded_address)
+    .fetch_optional(&mut *conn)
+    .await?;
+
+    row.as_ref().map(map_wallet).transpose()
+}

@@ -11,20 +11,27 @@ use async_trait::async_trait;
 use parking_lot::Mutex;
 use sqlx::PgPool;
 use stryde_api::authz::Actor;
-use stryde_api::config::EscrowConfig;
+use stryde_api::config::{ConnectionsConfig, EscrowConfig, OAuthClient};
 use stryde_api::domain::{
-    EscrowState, EscrowTransactionKind, EvidenceKind, PlatformRole, RequirementMode,
-    RequirementPolicy, ReviewMode, StrydeKind, StrydeStatus, VerificationProvider, Visibility,
+    ConnectionProvider, EscrowState, EscrowTransactionKind, EvidenceKind, PlatformRole,
+    RequirementMode, RequirementPolicy, ReviewMode, StrydeKind, StrydeStatus, VerificationProvider,
+    Visibility,
 };
 use stryde_api::error::{AppError, AppResult};
 use stryde_api::modules::auth::repo as auth_repo;
+use stryde_api::modules::connections::repo as connections_repo;
+use stryde_api::modules::connections::repo::NewConnection;
 use stryde_api::modules::escrow::domain::{OnChainTask, VerifiedEscrowEvent, task_key};
 use stryde_api::modules::escrow::gateway::EscrowGateway;
+use stryde_api::modules::escrow::repo as escrow_repo;
 use stryde_api::modules::escrow::service::EscrowService;
 use stryde_api::modules::organizations::{
     ByRef, CreateOrganizationRequest, CreateProjectRequest, OrganizationService, ProjectRef,
 };
-use stryde_api::modules::strydes::service::{CreateStrydeRequest, RequirementInput, StrydeService};
+use stryde_api::modules::strydes::service::{
+    CreateStrydeRequest, GithubRepositoryChecker, RequirementInput, StrydeService,
+};
+use stryde_api::modules::submissions::PayoutStatus;
 use stryde_api::modules::submissions::service::{EvidenceInput, SubmissionService, SubmitRequest};
 use stryde_api::modules::users::domain::NewUser;
 use stryde_api::modules::users::repo as users_repo;
@@ -39,6 +46,15 @@ const TOKEN: &str = "0x456569838f1d43009a91eba4263147afd7233483";
 const CONTRACT: &str = "0x00000000000000000000000000000000000000e5";
 const AMOUNT: &str = "500000000";
 const CHAIN: u64 = 44005;
+
+struct PublicRepository;
+
+#[async_trait]
+impl GithubRepositoryChecker for PublicRepository {
+    async fn ensure_public(&self, _repository: &str) -> AppResult<()> {
+        Ok(())
+    }
+}
 
 fn unique_suffix() -> String {
     stryde_api::modules::users::domain::random_suffix(8)
@@ -237,6 +253,7 @@ struct Fixture {
     project_slug: String,
     chain: Arc<FakeChain>,
     escrow: EscrowService,
+    connections: ConnectionsConfig,
 }
 
 impl Fixture {
@@ -316,6 +333,7 @@ impl Fixture {
             project_slug: project.slug.clone(),
             chain,
             escrow,
+            connections: ConnectionsConfig::default(),
         };
 
         let _ = review_mode;
@@ -339,10 +357,32 @@ impl Fixture {
 
     fn strydes(&self) -> StrydeService {
         StrydeService::new(self.pool.clone(), Arc::new(SystemClock))
+            .with_github_repository_checker(Arc::new(PublicRepository))
     }
 
     fn submissions(&self) -> SubmissionService {
-        SubmissionService::new(self.pool.clone(), Arc::new(SystemClock))
+        SubmissionService::new(
+            self.pool.clone(),
+            Arc::new(SystemClock),
+            self.connections.clone(),
+        )
+    }
+
+    /// Make this deployment able to connect GitHub.
+    ///
+    /// The prerequisite gate is skipped when a provider is not configured,
+    /// because nothing a contributor could do would satisfy it. Tests about the
+    /// gate have to configure it the way a deployment would.
+    fn with_github_oauth(mut self) -> Self {
+        self.connections = ConnectionsConfig {
+            github: OAuthClient {
+                client_id: Some("test-client".to_string()),
+                client_secret: Some("test-secret".to_string()),
+                redirect_uri: Some("http://localhost:8080/callback".to_string()),
+            },
+            x: OAuthClient::default(),
+        };
+        self
     }
 
     async fn create_stryde(&self, capacity: i32, _review_mode: ReviewMode) -> Uuid {
@@ -716,7 +756,374 @@ async fn a_pending_submission_blocks_cancelling_the_stryde() {
 }
 
 #[tokio::test]
-async fn a_rejected_submission_can_be_replaced_with_a_new_revision() {
+async fn github_checks_require_a_connected_account_before_submitting() {
+    let fixture = Fixture::new(1, ReviewMode::Automatic)
+        .await
+        .with_github_oauth();
+    let stryde_id = fixture
+        .create_stryde_with_requirement(1, merged_pull_request_requirement())
+        .await;
+    fixture.fund(stryde_id, 1).await;
+
+    let requirement_id = fixture.requirement_id(stryde_id).await;
+
+    let error = fixture
+        .submissions()
+        .submit(
+            &fixture.contributor_actor(),
+            stryde_id,
+            work(requirement_id),
+        )
+        .await
+        .expect_err("the check needs a GitHub account");
+
+    assert_eq!(error.status(), axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(error.code(), "connection_required");
+}
+
+#[tokio::test]
+async fn github_checks_require_the_scopes_they_use() {
+    let fixture = Fixture::new(1, ReviewMode::Automatic)
+        .await
+        .with_github_oauth();
+    let stryde_id = fixture
+        .create_stryde_with_requirement(1, merged_pull_request_requirement())
+        .await;
+    fixture.fund(stryde_id, 1).await;
+
+    let requirement_id = fixture.requirement_id(stryde_id).await;
+    let mut conn = fixture.pool.acquire().await.expect("a connection");
+    let scopes = vec!["read:user".to_string()];
+    let provider_subject = format!("github-{}", fixture.contributor);
+    let connection = NewConnection {
+        user_id: fixture.contributor,
+        provider: ConnectionProvider::Github,
+        provider_subject: &provider_subject,
+        handle: Some("contributor"),
+        display_name: Some("Contributor"),
+        avatar_url: None,
+        scopes: &scopes,
+        access_token_ct: "test-ciphertext",
+        refresh_token_ct: None,
+        token_expires_at: None,
+    };
+
+    connections_repo::upsert(&mut conn, ids::new_id(), &connection)
+        .await
+        .expect("an active GitHub connection");
+    drop(conn);
+
+    let error = fixture
+        .submissions()
+        .submit(
+            &fixture.contributor_actor(),
+            stryde_id,
+            work(requirement_id),
+        )
+        .await
+        .expect_err("public repository access is required");
+
+    assert_eq!(error.status(), axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(error.code(), "connection_required");
+}
+
+#[tokio::test]
+async fn a_contributor_can_request_and_retry_an_automatic_payout() {
+    let fixture = Fixture::new(1, ReviewMode::Automatic).await;
+    let stryde_id = fixture
+        .create_stryde_with_requirement(1, merged_pull_request_requirement())
+        .await;
+    fixture.fund(stryde_id, 1).await;
+
+    let requirement_id = fixture.requirement_id(stryde_id).await;
+    let mut submission_work = work(requirement_id);
+    submission_work.evidence[0].uri = Some("https://github.com/acme/core/pull/1".to_string());
+    let submission = fixture
+        .submissions()
+        .submit(&fixture.contributor_actor(), stryde_id, submission_work)
+        .await
+        .expect("a submission");
+
+    sqlx::query(
+        "UPDATE submissions
+         SET status = 'verified', verification_status = 'requirements_met'
+         WHERE id = $1",
+    )
+    .bind(submission.id)
+    .execute(&fixture.pool)
+    .await
+    .expect("passing automatic verification");
+
+    let first = fixture
+        .submissions()
+        .request_payout(&fixture.contributor_actor(), submission.id)
+        .await
+        .expect("a payout request");
+    assert_eq!(first.payout_status, Some(PayoutStatus::Requested));
+    assert!(!first.actions.can_request_payout);
+
+    let job_id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM background_jobs
+         WHERE idempotency_key = $1",
+    )
+    .bind(format!("escrow-payout:{}", submission.id))
+    .fetch_one(&fixture.pool)
+    .await
+    .expect("the payout job");
+
+    sqlx::query("UPDATE background_jobs SET status = 'succeeded', attempts = 3 WHERE id = $1")
+        .bind(job_id)
+        .execute(&fixture.pool)
+        .await
+        .expect("a completed payout job");
+
+    let retry = fixture
+        .submissions()
+        .request_payout(&fixture.contributor_actor(), submission.id)
+        .await
+        .expect("a retry after a broken flow");
+    assert_eq!(retry.payout_status, Some(PayoutStatus::Requested));
+
+    let (retried_id, status, attempts): (Uuid, String, i32) = sqlx::query_as(
+        "SELECT id, status, attempts FROM background_jobs WHERE idempotency_key = $1",
+    )
+    .bind(format!("escrow-payout:{}", submission.id))
+    .fetch_one(&fixture.pool)
+    .await
+    .expect("the requeued payout job");
+
+    assert_eq!(retried_id, job_id);
+    assert_eq!(status, "queued");
+    assert_eq!(attempts, 0);
+}
+
+#[tokio::test]
+async fn payout_approval_requires_a_wallet_other_than_the_funder_wallet() {
+    let fixture = Fixture::new(1, ReviewMode::Manual).await;
+    let stryde_id = fixture.create_stryde(1, ReviewMode::Manual).await;
+    fixture.fund(stryde_id, 1).await;
+    let requirement_id = fixture.requirement_id(stryde_id).await;
+    let submission = fixture
+        .submissions()
+        .submit(
+            &fixture.contributor_actor(),
+            stryde_id,
+            work(requirement_id),
+        )
+        .await
+        .expect("a submission");
+
+    sqlx::query("UPDATE escrow_tasks SET funder_address = $2 WHERE stryde_id = $1")
+        .bind(stryde_id)
+        .bind(&fixture.contributor_wallet)
+        .execute(&fixture.pool)
+        .await
+        .expect("simulating a contributor wallet that funded the Stryde");
+
+    let error = fixture
+        .escrow
+        .approve(&fixture.owner_actor(), submission.id)
+        .await
+        .expect_err("the funding wallet cannot receive its own payout");
+    assert_eq!(error.code(), "payout_wallet_invalid");
+
+    let alternate_wallet = unique_address(0x22);
+    let mut conn = fixture.pool.acquire().await.expect("a connection");
+    wallets_repo::insert(
+        &mut conn,
+        ids::new_id(),
+        fixture.contributor,
+        CHAIN,
+        &alternate_wallet,
+        Some("alternate payout"),
+        false,
+    )
+    .await
+    .expect("an alternate payout wallet");
+    drop(conn);
+
+    let instruction = fixture
+        .escrow
+        .approve(&fixture.owner_actor(), submission.id)
+        .await
+        .expect("approval with the alternate payout wallet");
+    assert_eq!(instruction.call.contributor, alternate_wallet);
+}
+
+#[tokio::test]
+async fn an_unbroadcast_reserved_payout_is_redirected_away_from_the_funder_wallet() {
+    let fixture = Fixture::new(1, ReviewMode::Manual).await;
+    let stryde_id = fixture.create_stryde(1, ReviewMode::Manual).await;
+    fixture.fund(stryde_id, 1).await;
+    let requirement_id = fixture.requirement_id(stryde_id).await;
+    let submission = fixture
+        .submissions()
+        .submit(
+            &fixture.contributor_actor(),
+            stryde_id,
+            work(requirement_id),
+        )
+        .await
+        .expect("a submission");
+
+    fixture
+        .escrow
+        .approve(&fixture.owner_actor(), submission.id)
+        .await
+        .expect("the original payout slot");
+
+    sqlx::query("UPDATE escrow_tasks SET funder_address = $2 WHERE stryde_id = $1")
+        .bind(stryde_id)
+        .bind(&fixture.contributor_wallet)
+        .execute(&fixture.pool)
+        .await
+        .expect("simulating the payout destination matching the funder");
+
+    let alternate_wallet = unique_address(0x23);
+    let mut conn = fixture.pool.acquire().await.expect("a connection");
+    wallets_repo::insert(
+        &mut conn,
+        ids::new_id(),
+        fixture.contributor,
+        CHAIN,
+        &alternate_wallet,
+        Some("alternate payout"),
+        false,
+    )
+    .await
+    .expect("an alternate payout wallet");
+    drop(conn);
+
+    let instruction = fixture
+        .escrow
+        .approve(&fixture.owner_actor(), submission.id)
+        .await
+        .expect("repairing the unbroadcast payout slot");
+    assert_eq!(instruction.call.contributor, alternate_wallet);
+
+    let mut conn = fixture.pool.acquire().await.expect("a connection");
+    let slot = escrow_repo::find_slot_for_submission(&mut conn, submission.id)
+        .await
+        .expect("the payout slot query")
+        .expect("the reserved payout slot");
+    assert_eq!(slot.contributor_address, alternate_wallet);
+    assert_eq!(slot.state, "reserved");
+    assert!(slot.tx_hash.is_none());
+    assert!(slot.signed_transaction.is_none());
+}
+
+#[tokio::test]
+async fn a_reserved_slot_can_store_a_pending_signed_transaction() {
+    let fixture = Fixture::new(1, ReviewMode::Manual).await;
+    let stryde_id = fixture.create_stryde(1, ReviewMode::Manual).await;
+    fixture.fund(stryde_id, 1).await;
+
+    let requirement_id = fixture.requirement_id(stryde_id).await;
+    let submission = fixture
+        .submissions()
+        .submit(
+            &fixture.contributor_actor(),
+            stryde_id,
+            work(requirement_id),
+        )
+        .await
+        .expect("a submission");
+
+    fixture
+        .escrow
+        .approve(&fixture.owner_actor(), submission.id)
+        .await
+        .expect("an allocated payout slot");
+
+    let hash = unique_hash();
+    let signed_transaction = "0x02deadbeef";
+    let mut conn = fixture.pool.acquire().await.expect("a database connection");
+    let slot = escrow_repo::find_slot_for_submission(&mut conn, submission.id)
+        .await
+        .expect("the slot query")
+        .expect("the payout slot");
+    let original_recipient = slot.contributor_address.clone();
+
+    assert!(
+        escrow_repo::set_slot_signed_transaction(&mut conn, slot.id, &hash, signed_transaction)
+            .await
+            .expect("persisting a pending transaction")
+    );
+    assert!(
+        !escrow_repo::update_reserved_slot_recipient(&mut conn, slot.id, &unique_address(0x24))
+            .await
+            .expect("a signed payout must not be redirected")
+    );
+
+    let updated = escrow_repo::find_slot_for_submission(&mut conn, submission.id)
+        .await
+        .expect("the slot query")
+        .expect("the payout slot");
+    assert_eq!(updated.state, "reserved");
+    assert_eq!(updated.contributor_address, original_recipient);
+    assert_eq!(updated.tx_hash.as_deref(), Some(hash.as_str()));
+    assert_eq!(
+        updated.signed_transaction.as_deref(),
+        Some(signed_transaction)
+    );
+    assert!(updated.paid_at.is_none());
+}
+
+#[tokio::test]
+async fn operator_nonce_reservations_advance_past_pending_transactions() {
+    let fixture = Fixture::new(1, ReviewMode::Automatic).await;
+    let operator_address = unique_address(0x44);
+    let first_pool = fixture.pool.clone();
+    let first_address = operator_address.clone();
+    let first = tokio::spawn(async move {
+        let mut tx = first_pool.begin().await.expect("a transaction");
+        escrow_repo::lock_operator_nonce(&mut tx, CHAIN as i64, &first_address)
+            .await
+            .expect("the nonce lock");
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        let nonce = escrow_repo::reserve_operator_nonce(&mut tx, CHAIN as i64, &first_address, 7)
+            .await
+            .expect("the first nonce");
+        tx.commit().await.expect("the first reservation");
+        nonce
+    });
+
+    let second_pool = fixture.pool.clone();
+    let second_address = operator_address.clone();
+    let second = tokio::spawn(async move {
+        let mut tx = second_pool.begin().await.expect("a transaction");
+        escrow_repo::lock_operator_nonce(&mut tx, CHAIN as i64, &second_address)
+            .await
+            .expect("the nonce lock");
+        let nonce = escrow_repo::reserve_operator_nonce(&mut tx, CHAIN as i64, &second_address, 7)
+            .await
+            .expect("the next nonce");
+        tx.commit().await.expect("the second reservation");
+        nonce
+    });
+
+    let mut nonces = [
+        first.await.expect("the first worker"),
+        second.await.expect("the second worker"),
+    ];
+    nonces.sort_unstable();
+    assert_eq!(nonces, [7, 8]);
+
+    let mut tx = fixture.pool.begin().await.expect("a transaction");
+    escrow_repo::lock_operator_nonce(&mut tx, CHAIN as i64, &operator_address)
+        .await
+        .expect("the nonce lock");
+    assert_eq!(
+        escrow_repo::reserve_operator_nonce(&mut tx, CHAIN as i64, &operator_address, 12)
+            .await
+            .expect("the chain's newer pending nonce"),
+        12
+    );
+    tx.commit().await.expect("the third reservation");
+}
+
+#[tokio::test]
+async fn a_rejected_submission_is_final() {
     let fixture = Fixture::new(1, ReviewMode::Manual).await;
     let stryde_id = fixture.create_stryde(1, ReviewMode::Manual).await;
     fixture.fund(stryde_id, 1).await;
@@ -743,7 +1150,7 @@ async fn a_rejected_submission_can_be_replaced_with_a_new_revision() {
         .await
         .expect("a rejection");
 
-    let second = fixture
+    let error = fixture
         .submissions()
         .submit(
             &fixture.contributor_actor(),
@@ -751,10 +1158,90 @@ async fn a_rejected_submission_can_be_replaced_with_a_new_revision() {
             work(requirement_id),
         )
         .await
-        .expect("a new revision");
+        .expect_err("a contributor submits once");
 
-    assert_eq!(second.revision, 2);
-    assert_eq!(fixture.status(stryde_id).await, StrydeStatus::Open);
+    assert_eq!(error.status(), axum::http::StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn completing_a_stryde_closes_the_submissions_it_can_no_longer_decide() {
+    let fixture = Fixture::new(1, ReviewMode::Manual).await;
+    let stryde_id = fixture.create_stryde(1, ReviewMode::Manual).await;
+    fixture.fund(stryde_id, 1).await;
+
+    let requirement_id = fixture.requirement_id(stryde_id).await;
+
+    let other = create_user(&fixture.pool, "other").await;
+    link_wallet(&fixture.pool, other).await;
+    let other_actor = Actor::user(other, PlatformRole::User);
+
+    let accepted = fixture
+        .submissions()
+        .submit(
+            &fixture.contributor_actor(),
+            stryde_id,
+            work(requirement_id),
+        )
+        .await
+        .expect("first submission");
+
+    let waiting = fixture
+        .submissions()
+        .submit(&other_actor, stryde_id, work(requirement_id))
+        .await
+        .expect("second submission");
+
+    let instruction = fixture
+        .escrow
+        .approve(&fixture.owner_actor(), accepted.id)
+        .await
+        .expect("an approved place");
+
+    let payout = unique_hash();
+    fixture.chain.set_task(fixture.funded_task(1, 1, false));
+    fixture.chain.push(VerifiedEscrowEvent {
+        kind: EscrowTransactionKind::Payout,
+        task_key: task_key(stryde_id),
+        tx_hash: payout.clone(),
+        block_number: 12,
+        from_address: Some(fixture.owner_wallet.clone()),
+        actor_address: Some(fixture.contributor_wallet.clone()),
+        amount: Some(AMOUNT.to_string()),
+        slot_index: Some(0),
+        evidence_hash: Some(instruction.call.evidence_hash.clone()),
+    });
+
+    fixture
+        .escrow
+        .confirm_payout(&fixture.owner_actor(), accepted.id, &payout)
+        .await
+        .expect("a confirmed payout");
+
+    assert_eq!(fixture.status(stryde_id).await, StrydeStatus::Completed);
+
+    let closed = fixture
+        .submissions()
+        .view_one(&fixture.owner_actor(), waiting.id)
+        .await
+        .expect("the closed submission");
+
+    assert_eq!(
+        closed.status,
+        stryde_api::domain::SubmissionStatus::Rejected
+    );
+
+    let review = closed.review.expect("a closure review");
+    assert_eq!(
+        review.reviewer_kind,
+        stryde_api::modules::submissions::ReviewerKind::StrydeBot
+    );
+    assert!(
+        review
+            .comment
+            .as_deref()
+            .is_some_and(|comment| comment.contains("This Stryde is complete")),
+        "the contributor is told why"
+    );
 }
 
 #[tokio::test]

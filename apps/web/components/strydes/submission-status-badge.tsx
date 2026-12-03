@@ -1,20 +1,21 @@
 import { cn } from "@/lib/utils"
-import type { SubmissionStatus } from "@/lib/api"
+import type { SubmissionStatus, SubmissionVerification } from "@/lib/api"
 import { submissionStatusLabel } from "@/lib/format"
 import { submissionTone, toneClasses, toneDot } from "@/lib/status"
 
 /**
- * The state of one delivered revision.
+ * The state of one delivery.
  *
- * Distinct from `StatusBadge`, which reports the Stryde's status. The two differ
- * while a revision is under review, and a contributor tracking their own work
- * cares about the revision.
+ * Distinct from `StatusBadge`, which reports the Stryde's status. The
+ * verification verdict refines "submitted" into checking, waiting, or unmet.
  */
 export function SubmissionStatusBadge({
     status,
+    verification,
     className,
 }: {
     status: SubmissionStatus
+    verification?: SubmissionVerification | null
     className?: string
 }) {
     const tone = submissionTone(status)
@@ -32,7 +33,7 @@ export function SubmissionStatusBadge({
                 data-live={status === "submitted" ? "" : undefined}
                 className={cn("size-1.5 rounded-full", toneDot(tone))}
             />
-            {submissionStatusLabel(status)}
+            {submissionStatusLabel(status, verification)}
         </span>
     )
 }

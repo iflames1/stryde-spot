@@ -1,11 +1,7 @@
 //! Submissions and reviews: the work delivered, and the decision on it.
 //!
-//! A submission is one *revision*, not a mutable record. Requesting changes does
-//! not edit the revision the reviewer just read — it closes that one and the
-//! contributor opens the next. That is what makes "here is what you asked me to
-//! change, and here is the revision that changed it" a fact in the data rather
-//! than a claim in a comment, and it is why revision history survives a
-//! resubmission instead of being overwritten by it.
+//! A contributor submits once per Stryde. A rejection is final, so there is no
+//! revision history to keep and no "Revision 2": one person, one delivery.
 //!
 //! Evidence is deliberately generic. Nothing in this module knows what a GitHub
 //! pull request or a transaction hash is: `kind` says what shape an artefact has
@@ -26,19 +22,20 @@ use crate::domain::{
     VerificationStatus,
 };
 
-/// What a viewer may do with one revision, from where they stand.
+/// What a viewer may do with one submission, from where they stand.
 #[derive(Debug, Clone, Copy, serde::Serialize, utoipa::ToSchema)]
 pub struct SubmissionActions {
-    /// The revision is awaiting a decision and this viewer may decide it.
+    /// The submission is awaiting a decision and this viewer may decide it.
     pub can_review: bool,
+    /// The contributor may ask the worker to retry its automatic payout.
+    pub can_request_payout: bool,
 }
 
-/// One revision, with its evidence and its decision.
+/// One submission, with its evidence and its decision.
 #[derive(Debug, Clone, serde::Serialize, utoipa::ToSchema)]
 pub struct SubmissionView {
     pub id: Uuid,
     pub stryde_id: Uuid,
-    pub revision: i32,
     pub contributor_user_id: Uuid,
     /// The contributor's handle, so the history reads without a second request.
     pub contributor_handle: Option<String>,
@@ -49,14 +46,25 @@ pub struct SubmissionView {
     pub slot_index: Option<i32>,
     pub created_at: DateTime<Utc>,
     pub evidence: Vec<EvidenceView>,
-    /// The decision on this revision, once there is one.
+    /// The decision on this submission, once there is one.
     pub review: Option<ReviewView>,
     /// What the verification engine concluded, when anything was checked.
     pub verification: Option<VerificationReport>,
+    /// The latest automatic payout job or confirmed payment, when applicable.
+    pub payout_status: Option<PayoutStatus>,
     pub actions: SubmissionActions,
 }
 
-/// The verification results for one revision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PayoutStatus {
+    Requested,
+    Processing,
+    Failed,
+    Paid,
+}
+
+/// The verification results for one submission.
 ///
 /// A report rather than a boolean, and that is the whole point of the design: a
 /// contributor needs to know *which* condition failed and why, and a reviewer
@@ -163,7 +171,7 @@ impl From<&crate::modules::verification::repo::Run> for ConditionResult {
     }
 }
 
-/// One requirement this revision has evidence against.
+/// One requirement this submission has evidence against.
 ///
 /// A summary rather than the full requirement, because the requirement list
 /// belongs to the Stryde and is already loaded with it.
@@ -194,7 +202,7 @@ impl From<repo::Evidence> for EvidenceView {
     }
 }
 
-/// The decision on a revision.
+/// The decision on a submission.
 #[derive(Debug, Clone, serde::Serialize, utoipa::ToSchema)]
 pub struct ReviewView {
     pub id: Uuid,
@@ -203,11 +211,26 @@ pub struct ReviewView {
     pub reviewer_user_id: Option<Uuid>,
     pub reviewer_handle: Option<String>,
     pub reviewer_display_name: Option<String>,
+    /// `person` or `stryde_bot`. A closure is attributed to the platform rather
+    /// than to an organization member who did not act.
+    pub reviewer_kind: ReviewerKind,
     pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewerKind {
+    Person,
+    StrydeBot,
 }
 
 impl From<repo::ReviewRow> for ReviewView {
     fn from(row: repo::ReviewRow) -> Self {
+        let kind = match row.review.reviewer_agent_id {
+            Some(_) => ReviewerKind::StrydeBot,
+            None => ReviewerKind::Person,
+        };
+
         Self {
             id: row.review.id,
             decision: row.review.decision,
@@ -215,12 +238,13 @@ impl From<repo::ReviewRow> for ReviewView {
             reviewer_user_id: row.review.reviewer_user_id,
             reviewer_handle: row.reviewer_handle,
             reviewer_display_name: row.reviewer_display_name,
+            reviewer_kind: kind,
             created_at: row.review.created_at,
         }
     }
 }
 
-/// A page of revisions.
+/// A page of submissions.
 #[derive(Debug, Clone, serde::Serialize, utoipa::ToSchema)]
 pub struct SubmissionPage {
     pub data: Vec<SubmissionView>,

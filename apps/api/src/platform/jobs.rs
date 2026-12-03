@@ -34,6 +34,8 @@ pub enum JobKind {
     StrydeExpire,
     /// Check a submission's conditions against their providers.
     VerificationRun,
+    /// Retry an automatic payout independently from verification.
+    EscrowPayout,
 }
 
 impl JobKind {
@@ -43,6 +45,7 @@ impl JobKind {
             JobKind::SessionReap => "session.reap",
             JobKind::StrydeExpire => "stryde.expire",
             JobKind::VerificationRun => "verification.run",
+            JobKind::EscrowPayout => "escrow.payout",
         }
     }
 
@@ -52,6 +55,7 @@ impl JobKind {
             "session.reap" => Some(JobKind::SessionReap),
             "stryde.expire" => Some(JobKind::StrydeExpire),
             "verification.run" => Some(JobKind::VerificationRun),
+            "escrow.payout" => Some(JobKind::EscrowPayout),
             _ => None,
         }
     }
@@ -125,6 +129,54 @@ pub async fn enqueue(conn: &mut PgConnection, draft: JobDraft) -> sqlx::Result<O
     .await?;
 
     Ok((result.rows_affected() == 1).then_some(id))
+}
+
+/// Enqueue a job, or make its existing idempotent job runnable again.
+///
+/// Queued and running work is left alone. Completed or exhausted work can be
+/// retried, which is needed for an explicit user-requested recovery action.
+pub async fn enqueue_or_requeue(conn: &mut PgConnection, draft: JobDraft) -> sqlx::Result<Uuid> {
+    let id = ids::new_id();
+    let idempotency_key = draft.idempotency_key.clone();
+
+    let updated = sqlx::query(
+        r#"
+        INSERT INTO background_jobs (id, kind, payload, run_at, max_attempts, idempotency_key)
+        VALUES ($1, $2, $3, COALESCE($4, now()), $5, $6)
+        ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL
+        DO UPDATE SET
+            status = 'queued',
+            run_at = COALESCE(EXCLUDED.run_at, now()),
+            attempts = 0,
+            max_attempts = EXCLUDED.max_attempts,
+            locked_by = NULL,
+            locked_at = NULL,
+            last_error = NULL
+        WHERE background_jobs.status IN ('succeeded', 'failed', 'dead')
+        RETURNING id
+        "#,
+    )
+    .bind(id)
+    .bind(draft.kind.as_str())
+    .bind(sqlx::types::Json(draft.payload))
+    .bind(draft.run_at)
+    .bind(draft.max_attempts)
+    .bind(draft.idempotency_key)
+    .fetch_optional(&mut *conn)
+    .await?;
+
+    if let Some(row) = updated {
+        return Ok(row.get("id"));
+    }
+
+    let Some(idempotency_key) = idempotency_key else {
+        return Err(sqlx::Error::RowNotFound);
+    };
+
+    sqlx::query_scalar("SELECT id FROM background_jobs WHERE idempotency_key = $1")
+        .bind(idempotency_key)
+        .fetch_one(&mut *conn)
+        .await
 }
 
 /// A claimed job, handed to a handler.

@@ -65,6 +65,8 @@ pub struct VerificationContext<'a> {
     /// The contributor's access token for this provider, when the requirement
     /// needs one and the account has connected it.
     pub access_token: Option<&'a crate::platform::crypto::Secret<String>>,
+    /// The provider account name associated with the contributor's token.
+    pub account_handle: Option<&'a str>,
     pub now: DateTime<Utc>,
 }
 

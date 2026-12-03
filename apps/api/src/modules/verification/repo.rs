@@ -147,7 +147,7 @@ pub async fn latest_for_submission(conn: &mut Conn, submission_id: Uuid) -> sqlx
 
 /// The latest attempt for each condition of several submissions.
 ///
-/// One query for a page rather than one per revision, because a history is
+/// One query for a page rather than one per submission.
 /// exactly where a per-row query becomes an N+1.
 pub async fn latest_for(
     conn: &mut Conn,
@@ -244,7 +244,8 @@ pub async fn set_submission_state(
         "UPDATE submissions
          SET verification_status = $2,
              verified_at = CASE WHEN $2 = 'not_run' THEN NULL ELSE now() END
-         WHERE id = $1",
+         WHERE id = $1
+           AND status IN ('submitted', 'verified')",
     )
     .bind(submission_id)
     .bind(status.as_str())

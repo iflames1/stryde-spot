@@ -152,6 +152,33 @@ impl JobHandler for VerificationRunHandler {
             .await
         {
             Ok(evaluation) => {
+                if evaluation.status == crate::domain::SubmissionVerification::RequirementsMet
+                    && self.escrow.is_some()
+                {
+                    let automatic: bool = sqlx::query_scalar(
+                        "SELECT review_mode = 'automatic' FROM strydes WHERE id = $1",
+                    )
+                    .bind(payload.stryde_id)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .map_err(|error| HandlerError::Transient(error.to_string()))?;
+
+                    if automatic {
+                        crate::platform::jobs::enqueue_or_requeue(
+                            &mut tx,
+                            crate::platform::jobs::JobDraft::new(
+                                JobKind::EscrowPayout,
+                                EscrowPayoutPayload {
+                                    submission_id: payload.submission_id,
+                                },
+                            )
+                            .idempotent(format!("escrow-payout:{}", payload.submission_id)),
+                        )
+                        .await
+                        .map_err(|error| HandlerError::Transient(error.to_string()))?;
+                    }
+                }
+
                 tx.commit()
                     .await
                     .map_err(|error| HandlerError::Transient(error.to_string()))?;
@@ -163,24 +190,6 @@ impl JobHandler for VerificationRunHandler {
                     "verified a submission"
                 );
 
-                // A passing automatic Stryde is paid now. A manual one waits for
-                // the organization even when its checks passed.
-                if evaluation.status == crate::domain::SubmissionVerification::RequirementsMet
-                    && let Some(escrow) = &self.escrow
-                {
-                    match escrow.autopay(payload.submission_id).await {
-                        Ok(_) => {}
-                        Err(error) if error.status().is_client_error() => {
-                            // A taken place or a closed Stryde will not change on
-                            // a retry.
-                            tracing::warn!(%error, "automatic payout refused");
-                        }
-                        Err(error) => {
-                            return Err(HandlerError::Transient(error.to_string()));
-                        }
-                    }
-                }
-
                 // A condition still waiting on a provider is not a failure of the
                 // job: the queue would burn its attempts retrying, and the retry
                 // sweep owns that cadence instead.
@@ -189,12 +198,64 @@ impl JobHandler for VerificationRunHandler {
             Err(error) => {
                 let _ = tx.rollback().await;
 
+                if error.code() == crate::error::codes::SUBMISSION_CLOSED {
+                    tracing::debug!(
+                        %payload.submission_id,
+                        "skipped verification for a submission that is no longer open"
+                    );
+                    return Ok(());
+                }
+
                 // Verification is a sequence of outbound calls, so the failure is
                 // usually a provider that is briefly unavailable. A retry is right,
                 // and the submission stays `pending` until it succeeds or the
                 // sweep gives up and routes it to a person.
                 Err(HandlerError::Transient(error.to_string()))
             }
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct EscrowPayoutPayload {
+    pub submission_id: Uuid,
+}
+
+/// Performs an automatic payout independently from verification, so a payout
+/// failure can be retried without re-running checks on a decided submission.
+pub struct EscrowPayoutHandler {
+    escrow: Arc<EscrowService>,
+}
+
+impl EscrowPayoutHandler {
+    pub fn new(escrow: Arc<EscrowService>) -> Self {
+        Self { escrow }
+    }
+}
+
+#[async_trait]
+impl JobHandler for EscrowPayoutHandler {
+    fn kind(&self) -> JobKind {
+        JobKind::EscrowPayout
+    }
+
+    async fn run(&self, job: &ClaimedJob) -> Result<(), HandlerError> {
+        let payload: EscrowPayoutPayload =
+            serde_json::from_value(job.payload.clone()).map_err(|error| {
+                HandlerError::Permanent(format!("malformed escrow.payout payload: {error}"))
+            })?;
+
+        match self.escrow.autopay(payload.submission_id).await {
+            Ok(_) => Ok(()),
+            Err(error) if error.status().is_client_error() => {
+                tracing::warn!(
+                    submission_id = %payload.submission_id,
+                    %error,
+                    "automatic payout was refused"
+                );
+                Err(HandlerError::Permanent(error.to_string()))
+            }
+            Err(error) => Err(HandlerError::Transient(error.to_string())),
         }
     }
 }
@@ -207,7 +268,13 @@ pub fn build_registry(
 ) -> JobRegistry {
     let mut registry = JobRegistry::new();
     registry.register(Arc::new(EmailSendHandler::new(email)));
-    registry.register(Arc::new(VerificationRunHandler::new(engine, escrow)));
+    registry.register(Arc::new(VerificationRunHandler::new(
+        engine,
+        escrow.clone(),
+    )));
+    if let Some(escrow) = escrow {
+        registry.register(Arc::new(EscrowPayoutHandler::new(escrow)));
+    }
     registry
 }
 

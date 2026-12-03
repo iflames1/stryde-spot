@@ -103,8 +103,7 @@ export function DashboardOverview() {
                                         {item.title}
                                     </span>
                                     <span className="text-xs text-muted-foreground">
-                                        {item.contributor_name} · Revision{" "}
-                                        {item.revision} ·{" "}
+                                        {item.contributor_name} ·{" "}
                                         {relativeTime(item.submitted_at)}
                                     </span>
                                 </Link>

@@ -50,6 +50,16 @@ pub struct PreviewResponse {
     pub data: Vec<PreviewedCondition>,
 }
 
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct GithubRepositoryRequest {
+    pub repository: String,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct GithubRepositoryResponse {
+    pub is_public: bool,
+}
+
 /// Every condition a creator can configure.
 ///
 /// Public, because a contributor deciding whether to take work on needs to
@@ -121,21 +131,46 @@ pub async fn preview(Json(request): Json<PreviewRequest>) -> AppResult<Json<Prev
     Ok(Json(PreviewResponse { data }))
 }
 
+/// Confirm that a repository is public before a creator saves a GitHub condition.
+#[utoipa::path(
+    post,
+    path = "/api/v1/verification/github-repository",
+    tag = "verification",
+    request_body = GithubRepositoryRequest,
+    responses(
+        (status = 200, description = "The repository is public", body = GithubRepositoryResponse),
+        (status = 422, description = "The repository is private or unavailable", body = crate::error::ProblemDetails),
+        (status = 503, description = "GitHub could not be reached", body = crate::error::ProblemDetails),
+    ),
+)]
+pub async fn check_github_repository(
+    State(state): State<AppState>,
+    _authorized: Authorized,
+    Json(request): Json<GithubRepositoryRequest>,
+) -> AppResult<Json<GithubRepositoryResponse>> {
+    state
+        .strydes
+        .check_github_repository(&request.repository)
+        .await?;
+
+    Ok(Json(GithubRepositoryResponse { is_public: true }))
+}
+
 /// Run a submission's checks again.
 ///
 /// For a condition that was `inconclusive` because a provider was briefly
 /// unavailable, which is the case a contributor can do something about by
 /// waiting and trying again. A `failed` condition is not re-run into a pass: the
-/// work itself has to change, which means a new revision.
+/// work itself has to change.
 #[utoipa::path(
     post,
     path = "/api/v1/submissions/{submission_id}/verify",
     tag = "verification",
-    params(("submission_id" = Uuid, Path, description = "The revision to check again")),
+    params(("submission_id" = Uuid, Path, description = "The submission to check again")),
     responses(
         (status = 200, description = "The new results", body = SubmissionView),
         (status = 403, description = "Not permitted to see this work", body = crate::error::ProblemDetails),
-        (status = 409, description = "The revision has already been decided", body = crate::error::ProblemDetails),
+        (status = 409, description = "The submission has already been decided", body = crate::error::ProblemDetails),
     ),
 )]
 pub async fn reverify(
@@ -148,7 +183,7 @@ pub async fn reverify(
         .reverify(&authorized.actor, submission_id)
         .await?;
 
-    // The whole revision is returned rather than just the results, so the client
+    // The whole submission is returned rather than just the results, so the client
     // renders one consistent document instead of merging a partial answer into
     // state it already had.
     Ok(Json(

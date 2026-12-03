@@ -1,10 +1,8 @@
 //! GitHub verification.
 //!
-//! Two ways to answer a question, and the order matters. If the contributor
-//! submitted a link to a pull request or an issue, that artefact is checked: one
-//! request, unambiguous about *which* pull request is meant. If they submitted
-//! nothing to point at, the account's recent activity is searched instead. The
-//! second is less precise, so it is the fallback rather than the default.
+//! Contributors submit the exact pull request or issue URL they want checked.
+//! This keeps the check bounded to one artifact and avoids an expensive search
+//! through the linked account's activity.
 //!
 //! The distinction that carries the most weight here is between "this does not
 //! exist" and "we cannot see this". A 404 from a public repository means the pull
@@ -17,11 +15,80 @@
 use serde_json::{Value, json};
 
 use crate::domain::{EvidenceKind, VerificationFailure, VerificationProvider};
+use crate::error::{AppError, AppResult, codes};
 use crate::modules::verification::{
     Evidence, Outcome, Requirement, VerificationContext, VerificationProvider as Provider,
 };
 
 const API: &str = "https://api.github.com";
+
+/// Refuse repositories the OAuth app cannot reliably read.
+pub async fn ensure_public_repository(http: &reqwest::Client, repository: &str) -> AppResult<()> {
+    if !super::params::is_valid_repository(repository) {
+        return Err(AppError::field(
+            "repository",
+            "Use owner/name, for example acme/core.",
+        ));
+    }
+
+    let response = http
+        .get(format!("{API}/repos/{repository}"))
+        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+        .header(reqwest::header::USER_AGENT, USER_AGENT)
+        .send()
+        .await
+        .map_err(|error| {
+            tracing::warn!(%repository, ?error, "could not check GitHub repository visibility");
+            AppError::unavailable(
+                codes::UNAVAILABLE,
+                "GitHub could not be reached to check repository visibility. Try again shortly.",
+            )
+        })?;
+
+    let status = response.status();
+    if status.is_success() {
+        let payload: Value = response.json().await.map_err(|error| {
+            tracing::warn!(%repository, ?error, "GitHub repository response was unreadable");
+            AppError::unavailable(
+                codes::UNAVAILABLE,
+                "GitHub's repository visibility could not be confirmed. Try again shortly.",
+            )
+        })?;
+
+        return match payload.get("private").and_then(Value::as_bool) {
+            Some(false) => Ok(()),
+            Some(true) => Err(private_repository_error()),
+            None => Err(AppError::unavailable(
+                codes::UNAVAILABLE,
+                "GitHub's repository visibility could not be confirmed. Try again shortly.",
+            )),
+        };
+    }
+
+    if status.as_u16() == 403 && is_rate_limited(&response) {
+        return Err(AppError::unavailable(
+            codes::UNAVAILABLE,
+            "GitHub is rate limiting repository checks. Try again shortly.",
+        ));
+    }
+
+    if status.as_u16() == 404 {
+        return Err(private_repository_error());
+    }
+
+    tracing::warn!(%repository, %status, "GitHub repository visibility check failed");
+    Err(AppError::unavailable(
+        codes::UNAVAILABLE,
+        "GitHub could not confirm repository visibility. Try again shortly.",
+    ))
+}
+
+fn private_repository_error() -> AppError {
+    AppError::unprocessable(
+        codes::VALIDATION_FAILED,
+        "This repository isn't publicly accessible. Private repositories aren't currently supported; check the owner and repository name.",
+    )
+}
 
 pub struct GithubProvider;
 
@@ -79,8 +146,14 @@ impl Provider for GithubProvider {
                 return Outcome::inconclusive(
                     VerificationFailure::MissingAuthorization,
                     format!(
-                        "We cannot see {repository}. If it is private, reconnect GitHub and allow access to private repositories."
+                        "{repository} is not publicly accessible. Private repositories are not currently supported."
                     ),
+                );
+            }
+            RepositoryState::AuthorizationRejected => {
+                return Outcome::inconclusive(
+                    VerificationFailure::MissingAuthorization,
+                    "GitHub rejected access to your account. Reconnect GitHub and try again.",
                 );
             }
             RepositoryState::RateLimited => {
@@ -92,29 +165,46 @@ impl Provider for GithubProvider {
             RepositoryState::Unreachable => {
                 return Outcome::inconclusive(
                     VerificationFailure::Transient,
-                    "We could not reach GitHub just now. This will be tried again.",
+                    "GitHub could not confirm access to this repository. Check the connection and try again.",
                 );
             }
         }
 
-        if let Some(target) = find_reference(requirement, evidence) {
-            return self
-                .check_reference(ctx, token.expose(), requirement, &repository, &target)
-                .await;
-        }
+        let Some(target) = find_reference(requirement, evidence) else {
+            let artifact = if requirement.method.starts_with("issue_") {
+                "issue"
+            } else {
+                "pull request"
+            };
+            return Outcome::failed(
+                format!("Add the full GitHub URL to the {artifact} you want checked."),
+                json!({ "evidence_required": true }),
+            );
+        };
 
-        self.search_activity(ctx, token.expose(), requirement, &repository)
+        self.check_reference(ctx, token.expose(), requirement, &repository, &target)
             .await
     }
 }
 
 enum RepositoryState {
     Visible,
-    /// A 404 or a 403 on a repository that exists: private, or the token cannot
-    /// reach it.
+    /// The repository is missing or isn't accessible to this connection.
     NotVisible,
+    AuthorizationRejected,
     RateLimited,
     Unreachable,
+}
+
+fn classify_repository_status(status: u16, rate_limited: bool) -> RepositoryState {
+    match status {
+        200..=299 => RepositoryState::Visible,
+        401 => RepositoryState::AuthorizationRejected,
+        404 => RepositoryState::NotVisible,
+        403 if rate_limited => RepositoryState::RateLimited,
+        429 => RepositoryState::RateLimited,
+        _ => RepositoryState::Unreachable,
+    }
 }
 
 /// A pull request or issue the contributor pointed at.
@@ -132,55 +222,51 @@ pub enum ReferenceKind {
     Issue,
 }
 
-/// Read a GitHub reference out of the submitted evidence.
-///
-/// Accepts a URL or a payload that carries the parts, because the interface offers
-/// a link box and a pasted `owner/repo#12` are both things a person types.
+/// Read a full GitHub pull request or issue URL out of submitted evidence.
 pub fn read_reference(raw: &str) -> Option<Reference> {
-    let text = raw.trim();
-
-    // `https://github.com/owner/repo/pull/12` and `/issues/12`.
-    if let Some(rest) = text
-        .split("github.com/")
-        .nth(1)
-        .or_else(|| text.strip_prefix('/'))
+    let url = reqwest::Url::parse(raw.trim()).ok()?;
+    if url.scheme() != "https"
+        || url.host_str() != Some("github.com")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
     {
-        let parts: Vec<&str> = rest.trim_start_matches('/').split('/').collect();
-        if parts.len() >= 4 {
-            let kind = match parts[2] {
-                "pull" => Some(ReferenceKind::PullRequest),
-                "issues" => Some(ReferenceKind::Issue),
-                _ => None,
-            };
-            if let (Some(kind), Ok(number)) = (kind, parts[3].parse::<i64>()) {
-                return Some(Reference {
-                    owner: parts[0].to_string(),
-                    repository: parts[1].to_string(),
-                    kind,
-                    number,
-                });
-            }
-        }
+        return None;
     }
 
-    // `owner/repo#12`.
-    if let Some((path, number)) = text.split_once('#')
-        && let Ok(number) = number.trim().parse::<i64>()
+    let path = url.path().strip_prefix('/')?;
+    let parts: Vec<&str> = path.split('/').collect();
+    if parts.len() != 4
+        || parts.iter().any(|part| part.is_empty())
+        || !valid_repository_part(parts[0])
+        || !valid_repository_part(parts[1])
     {
-        let parts: Vec<&str> = path.trim().split('/').collect();
-        if parts.len() == 2 {
-            return Some(Reference {
-                owner: parts[0].to_string(),
-                repository: parts[1].to_string(),
-                // A bare reference is almost always a pull request, and the
-                // checks that read one are the checks a link is submitted for.
-                kind: ReferenceKind::PullRequest,
-                number,
-            });
-        }
+        return None;
     }
 
-    None
+    let kind = match parts[2] {
+        "pull" => ReferenceKind::PullRequest,
+        "issues" => ReferenceKind::Issue,
+        _ => return None,
+    };
+    let number = parts[3].parse::<i64>().ok()?;
+    if number <= 0 {
+        return None;
+    }
+
+    Some(Reference {
+        owner: parts[0].to_string(),
+        repository: parts[1].to_string(),
+        kind,
+        number,
+    })
+}
+
+fn valid_repository_part(value: &str) -> bool {
+    !value.is_empty()
+        && value.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.')
+        })
 }
 
 /// The reference this requirement's evidence points at.
@@ -381,103 +467,27 @@ pub fn interpret_issue(params: &Value, issue: &Value) -> Outcome {
     }))
 }
 
-/// Whether a search result satisfies a requirement.
-///
-/// Used for the fallback path, where the contributor submitted no link and the
-/// check has looked at their recent activity instead. The filtering that GitHub's
-/// search did not do is done here.
-pub fn interpret_search(
-    method: &str,
-    params: &Value,
-    items: &[Value],
-    since: Option<chrono::DateTime<chrono::Utc>>,
-) -> Outcome {
-    let matching: Vec<&Value> = items
-        .iter()
-        .filter(|item| {
-            if let Some(since) = since
-                && let Some(created) = item
-                    .get("created_at")
-                    .and_then(Value::as_str)
-                    .and_then(|raw| raw.parse::<chrono::DateTime<chrono::Utc>>().ok())
-                && created < since
-            {
-                return false;
-            }
-
-            if let Some(expected) = params.get("title_contains").and_then(Value::as_str) {
-                let title = item
-                    .get("title")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                if !title.to_lowercase().contains(&expected.to_lowercase()) {
-                    return false;
-                }
-            }
-
-            if let Some(expected) = params.get("label").and_then(Value::as_str) {
-                let carries = item
-                    .get("labels")
-                    .and_then(Value::as_array)
-                    .map(|labels| {
-                        labels.iter().any(|label| {
-                            label
-                                .get("name")
-                                .and_then(Value::as_str)
-                                .is_some_and(|name| name.eq_ignore_ascii_case(expected))
-                        })
-                    })
-                    .unwrap_or(false);
-
-                if !carries {
-                    return false;
-                }
-            }
-
-            true
-        })
-        .collect();
-
-    if matching.is_empty() {
-        let what = if method.starts_with("issue_") {
-            "an issue"
-        } else {
-            "a pull request"
-        };
-
-        return Outcome::failed(
-            format!(
-                "No matching {what} was found in your recent GitHub activity. Submit a link to it, and this will be checked again."
-            ),
-            json!({ "searched": items.len() }),
-        );
-    }
-
-    Outcome::passed(json!({
-        "matched": matching.len(),
-        "first": matching[0].get("html_url"),
-        "title": matching[0].get("title"),
-    }))
-}
-
 /// Interpret a GitHub API failure.
 ///
 /// The classification is the point: 401 means the credential is gone and the user
-/// has to reconnect, 403 with no remaining quota means wait, and anything else is
-/// either a fact about the request or a provider problem.
+/// has to reconnect, rate-limited 403s should retry, and other 403s are ambiguous.
 pub fn classify(status: u16, rate_limited: bool, body: &str) -> Outcome {
     match status {
         401 => Outcome::inconclusive(
             VerificationFailure::MissingAuthorization,
             "GitHub rejected our access to your account. Reconnect GitHub to continue.",
         ),
-        403 if rate_limited => Outcome::pending(
+        403 if rate_limited || is_secondary_rate_limit_body(body) => Outcome::pending(
+            VerificationFailure::Transient,
+            "GitHub is rate limiting us. This will be checked again shortly.",
+        ),
+        429 => Outcome::pending(
             VerificationFailure::Transient,
             "GitHub is rate limiting us. This will be checked again shortly.",
         ),
         403 => Outcome::inconclusive(
-            VerificationFailure::MissingAuthorization,
-            "We do not have permission to read that on GitHub. Reconnect GitHub and allow access to it.",
+            VerificationFailure::Transient,
+            "GitHub could not confirm access to this repository. Check the connection and try again.",
         ),
         404 => Outcome::inconclusive(
             VerificationFailure::MissingAuthorization,
@@ -532,19 +542,9 @@ impl GithubProvider {
             .await;
 
         match response {
-            Ok(response) if response.status().is_success() => RepositoryState::Visible,
-            Ok(response) => match response.status().as_u16() {
-                404 | 403 => {
-                    if is_rate_limited(&response) {
-                        RepositoryState::RateLimited
-                    } else {
-                        RepositoryState::NotVisible
-                    }
-                }
-                401 => RepositoryState::NotVisible,
-                429 => RepositoryState::RateLimited,
-                _ => RepositoryState::Unreachable,
-            },
+            Ok(response) => {
+                classify_repository_status(response.status().as_u16(), is_rate_limited(&response))
+            }
             Err(error) => {
                 tracing::warn!(?error, "could not reach GitHub");
                 RepositoryState::Unreachable
@@ -561,14 +561,6 @@ impl GithubProvider {
         repository: &str,
         target: &Reference,
     ) -> Outcome {
-        // A review is not a property of the pull request, so it is answered by
-        // asking who reviewed it rather than by reading it.
-        if requirement.method == "pr_reviewed" {
-            return self
-                .search(ctx, token, "pr_reviewed", repository, &requirement.params)
-                .await;
-        }
-
         // A reference in a different repository than the condition names is not
         // the thing this condition is about.
         let expected = repository.to_lowercase();
@@ -578,6 +570,19 @@ impl GithubProvider {
                 format!("That is in {actual}, but this condition is about {repository}."),
                 json!({ "found": actual, "expected": expected }),
             );
+        }
+
+        if requirement.method == "pr_reviewed" {
+            if target.kind != ReferenceKind::PullRequest {
+                return Outcome::failed(
+                    "That link is not a pull request.",
+                    json!({ "kind": "issue" }),
+                );
+            }
+
+            return self
+                .check_pull_request_review(ctx, token, repository, target)
+                .await;
         }
 
         let endpoint = match target.kind {
@@ -598,6 +603,7 @@ impl GithubProvider {
             .send()
             .await;
 
+        let rate_limited = response.as_ref().ok().is_some_and(is_rate_limited);
         let (status, body) = match read_body(response).await {
             Ok(pair) => pair,
             Err(outcome) => return outcome,
@@ -623,10 +629,10 @@ impl GithubProvider {
                     json!({ "number": target.number, "status": status }),
                 );
             }
-            return classify(status, false, &body);
+            return classify(status, rate_limited, &body);
         }
 
-        match (target.kind, requirement.method.as_str()) {
+        let outcome = match (target.kind, requirement.method.as_str()) {
             (ReferenceKind::PullRequest, "pr_merged") => {
                 interpret_pr_merged(&requirement.params, &payload)
             }
@@ -640,105 +646,158 @@ impl GithubProvider {
                 VerificationFailure::Misconfigured,
                 "This condition cannot be checked against that kind of link.",
             ),
+        };
+
+        if outcome.status == crate::domain::VerificationStatus::Passed
+            && let Err(outcome) = verify_artifact_author(ctx.account_handle, &payload, target.kind)
+        {
+            return outcome;
         }
+
+        outcome
     }
 
-    /// Look at the account's recent activity.
-    async fn search_activity(
+    /// Check whether the connected account reviewed the exact pull request.
+    async fn check_pull_request_review(
         &self,
         ctx: &VerificationContext<'_>,
         token: &str,
-        requirement: &Requirement,
         repository: &str,
+        target: &Reference,
     ) -> Outcome {
-        self.search(
-            ctx,
-            token,
-            &requirement.method,
-            repository,
-            &requirement.params,
+        let Some(expected_handle) = ctx
+            .account_handle
+            .filter(|handle| !handle.trim().is_empty())
+        else {
+            return Outcome::inconclusive(
+                VerificationFailure::MissingAuthorization,
+                "We could not confirm the username on your connected GitHub account. Reconnect GitHub and try again.",
+            );
+        };
+
+        // GitHub paginates at 100 reviews. Bound the total provider work; a PR
+        // with more than 1,000 reviews is unusual and can be retried after review.
+        for page in 1..=10 {
+            let response = ctx
+                .http
+                .get(format!(
+                    "{API}/repos/{repository}/pulls/{}/reviews",
+                    target.number
+                ))
+                .query(&[("per_page", "100"), ("page", &page.to_string())])
+                .bearer_auth(token)
+                .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+                .header(reqwest::header::USER_AGENT, USER_AGENT)
+                .send()
+                .await;
+
+            let rate_limited = response.as_ref().ok().is_some_and(is_rate_limited);
+            let (status, body) = match read_body(response).await {
+                Ok(pair) => pair,
+                Err(outcome) => return outcome,
+            };
+
+            if !(200..300).contains(&status) {
+                return classify(status, rate_limited, &body);
+            }
+
+            let reviews: Vec<Value> = match serde_json::from_str(&body) {
+                Ok(reviews) => reviews,
+                Err(error) => {
+                    tracing::warn!(?error, "unreadable GitHub reviews reply");
+                    return Outcome::inconclusive(
+                        VerificationFailure::Transient,
+                        "GitHub's reply was unreadable. This will be tried again.",
+                    );
+                }
+            };
+
+            if let Some(review) = reviews.iter().find(|review| {
+                review
+                    .get("user")
+                    .and_then(|user| user.get("login"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|login| login.eq_ignore_ascii_case(expected_handle))
+            }) {
+                return Outcome::passed(json!({
+                    "number": target.number,
+                    "reviewer": expected_handle,
+                    "review_state": review.get("state"),
+                }));
+            }
+
+            if reviews.len() < 100 {
+                return Outcome::failed(
+                    format!(
+                        "No review by your connected GitHub account was found on pull request #{}.",
+                        target.number
+                    ),
+                    json!({ "number": target.number, "reviewer": expected_handle }),
+                );
+            }
+        }
+
+        Outcome::pending(
+            VerificationFailure::Transient,
+            "This pull request has an unusually large review history. GitHub will be checked again shortly.",
         )
-        .await
+    }
+}
+
+fn verify_artifact_author(
+    expected_handle: Option<&str>,
+    payload: &Value,
+    kind: ReferenceKind,
+) -> Result<(), Outcome> {
+    let Some(expected_handle) = expected_handle.filter(|handle| !handle.trim().is_empty()) else {
+        return Err(Outcome::inconclusive(
+            VerificationFailure::MissingAuthorization,
+            "We could not confirm the username on your connected GitHub account. Reconnect GitHub and try again.",
+        ));
+    };
+
+    let Some(actual_handle) = payload
+        .get("user")
+        .and_then(|user| user.get("login"))
+        .and_then(Value::as_str)
+    else {
+        return Err(Outcome::inconclusive(
+            VerificationFailure::Transient,
+            "GitHub did not include the author for that link. This will be checked again.",
+        ));
+    };
+
+    if !actual_handle.eq_ignore_ascii_case(expected_handle) {
+        let artifact = match kind {
+            ReferenceKind::PullRequest => "pull request",
+            ReferenceKind::Issue => "issue",
+        };
+        return Err(Outcome::failed(
+            format!(
+                "That {artifact} was opened by @{actual_handle}, not your connected GitHub account @{expected_handle}."
+            ),
+            json!({ "author": actual_handle, "connected_account": expected_handle }),
+        ));
     }
 
-    async fn search(
-        &self,
-        ctx: &VerificationContext<'_>,
-        token: &str,
-        method: &str,
-        repository: &str,
-        params: &Value,
-    ) -> Outcome {
-        // `@me` rather than the stored handle: the token already identifies the
-        // account, and a handle a user has since changed would search for
-        // somebody else's work.
-        let qualifier = match method {
-            "pr_merged" => "author:@me type:pr is:merged",
-            "pr_opened" => "author:@me type:pr",
-            "issue_opened" => "author:@me type:issue",
-            "pr_reviewed" => "reviewed-by:@me type:pr",
-            _ => {
-                return Outcome::inconclusive(
-                    VerificationFailure::Misconfigured,
-                    "This condition is not one GitHub can be asked about.",
-                );
-            }
-        };
-
-        let query = format!("repo:{repository} {qualifier}");
-
-        let response = ctx
-            .http
-            .get(format!("{API}/search/issues"))
-            .query(&[("q", query.as_str()), ("per_page", "20")])
-            .bearer_auth(token)
-            .header(reqwest::header::ACCEPT, "application/vnd.github+json")
-            .header(reqwest::header::USER_AGENT, USER_AGENT)
-            .send()
-            .await;
-
-        let (status, body) = match read_body(response).await {
-            Ok(pair) => pair,
-            Err(outcome) => return outcome,
-        };
-
-        if !(200..300).contains(&status) {
-            let limited = status == 403 && body.contains("rate limit");
-            return classify(status, limited, &body);
-        }
-
-        let payload: Value = match serde_json::from_str(&body) {
-            Ok(payload) => payload,
-            Err(error) => {
-                tracing::warn!(?error, "unreadable GitHub search reply");
-                return Outcome::inconclusive(
-                    VerificationFailure::Transient,
-                    "GitHub's reply was unreadable. This will be tried again.",
-                );
-            }
-        };
-
-        let items: Vec<Value> = payload
-            .get("items")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-
-        interpret_search(method, params, &items, None)
-    }
+    Ok(())
 }
 
 /// Whether a GitHub response says we are out of quota.
 ///
-/// Read from the headers rather than the body, because GitHub uses 403 for both
-/// "you are rate limited" and "you may not read this", and the two need different
-/// answers.
+/// Use provider rate-limit headers; 403 bodies are also checked after reading.
 fn is_rate_limited(response: &reqwest::Response) -> bool {
-    response
-        .headers()
-        .get("x-ratelimit-remaining")
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|remaining| remaining.trim() == "0")
+    response.headers().contains_key("retry-after")
+        || response
+            .headers()
+            .get("x-ratelimit-remaining")
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|remaining| remaining.trim() == "0")
+}
+
+fn is_secondary_rate_limit_body(body: &str) -> bool {
+    let body = body.to_ascii_lowercase();
+    body.contains("secondary rate limit") || body.contains("abuse detection")
 }
 
 const USER_AGENT: &str = "StrydeSpot";
@@ -811,11 +870,8 @@ mod tests {
     }
 
     #[test]
-    fn a_shorthand_reference_is_read() {
-        let reference = read_reference("acme/core#12").expect("read");
-
-        assert_eq!(reference.owner, "acme");
-        assert_eq!(reference.number, 12);
+    fn a_shorthand_reference_is_not_a_full_github_link() {
+        assert!(read_reference("acme/core#12").is_none());
     }
 
     #[test]
@@ -824,8 +880,11 @@ mod tests {
             "https://example.com/docs",
             "https://github.com/acme/core",
             "https://github.com/acme/core/tree/dev",
+            "https://example.com/github.com/acme/core/pull/12",
+            "http://github.com/acme/core/pull/12",
             "not a url at all",
             "https://github.com/acme/core/pull/not-a-number",
+            "https://github.com/acme/core/pull/0",
         ] {
             assert!(
                 read_reference(candidate).is_none(),
@@ -904,6 +963,26 @@ mod tests {
     }
 
     #[test]
+    fn an_ambiguous_github_forbidden_response_is_not_misreported_as_private() {
+        assert!(matches!(
+            classify_repository_status(403, false),
+            RepositoryState::Unreachable
+        ));
+        assert!(matches!(
+            classify_repository_status(403, true),
+            RepositoryState::RateLimited
+        ));
+        assert!(matches!(
+            classify_repository_status(404, false),
+            RepositoryState::NotVisible
+        ));
+        assert!(matches!(
+            classify_repository_status(401, false),
+            RepositoryState::AuthorizationRejected
+        ));
+    }
+
+    #[test]
     fn a_title_match_is_case_insensitive() {
         let outcome = interpret_pr_merged(
             &json!({ "repository": "acme/core", "title_contains": "SETTLEMENT" }),
@@ -911,39 +990,6 @@ mod tests {
         );
 
         assert_eq!(outcome.status, crate::domain::VerificationStatus::Passed);
-    }
-
-    #[test]
-    fn nothing_found_in_activity_is_a_failure_with_a_way_forward() {
-        let outcome = interpret_search(
-            "pr_merged",
-            &json!({ "repository": "acme/core" }),
-            &[],
-            None,
-        );
-
-        assert_eq!(outcome.status, crate::domain::VerificationStatus::Failed);
-        let reason = outcome.reason.unwrap();
-        assert!(
-            reason.contains("Submit a link"),
-            "a contributor with private activity needs to be told how to proceed: {reason}"
-        );
-    }
-
-    #[test]
-    fn activity_older_than_the_stryde_does_not_count() {
-        let since = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
-            .unwrap()
-            .with_timezone(&chrono::Utc);
-
-        let items = vec![json!({
-            "number": 1,
-            "title": "Old work",
-            "created_at": "2025-06-01T00:00:00Z"
-        })];
-
-        let outcome = interpret_search("pr_merged", &json!({}), &items, Some(since));
-        assert_eq!(outcome.status, crate::domain::VerificationStatus::Failed);
     }
 
     #[test]
@@ -980,6 +1026,18 @@ mod tests {
         assert_eq!(
             classify(401, false, "").failure,
             Some(VerificationFailure::MissingAuthorization)
+        );
+        assert_eq!(
+            classify(403, false, r#"{"message":"secondary rate limit"}"#).status,
+            crate::domain::VerificationStatus::Pending
+        );
+        assert_eq!(
+            classify(429, false, "").status,
+            crate::domain::VerificationStatus::Pending
+        );
+        assert_eq!(
+            classify(403, false, "").failure,
+            Some(VerificationFailure::Transient)
         );
     }
 

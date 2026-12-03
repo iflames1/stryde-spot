@@ -130,9 +130,12 @@ pub struct AuthConfig {
 
 /// OAuth applications for the providers a contributor can connect.
 ///
-/// Each is independent: an operator may configure GitHub and not X, and a
-/// requirement that needs an unconfigured provider is refused at Stryde creation
-/// rather than at submission, when the contributor has already done the work.
+/// Each is independent: an operator may configure GitHub and not X. A condition
+/// exists in this build regardless of configuration — the catalog is a fact
+/// about the code — so an unconfigured provider does not make a Stryde invalid.
+/// It means the check cannot be satisfied automatically, and the engine routes
+/// it to a person. Submission is only blocked where a connection is actually
+/// obtainable.
 #[derive(Debug, Clone, Default)]
 pub struct ConnectionsConfig {
     pub github: OAuthClient,

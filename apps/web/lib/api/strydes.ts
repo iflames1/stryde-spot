@@ -216,6 +216,14 @@ export const submissions = {
             { token }
         ),
 
+    /** Queue or retry the contributor's automatic payout. */
+    requestPayout: (submissionId: string, token: string) =>
+        api.post<SubmissionView>(
+            `/api/v1/submissions/${submissionId}/payout`,
+            {},
+            { token }
+        ),
+
     /** Decline a submission. The reason is required. */
     reject: (submissionId: string, comment: string, token: string) =>
         api.post<SubmissionView>(
@@ -262,6 +270,13 @@ export const verification = {
             {
                 conditions,
             }
+        ),
+
+    checkGithubRepository: (repository: string, token: string) =>
+        api.post<{ is_public: boolean }>(
+            "/api/v1/verification/github-repository",
+            { repository },
+            { token }
         ),
 
     reverify: (submissionId: string, token: string) =>

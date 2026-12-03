@@ -5,6 +5,7 @@
 //! progress lives on their submission; this module only owns the Stryde, its
 //! terms and its four transitions.
 
+use std::collections::HashSet;
 use std::str::FromStr;
 use std::sync::Arc;
 
@@ -222,6 +223,9 @@ pub struct RequirementView {
     pub requires_evidence: bool,
     pub connection_required: Option<crate::domain::ConnectionProvider>,
     pub required_access: Vec<String>,
+    /// The permission identifiers a connection needs, so a client can ask for
+    /// exactly those instead of mapping the words above back to identifiers.
+    pub required_scopes: Vec<String>,
 }
 
 impl From<&Requirement> for RequirementView {
@@ -248,6 +252,13 @@ impl From<&Requirement> for RequirementView {
                 provider, method,
             ),
             connection_required: connection,
+            required_scopes: match connection {
+                Some(_) => crate::modules::verification::params::required_scopes(provider, method)
+                    .iter()
+                    .map(|scope| scope.to_string())
+                    .collect(),
+                None => Vec::new(),
+            },
             required_access: match connection {
                 Some(connection) => {
                     crate::modules::verification::params::required_scopes(provider, method)
@@ -392,21 +403,59 @@ pub struct SearchQuery {
 #[derive(Clone)]
 pub struct StrydeService {
     db: Db,
+    github_repository_checker: Arc<dyn GithubRepositoryChecker>,
     /// Kept so tests can build a service that behaves as if a rail exists.
     escrow_available: bool,
+}
+
+#[async_trait::async_trait]
+pub trait GithubRepositoryChecker: Send + Sync {
+    async fn ensure_public(&self, repository: &str) -> AppResult<()>;
+}
+
+struct GithubApiRepositoryChecker {
+    http: reqwest::Client,
+}
+
+#[async_trait::async_trait]
+impl GithubRepositoryChecker for GithubApiRepositoryChecker {
+    async fn ensure_public(&self, repository: &str) -> AppResult<()> {
+        crate::modules::verification::github::ensure_public_repository(&self.http, repository).await
+    }
 }
 
 impl StrydeService {
     pub fn new(db: Db, _clock: Arc<dyn Clock>) -> Self {
         Self {
             db,
+            github_repository_checker: Arc::new(GithubApiRepositoryChecker {
+                http: reqwest::Client::builder()
+                    .timeout(std::time::Duration::from_secs(10))
+                    .build()
+                    .unwrap_or_default(),
+            }),
             escrow_available: true,
         }
+    }
+
+    pub fn with_github_repository_checker(
+        mut self,
+        checker: Arc<dyn GithubRepositoryChecker>,
+    ) -> Self {
+        self.github_repository_checker = checker;
+        self
     }
 
     pub fn with_escrow(mut self, escrow_available: bool) -> Self {
         self.escrow_available = escrow_available;
         self
+    }
+
+    /// Check that a GitHub repository is publicly accessible before it is saved.
+    pub async fn check_github_repository(&self, repository: &str) -> AppResult<()> {
+        self.github_repository_checker
+            .ensure_public(repository)
+            .await
     }
 
     /// Create a draft.
@@ -429,6 +478,12 @@ impl StrydeService {
         }
 
         let new = validate_create(&request)?;
+
+        if has_github_repository_condition(&request.requirements) {
+            self.authorize_create_preflight(actor, reference).await?;
+            self.validate_public_github_requirements(&request.requirements)
+                .await?;
+        }
 
         let mut tx = self.db.begin().await?;
 
@@ -492,6 +547,15 @@ impl StrydeService {
         stryde_id: Uuid,
         request: UpdateStrydeRequest,
     ) -> AppResult<StrydeViewFull> {
+        if let Some(requirements) = &request.requirements
+            && has_github_repository_condition(requirements)
+        {
+            self.authorize_update_preflight(actor, stryde_id, &request)
+                .await?;
+            self.validate_public_github_requirements(requirements)
+                .await?;
+        }
+
         let mut tx = self.db.begin().await?;
 
         let row = repo::lock_for_update(&mut tx, stryde_id)
@@ -539,6 +603,80 @@ impl StrydeService {
         tx.commit().await?;
 
         self.view_by_id(actor, stryde_id).await
+    }
+
+    async fn authorize_create_preflight(
+        &self,
+        actor: &Actor,
+        reference: &organizations::ProjectRef,
+    ) -> AppResult<()> {
+        let mut conn = self.db.acquire().await?;
+        let (project, organization) =
+            organizations::repo::load_project_with_org(&mut conn, reference).await?;
+        let context = organizations::authz_context(&mut conn, actor, organization.id).await?;
+
+        crate::authz::policy::authorize(
+            actor,
+            Action::StrydeCreate,
+            &Resource::project(project.id, organization.id),
+            &context,
+        )
+    }
+
+    async fn authorize_update_preflight(
+        &self,
+        actor: &Actor,
+        stryde_id: Uuid,
+        request: &UpdateStrydeRequest,
+    ) -> AppResult<()> {
+        let mut conn = self.db.acquire().await?;
+        let row = repo::find_row(&mut conn, stryde_id)
+            .await?
+            .ok_or_else(hidden)?;
+        let context = organizations::authz_context(&mut conn, actor, row.organization_id).await?;
+
+        crate::authz::policy::authorize(
+            actor,
+            Action::StrydeUpdate,
+            &resource_of(&row, actor, false),
+            &context,
+        )?;
+        validate_update(&row.stryde, request)?;
+
+        Ok(())
+    }
+
+    async fn validate_public_github_requirements(
+        &self,
+        requirements: &[RequirementInput],
+    ) -> AppResult<()> {
+        let mut checked = HashSet::new();
+
+        for requirement in requirements.iter().filter(|requirement| {
+            requirement.provider == VerificationProvider::Github
+                && crate::modules::verification::params::requires_evidence(
+                    requirement.provider,
+                    &requirement.method,
+                )
+        }) {
+            let params = crate::modules::verification::params::validate(
+                requirement.provider,
+                &requirement.method,
+                &requirement.params,
+            )?;
+            let repository = params
+                .get("repository")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| {
+                    AppError::field("params", "A GitHub condition needs a repository.")
+                })?;
+
+            if checked.insert(repository.to_ascii_lowercase()) {
+                self.check_github_repository(repository).await?;
+            }
+        }
+
+        Ok(())
     }
 
     /// Open a funded draft.
@@ -757,7 +895,15 @@ impl StrydeService {
         stryde_id: Uuid,
     ) -> AppResult<()> {
         self.apply_trigger_inner(conn, actor, stryde_id, Trigger::Complete, None, None, true)
-            .await
+            .await?;
+
+        // Nobody can decide work on a finished Stryde, so the remaining
+        // submissions are closed here, in the same transaction as the
+        // completion. Leaving them pending would show contributors work that is
+        // waiting on a decision that will never come.
+        crate::modules::submissions::service::close_pending_for_completion(conn, stryde_id).await?;
+
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1174,6 +1320,16 @@ fn derived_review_mode(requirements: &[RequirementInput]) -> ReviewMode {
     } else {
         ReviewMode::Automatic
     }
+}
+
+fn has_github_repository_condition(requirements: &[RequirementInput]) -> bool {
+    requirements.iter().any(|requirement| {
+        requirement.provider == VerificationProvider::Github
+            && crate::modules::verification::params::requires_evidence(
+                requirement.provider,
+                &requirement.method,
+            )
+    })
 }
 
 fn validate_create(request: &CreateStrydeRequest) -> AppResult<NewStryde> {

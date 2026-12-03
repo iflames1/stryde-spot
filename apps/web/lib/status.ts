@@ -92,8 +92,6 @@ export function submissionTone(status: SubmissionStatus): Tone {
             return "good"
         case "rejected":
             return "bad"
-        case "superseded":
-            return "neutral"
     }
 }
 

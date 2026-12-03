@@ -128,6 +128,32 @@ impl VerificationEngine {
         submission_id: Uuid,
         contributor: Uuid,
     ) -> AppResult<Evaluation> {
+        self.evaluate_with_policy(conn, stryde_id, submission_id, contributor, false)
+            .await
+    }
+
+    async fn evaluate_with_policy(
+        &self,
+        conn: &mut Conn,
+        stryde_id: Uuid,
+        submission_id: Uuid,
+        contributor: Uuid,
+        allow_verified: bool,
+    ) -> AppResult<Evaluation> {
+        if !crate::modules::submissions::repo::lock_for_verification(
+            conn,
+            submission_id,
+            stryde_id,
+            allow_verified,
+        )
+        .await?
+        {
+            return Err(AppError::conflict(
+                codes::SUBMISSION_CLOSED,
+                "This submission is no longer awaiting verification.",
+            ));
+        }
+
         let requirements = repo::requirements_for(conn, stryde_id).await?;
         let evidence = repo::evidence_for(conn, submission_id).await?;
         let since = repo::published_at(conn, stryde_id).await?;
@@ -186,6 +212,7 @@ impl VerificationEngine {
 
         let started = self.clock.now();
         let mut connection_id = None;
+        let mut connection_handle = None;
 
         // Resolve the credential before the provider sees anything, so a
         // provider is never asked to cope with a missing token: that decision
@@ -243,7 +270,10 @@ impl VerificationEngine {
                 Some(provider) => {
                     crate::modules::connections::repo::find_for_user(conn, contributor, provider)
                         .await?
-                        .map(|connection| connection.id)
+                        .map(|connection| {
+                            connection_handle = connection.handle.clone();
+                            connection.id
+                        })
                 }
                 None => None,
             };
@@ -306,6 +336,7 @@ impl VerificationEngine {
         let ctx = VerificationContext {
             http: &self.http,
             access_token: token.as_ref(),
+            account_handle: connection_handle.as_deref(),
             now: self.clock.now(),
         };
 
@@ -427,7 +458,7 @@ impl VerificationEngine {
 
         for (submission_id, stryde_id, contributor) in pending {
             // The submission must still be awaiting a decision. A retry after the
-            // reviewer has acted would write runs against a closed revision.
+            // reviewer has acted would write runs against a closed submission.
             let still_open: bool = sqlx::query_scalar(
                 "SELECT EXISTS (SELECT 1 FROM submissions WHERE id = $1 AND status = 'submitted')",
             )
@@ -1118,7 +1149,7 @@ impl VerificationEngine {
     /// Re-run a submission's checks on demand.
     ///
     /// Refused unless the submission is still awaiting a decision: re-running the
-    /// conditions of a revision a reviewer has already acted on would let a later
+    /// conditions of a submission a reviewer has already acted on would let a later
     /// answer contradict a decision that was recorded, and there is no way to
     /// un-record it.
     pub async fn reverify(&self, actor: &Actor, submission_id: Uuid) -> AppResult<Evaluation> {
@@ -1159,21 +1190,32 @@ impl VerificationEngine {
 
             return Err(AppError::conflict(
                 codes::CONFLICT,
-                "That revision has already been decided, so its checks will not be run again.",
+                "That submission has already been decided, so its checks will not be run again.",
             ));
         }
 
-        let Some(contributor) = viewer else {
+        if viewer.is_none() {
             tx.rollback().await?;
 
             return Err(AppError::unauthenticated(
                 codes::NOT_AUTHENTICATED,
                 "Sign in to do that.",
             ));
-        };
+        }
+
+        // A check reads the *contributor's* connection, not the caller's. An
+        // organization reviewer asking for a re-run must not swap in their own
+        // GitHub account.
+        let contributor = submission.contributor_user_id;
 
         let evaluation = self
-            .evaluate(&mut tx, submission.stryde_id, submission_id, contributor)
+            .evaluate_with_policy(
+                &mut tx,
+                submission.stryde_id,
+                submission_id,
+                contributor,
+                true,
+            )
             .await?;
 
         tx.commit().await?;

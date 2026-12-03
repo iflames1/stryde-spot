@@ -122,7 +122,7 @@ pub const CONDITIONS: &[Condition] = &[
                 "Repository",
                 FieldKind::Reference,
                 true,
-                "In the form owner/name, for example acme/core.",
+                "A public repository, written as owner/name, for example acme/core.",
             ),
             field(
                 "base_branch",
@@ -160,7 +160,7 @@ pub const CONDITIONS: &[Condition] = &[
                 "Repository",
                 FieldKind::Reference,
                 true,
-                "In the form owner/name.",
+                "A public repository, written as owner/name.",
             ),
             field(
                 "base_branch",
@@ -191,7 +191,7 @@ pub const CONDITIONS: &[Condition] = &[
                 "Repository",
                 FieldKind::Reference,
                 true,
-                "In the form owner/name.",
+                "A public repository, written as owner/name.",
             ),
             field(
                 "title_contains",
@@ -215,13 +215,13 @@ pub const CONDITIONS: &[Condition] = &[
         provider: VerificationProvider::Github,
         method: "pr_reviewed",
         label: "A pull request is reviewed",
-        help: "The contributor reviews somebody else's pull request.",
+        help: "The contributor reviews the pull request they link, using their connected GitHub account.",
         fields: &[field(
             "repository",
             "Repository",
             FieldKind::Reference,
             true,
-            "In the form owner/name.",
+            "A public repository, written as owner/name.",
         )],
         required_scopes: &["public_repo"],
         requires_connection: Some(ConnectionProvider::Github),
@@ -480,9 +480,7 @@ pub fn validate(provider: VerificationProvider, method: &str, params: &Value) ->
         // like their work is missing.
         if field.kind == FieldKind::Reference && field.name == "repository" {
             let text = value.as_str().unwrap_or_default();
-            let parts: Vec<&str> = text.split('/').collect();
-
-            if parts.len() != 2 || parts.iter().any(|part| part.is_empty()) {
+            if !is_valid_repository(text) {
                 return Err(AppError::field(
                     "params",
                     "A repository has to be written as owner/name, for example acme/core.",
@@ -494,6 +492,20 @@ pub fn validate(provider: VerificationProvider, method: &str, params: &Value) ->
     }
 
     Ok(Value::Object(cleaned))
+}
+
+/// Whether a repository name is safe to use as an owner/name GitHub API path.
+pub fn is_valid_repository(value: &str) -> bool {
+    let parts: Vec<&str> = value.split('/').collect();
+    parts.len() == 2
+        && parts.iter().all(|part| {
+            !part.is_empty()
+                && *part != "."
+                && *part != ".."
+                && part.chars().all(|character| {
+                    character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.')
+                })
+        })
 }
 
 /// A one-line summary of a condition, for the contributor's requirement list and

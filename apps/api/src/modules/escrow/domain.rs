@@ -115,16 +115,11 @@ pub fn evidence_digest(evidence: &[Evidence]) -> [u8; 32] {
 
 /// The commitment a payout anchors on-chain.
 ///
-/// It covers the Stryde, the exact submission and its revision, and the evidence
-/// digest, so an approval cannot be moved to a different revision after the fact.
-pub fn evidence_hash(
-    stryde_id: Uuid,
-    submission_id: Uuid,
-    revision: i32,
-    digest: &[u8; 32],
-) -> String {
+/// It covers the Stryde, the exact submission and the evidence digest, so an
+/// approval cannot be moved to different work after the fact.
+pub fn evidence_hash(stryde_id: Uuid, submission_id: Uuid, digest: &[u8; 32]) -> String {
     let message = format!(
-        "stryde-escrow-evidence:v2|{stryde_id}|{submission_id}|{revision}|0x{}",
+        "stryde-escrow-evidence:v3|{stryde_id}|{submission_id}|0x{}",
         hex::encode(digest)
     );
 
@@ -328,18 +323,18 @@ mod tests {
     }
 
     #[test]
-    fn the_evidence_hash_covers_the_revision_and_the_digest() {
+    fn the_evidence_hash_covers_the_submission_and_the_digest() {
         let stryde = Uuid::from_u128(1);
         let submission = Uuid::from_u128(2);
         let digest = evidence_digest(&[evidence(10, "https://example.com/a")]);
 
-        let first = evidence_hash(stryde, submission, 1, &digest);
+        let first = evidence_hash(stryde, submission, &digest);
 
-        assert_eq!(first, evidence_hash(stryde, submission, 1, &digest));
-        assert_ne!(first, evidence_hash(stryde, submission, 2, &digest));
+        assert_eq!(first, evidence_hash(stryde, submission, &digest));
+        assert_ne!(first, evidence_hash(stryde, Uuid::from_u128(3), &digest));
         assert_ne!(
             first,
-            evidence_hash(Uuid::from_u128(3), submission, 1, &digest)
+            evidence_hash(Uuid::from_u128(3), submission, &digest)
         );
     }
 

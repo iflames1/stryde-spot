@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query"
 import {
     connections,
+    type ConnectionProvider,
     type ConnectionView,
     type RequirementView,
 } from "@/lib/api"
@@ -10,7 +11,7 @@ import { useAuthToken } from "@/stores/auth-store"
 import { EmptyState } from "@/components/states/empty"
 import { cn } from "@/lib/utils"
 import { ConnectAccountButton } from "@/components/connections/connect-account"
-import { joinWords, scopesFor } from "@/lib/connections"
+import { joinWords } from "@/lib/connections"
 
 /**
  * What finishing this means, before anybody commits to it.
@@ -22,9 +23,9 @@ import { joinWords, scopesFor } from "@/lib/connections"
  * sentence describing each one is written by the same function that produces the
  * creator's preview, so the two cannot disagree.
  *
- * Signed out, it shows the requirements and no account prompts. A visitor
- * deciding whether the work is for them is served by knowing that; a connect
- * button is not actionable until there is an account to attach it to.
+ * Signed out, it explains which account is needed without showing a connect
+ * action. A visitor deciding whether the work is for them should not be sent
+ * into an OAuth flow before they have an account to attach it to.
  */
 export function StrydeRequirements({
     requirements,
@@ -39,11 +40,22 @@ export function StrydeRequirements({
         (requirement) => requirement.connection_required !== null
     )
 
-    const { data: connectionsData } = useQuery({
+    const { data: connectionsData, isError: connectionsError } = useQuery({
         queryKey: ["connections"],
         queryFn: () => connections.list(token ?? ""),
         enabled: Boolean(token) && needsAccount,
     })
+    const availableProviders = new Set(
+        (connectionsData?.available ?? []).map((item) => item.provider)
+    )
+    const connectionState: "signed_out" | "checking" | "error" | "ready" =
+        !token
+            ? "signed_out"
+            : connectionsData
+              ? "ready"
+              : connectionsError
+                ? "error"
+                : "checking"
 
     if (requirements.length === 0) {
         return (
@@ -82,6 +94,8 @@ export function StrydeRequirements({
                         requirement={requirement}
                         position={index + 1}
                         connections={connectionsData?.data ?? []}
+                        available={availableProviders}
+                        connectionState={connectionState}
                     />
                 ))}
             </ol>
@@ -98,6 +112,8 @@ export function StrydeRequirements({
                                 requirement={requirement}
                                 position={index + 1}
                                 connections={connectionsData?.data ?? []}
+                                available={availableProviders}
+                                connectionState={connectionState}
                                 optional
                             />
                         ))}
@@ -120,11 +136,15 @@ function RequirementRow({
     requirement,
     position,
     connections: connected,
+    available,
+    connectionState,
     optional = false,
 }: {
     requirement: RequirementView
     position: number
     connections: ConnectionView[]
+    available: Set<ConnectionProvider>
+    connectionState: "signed_out" | "checking" | "error" | "ready"
     optional?: boolean
 }) {
     const connection = requirement.connection_required
@@ -166,9 +186,10 @@ function RequirementRow({
                             provider={connection}
                             existing={existing}
                             access={requirement.required_access}
-                            signedIn={
-                                Boolean(existing) || Boolean(connected.length)
-                            }
+                            scopes={requirement.required_scopes}
+                            signedIn={connectionState !== "signed_out"}
+                            canConnect={available.has(connection)}
+                            connectionState={connectionState}
                         />
                     ) : null}
 
@@ -199,16 +220,25 @@ function AccountLine({
     provider,
     existing,
     access,
+    scopes,
     signedIn,
+    canConnect,
+    connectionState,
 }: {
     provider: "github" | "x"
     existing: ConnectionView | undefined
     access: string[]
+    scopes: string[]
     signedIn: boolean
+    canConnect: boolean
+    connectionState: "signed_out" | "checking" | "error" | "ready"
 }) {
     const name = provider === "github" ? "GitHub" : "X"
 
-    if (existing?.status === "active") {
+    if (
+        existing?.status === "active" &&
+        scopes.every((scope) => existing.scopes.includes(scope))
+    ) {
         return (
             <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                 <span
@@ -231,6 +261,29 @@ function AccountLine({
         )
     }
 
+    if (existing?.status === "active") {
+        return (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="text-tone-warn">
+                    Connected, but this check needs access to{" "}
+                    {joinWords(access)}
+                    {!canConnect
+                        ? "; reconnecting is unavailable right now."
+                        : "."}
+                </span>
+                {canConnect ? (
+                    <ConnectAccountButton
+                        provider={provider}
+                        scopes={scopes}
+                        label={`Update ${name} access`}
+                        variant="outline"
+                        size="sm"
+                    />
+                ) : null}
+            </div>
+        )
+    }
+
     // Connected but no longer working: the honest thing is to say so and offer
     // the repair, not to hide the requirement's account line.
     if (existing) {
@@ -241,15 +294,19 @@ function AccountLine({
                     {existing.status === "expired"
                         ? " has expired"
                         : " was revoked"}
-                    .
+                    {!canConnect
+                        ? ". Reconnecting is unavailable right now."
+                        : "."}
                 </span>
-                <ConnectAccountButton
-                    provider={provider}
-                    scopes={scopesFor(access)}
-                    label={`Reconnect ${name}`}
-                    variant="outline"
-                    size="sm"
-                />
+                {canConnect ? (
+                    <ConnectAccountButton
+                        provider={provider}
+                        scopes={scopes}
+                        label={`Reconnect ${name}`}
+                        variant="outline"
+                        size="sm"
+                    />
+                ) : null}
             </div>
         )
     }
@@ -263,6 +320,32 @@ function AccountLine({
         )
     }
 
+    if (connectionState === "checking") {
+        return (
+            <p className="text-xs text-muted-foreground">
+                Checking whether {name} can be connected…
+            </p>
+        )
+    }
+
+    if (connectionState === "error") {
+        return (
+            <p className="text-xs text-tone-warn">
+                Could not check whether {name} can be connected. You can try
+                again from the submission form.
+            </p>
+        )
+    }
+
+    if (!canConnect) {
+        return (
+            <p className="text-xs text-muted-foreground">
+                {name} is not available on this deployment. The check will need
+                to be reviewed by a person.
+            </p>
+        )
+    }
+
     return (
         <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="text-muted-foreground">
@@ -271,7 +354,7 @@ function AccountLine({
             </span>
             <ConnectAccountButton
                 provider={provider}
-                scopes={scopesFor(access)}
+                scopes={scopes}
                 label={`Connect ${name}`}
                 variant="outline"
                 size="sm"

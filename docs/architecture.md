@@ -83,12 +83,10 @@ shows `detail` verbatim; the API writes messages for a person.
 | **Project** | A grouping inside an organization. Every Stryde belongs to one. |
 | **Stryde** | A unit of work: requirements, policy, reward, capacity, state. |
 | **Requirement** | A provider + method + params that must be satisfied for the work to be complete. |
-| **Application** | A contributor's expression of interest, with a status. |
-| **Assignment** | The record that a contributor holds a Stryde. Grants work rights. |
-| **Submission** | One revision of delivered work: summary, Markdown body, evidence. |
+| **Submission** | One delivery of work: summary, Markdown body, evidence. A contributor submits once. |
 | **Evidence** | A link, hash or payload attached to a submission, optionally tied to a requirement. |
 | **Verification run** | The result of evaluating one condition against one submission. |
-| **Review** | The organization's decision on a revision. |
+| **Review** | The organization's decision on a submission. |
 | **Place** | One paid contributor slot on a Stryde; the unit escrow settles. |
 | **Escrow task** | The contract-side counterpart of a Stryde: a per-place amount and a slot count. |
 
@@ -131,12 +129,12 @@ by `cargo run -- migrate`. They are append-only: a schema change is a new file.
 | `projects` | Grouping inside an organization; slug unique per organization |
 | `strydes` | Work: title, description, kind, state, capacity, reward, deadline |
 | `stryde_requirements` | Provider, method, params, mode, position |
-| `submissions` | Contributor, revision, summary, Markdown content, status, paid place |
+| `submissions` | Contributor, summary, Markdown content, status, paid place |
 | `submission_evidence` | Kind, uri, payload, content hash, requirement |
 | `reviews` | Decision, comment, reviewer |
 | `verification_runs` | Condition, result, reason, attempt |
 | `escrow_tasks` | One task per Stryde: per-place amount, places, operator permission |
-| `escrow_slots` | One row per allocated place: contributor, revision, evidence, tx |
+| `escrow_slots` | One row per allocated place: contributor, submission, evidence, tx |
 | `escrow_transactions` | Confirmed funding, payout and refund transactions |
 | `stryde_activities` | The timeline a reader sees |
 | `domain_events` | Transactional outbox |
