@@ -184,8 +184,8 @@ inspection complete.
 
 ## Follow-up — application modes and contributor profiles (2026-12-03)
 
-Status: implementation is on `feat/application-modes-and-contributor-profile`;
-not yet committed, merged, or pushed.
+Status: implementation is committed on `feat/application-modes-and-contributor-profile`;
+local merge into `dev` is authorized. No remote push has been made.
 
 - Removed Milestone as a Stryde kind and added a forward migration that deletes
   any existing Milestone Strydes. Added open, approval-required, and invite-only
