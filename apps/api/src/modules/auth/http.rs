@@ -7,7 +7,8 @@
 
 use axum::Json;
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
 
 use crate::error::{AppError, AppResult};
@@ -318,25 +319,83 @@ pub struct GoogleStartQuery {
 }
 
 /// Complete Google sign-in.
+///
+/// A browser navigation, not a JSON call: the state and code arrive in the
+/// query string and the answer has to send the browser back to the web app,
+/// which restores the session from the refresh cookie and continues. The
+/// credential never appears in the URL; the cookie set here carries it.
 pub async fn google_callback(
     State(state): State<AppState>,
     jar: CookieJar,
     headers: axum::http::HeaderMap,
     axum::extract::Query(query): axum::extract::Query<GoogleCallbackQuery>,
-) -> AppResult<(CookieJar, Json<SessionResponse>)> {
-    let session = state
+) -> Response {
+    match state
         .auth
         .google_callback(&query.state, &query.code, user_agent(&headers), None)
-        .await?;
+        .await
+    {
+        Ok((session, return_to)) => {
+            let jar = attach_refresh_cookie(
+                jar,
+                &state,
+                session.refresh_token,
+                session.refresh_expires_at,
+            );
 
-    let jar = attach_refresh_cookie(
-        jar,
-        &state,
-        session.refresh_token,
-        session.refresh_expires_at,
-    );
+            let target = success_target(&state.config.api.web_url, return_to.as_deref());
 
-    Ok((jar, Json(session.response)))
+            (
+                [(header::CACHE_CONTROL, "no-store")],
+                jar,
+                Redirect::to(&target),
+            )
+                .into_response()
+        }
+        Err(error) => {
+            let target = failure_target(&state.config.api.web_url, &error);
+            tracing::warn!(error = %error, "google sign-in failed");
+
+            (
+                [(header::CACHE_CONTROL, "no-store")],
+                jar,
+                Redirect::to(&target),
+            )
+                .into_response()
+        }
+    }
+}
+
+/// The web app's callback URL for a completed sign-in.
+///
+/// Where the visitor was heading is the value the start of the flow received,
+/// because that is what the person chose; the callback query string never
+/// carries it — Google does not echo it — and a redirect from an API URL that
+/// nobody controls is not a place to trust navigation directions from.
+fn success_target(web_url: &str, stored_return_to: Option<&str>) -> String {
+    let mut target = format!("{}/auth/google/callback", web_url);
+
+    if let Some(return_to) = stored_return_to
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        target.push_str(&format!(
+            "?return_to={}",
+            crate::modules::auth::google::urlencode(return_to)
+        ));
+    }
+
+    target
+}
+
+/// The web app's callback URL for a failed sign-in, naming the failure.
+fn failure_target(web_url: &str, error: &AppError) -> String {
+    format!(
+        "{}/auth/google/callback?error=1&reason={}:{}",
+        web_url,
+        error.code(),
+        crate::modules::auth::google::urlencode(&error.detail())
+    )
 }
 
 #[derive(Debug, serde::Deserialize, utoipa::IntoParams)]
@@ -551,4 +610,52 @@ fn user_agent(headers: &axum::http::HeaderMap) -> Option<String> {
         .get(axum::http::header::USER_AGENT)
         .and_then(|value| value.to_str().ok())
         .map(|value| value.chars().take(200).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_completed_google_sign_in_lands_back_on_the_web_app() {
+        let target = success_target("http://localhost:3000", Some("/strydes"));
+
+        assert_eq!(
+            target,
+            "http://localhost:3000/auth/google/callback?return_to=%2Fstrydes"
+        );
+    }
+
+    #[test]
+    fn a_completed_google_sign_in_without_return_to_lands_on_the_plain_callback() {
+        let target = success_target("http://localhost:3000", None);
+
+        assert_eq!(target, "http://localhost:3000/auth/google/callback");
+    }
+
+    #[test]
+    fn a_completed_google_sign_in_with_a_blank_return_to_lands_on_the_plain_callback() {
+        let target = success_target("http://localhost:3000", Some("  "));
+
+        assert_eq!(target, "http://localhost:3000/auth/google/callback");
+    }
+
+    #[test]
+    fn a_failed_google_sign_in_names_the_failure_in_the_callback_query() {
+        let error = AppError::unauthenticated(
+            crate::error::codes::INVALID_TOKEN,
+            "That sign-in link has expired. Start again.",
+        );
+
+        let target = failure_target("http://localhost:3000", &error);
+
+        assert!(
+            target.starts_with("http://localhost:3000/auth/google/callback?error=1&reason="),
+            "got: {target}"
+        );
+        assert!(
+            target.contains("That%20sign-in%20link%20has%20expired.%20Start%20again."),
+            "the reason a person sees must survive the round trip, got: {target}"
+        );
+    }
 }

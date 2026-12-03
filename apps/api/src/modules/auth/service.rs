@@ -149,8 +149,8 @@ impl AuthService {
         code: &str,
         user_agent: Option<String>,
         ip: Option<IpAddr>,
-    ) -> AppResult<AuthenticatedSession> {
-        let (identity, _return_to) = self.google.complete(state, code).await?;
+    ) -> AppResult<(AuthenticatedSession, Option<String>)> {
+        let (identity, return_to) = self.google.complete(state, code).await?;
 
         let mut tx = self.db.begin().await?;
 
@@ -254,7 +254,7 @@ impl AuthService {
 
         tx.commit().await?;
 
-        Ok(Self::authenticated(&user, session))
+        Ok((Self::authenticated(&user, session), return_to))
     }
 
     async fn wallet_sign_in(

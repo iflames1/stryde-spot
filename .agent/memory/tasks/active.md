@@ -1,3 +1,57 @@
+# Active task — fix Google sign-in redirect (browser shows the session JSON)
+
+Updated 2026-12-03. Status: implemented and verified.
+
+## Diagnosis
+
+`GET /api/v1/auth/google/callback` completed the flow correctly (session issued,
+refresh cookie set) but responded with the `SessionResponse` JSON body, so the
+browser rendered raw JSON. There was no web-side landing route, and the API
+handler never sent the browser back to the web app; the flow's `return_to` was
+dropped (`let (identity, _return_to) = …complete(…)`).
+
+## What changed
+
+1. **API** (`apps/api/src/modules/auth/http.rs`): `google_callback` now answers
+   a browser navigation with a 303 `Redirect` to
+   `{web_url}/auth/google/callback` instead of JSON. The refresh cookie is set
+   on the way through (unchanged). `AuthService::google_callback` now returns
+   `(AuthenticatedSession, Option<String>)` so the stored `return_to` from the
+   start of the flow survives to the redirect (`service.rs`); the callback query
+   string is never trusted for navigation direction. Failure redirects to
+   `…?error=1&reason={code}:{detail}`.
+2. **Web** (`apps/web/app/(public)/auth/google/callback/`): a small landing page
+   (`page.tsx` wrapped in `Suspense` + `google-callback.tsx`) that restores the
+   session with one `auth.refresh()` call (exchanging the cookie the API just
+   set), then `router.replace(returnTo ?? "/dashboard")`. The access token never
+   appears in a URL, preserving the design rule that it lives only in memory.
+   Error and empty-cookie cases land back on sign-in with a plain message.
+3. `google.rs::urlencode` made `pub` for reuse (same helper the connections
+   module exposes via `oauth.rs`).
+
+## Design notes
+
+- Concurrent refresh: the callback page's `auth.refresh()` may race the global
+  `SessionBootstrap` refresh in `providers.tsx`. The server's 30-second
+  `REFRESH_GRACE` benign-retry path (rotated token replayed within grace
+  continues from the live family session) makes this safe.
+- `return_to` is the value stored at flow start; Google does not echo it, and
+  the callback query string is ignored for navigation to avoid an open-redirect
+  vector at an API URL. The web component additionally refuses `//` and `\`
+  values defensively.
+
+## Verified
+
+- API: `cargo fmt --check` clean, `cargo clippy --all-targets` 0 warnings,
+  `cargo test --all-targets`: 364 unit + 22 integration passed. New tests cover
+  `success_target` (with/without/blank `return_to`) and `failure_target`
+  URL-encoding.
+- Web: `prettier --check`, `tsc --noEmit`, `eslint`, and `next build` all clean;
+  `/auth/google/callback` renders as a static route.
+- Not run: end-to-end browser pass through Google (requires the local API +
+  web servers and Google credentials, both currently offline).
+
+----
 # Active task — v2 escrow rewrite (multi-place, funded at posting)
 
 Updated 2026-12-02. Status: implemented and verified end to end, including one

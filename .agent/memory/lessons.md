@@ -97,3 +97,21 @@
   inconclusive instead of telling users their repository is private. GitHub
   signals secondary rate limits through `Retry-After` or the response message,
   even when the primary rate-limit quota remains.
+
+## Auth flows (2026-12-03)
+
+- **OAuth callbacks that a browser lands on must redirect back to the web app,
+  never answer with JSON.** The connections module has the canonical pattern
+  (`back_to_app` in `modules/connections/http.rs`): 303 `Redirect` to
+  `{web_url}/…` with the outcome in the query string, `Cache-Control: no-store`.
+- **The access token lives in memory only.** Never put it in a callback URL query
+  string — it lands in history, server logs and referrers. A callback page that
+  needs the session uses `auth.refresh()` against the httpOnly cookie the API set
+  on the redirect; the server's 30-second `REFRESH_GRACE` makes a concurrent
+  `SessionBootstrap` refresh benign.
+- **`return_to` must be the value stored at flow start, not something from the
+  callback query string.** Provider callbacks do not echo custom params, and an
+  API URL that echoes query values is an open-redirect vector. Web components
+  still defensively refuse `//` and `\` values.
+- `SameSite=Lax` is required for the refresh cookie: an OAuth callback is a
+  top-level cross-site navigation and `Strict` would withhold it.
