@@ -1,0 +1,95 @@
+# Fly.io configuration for the `stryde-api` binary.
+#
+# Deploy from this directory:
+#   cd apps/api && fly launch --no-deploy
+#   fly secrets set ...     # see docs/deploy.md for the full list
+#   fly deploy
+#
+# One binary, two process groups. `web` answers HTTP; `worker` drains the
+# domain-event outbox and the job queue. They share the image and scale and
+# fail independently. Fly maps each process command to the container CMD, which
+# Docker appends to the image ENTRYPOINT (/usr/local/bin/stryde-api), so
+# `web = "serve"` runs `stryde-api serve` and `worker = "worker"` runs
+# `stryde-api worker`.
+#
+# Migrations are NOT run here: they are an explicit one-off step before the
+# first deploy (see the "First deploy" section of docs/deploy.md), so a failed
+# migration never leaves a new release serving against an old schema.
+
+app = "stryde-spot-api"
+primary_region = "iad"
+
+kill_signal = "SIGTERM"
+kill_timeout = 30
+
+[build]
+  dockerfile = "Dockerfile"
+
+[deploy]
+  strategy = "rolling"
+
+[env]
+  # Non-secret configuration. Secrets (JWT_SECRET, DATABASE_URL, REDIS_URL,
+  # CREDENTIAL_ENCRYPTION_KEY, the OAuth and Resend keys, ESCROW_OPERATOR_*)
+  # are set with `fly secrets set` and are not stored here.
+  ENVIRONMENT = "production"
+  API_HOST = "0.0.0.0"
+  API_PORT = "8080"
+  DATABASE_MAX_CONNECTIONS = "5"
+  RATE_LIMIT_ENABLED = "true"
+  LOG_LEVEL = "info"
+
+  # The web app's canonical origin. Must be an exact entry in API_CORS_ORIGINS
+  # (set as a secret or via `fly secrets set`).
+  WEB_APP_URL = "https://strydespot.hiflames.dev"
+
+[processes]
+  web = "serve"
+  worker = "worker"
+
+# Public HTTPS for the API. `web` is the only process that receives traffic;
+# the worker runs headless inside the same app and needs no public port.
+[http_service]
+  processes = ["web"]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 100
+    hard_limit = 150
+
+  [[http_service.checks]]
+    grace_period = "30s"
+    interval = "15s"
+    timeout = "5s"
+    method = "GET"
+    path = "/ready"
+
+# Compute. The API is a small stateless HTTP process; the worker is lighter.
+# Both are billed by the second while running; see docs/deploy.md for scaling.
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "1gb"
+  processes = ["web"]
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
+  processes = ["worker"]
+
+# Restart a crashed process. A worker that exits after its lease expires is
+# re-queued by reclaim_stale; restarting it is cheaper than letting a deploy
+# drift to zero workers.
+[[restart]]
+  policy = "on-failure"
+  retries = 3
+  processes = ["web"]
+
+[[restart]]
+  policy = "on-failure"
+  retries = 3
+  processes = ["worker"]

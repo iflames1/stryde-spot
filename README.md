@@ -297,6 +297,7 @@ idempotency and state merges are exercised without depending on a public node.
 | [docs/verification.md](./docs/verification.md) | How a requirement is checked, and what the four results mean |
 | [docs/escrow.md](./docs/escrow.md) | Trust boundaries, settlement, idempotency, threat model |
 | [docs/development.md](./docs/development.md) | Environment, local setup, demo data, tests, troubleshooting |
+| [docs/deploy.md](./docs/deploy.md) | Hosting (Vercel, Fly.io, Neon, Upstash), environment variables, first deploy |
 | [docs/decisions.md](./docs/decisions.md) | The choices that would be expensive to reverse |
 | [docs/hackathon.md](./docs/hackathon.md) | The submission text and the demo script |
 | [contracts/README.md](./contracts/README.md) | Contract API, tests, deployment and security model |
