@@ -292,7 +292,8 @@ local merge into `dev` is authorized. No remote push has been made.
 
 ## Follow-up — email delivery via Resend (2026-12-03)
 
-Status: implemented on `dev`; not yet committed.
+Status: committed on `feat/email-delivery-resend` and merged into `dev` via
+PR #26 on 2026-12-04 (merge commit `400de67`). Local `dev` fast-forwarded.
 
 - Added `EmailProvider::Resend` and `EMAIL_RESEND_API_KEY`; implemented
   `ResendEmailSender` (resend-rs 0.39) in `platform/email.rs`, wired into
