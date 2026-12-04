@@ -61,6 +61,9 @@ pub struct ParticipationRequestView {
 pub struct SubmissionService {
     db: Db,
     connections: crate::config::ConnectionsConfig,
+    /// Where the web application lives; used for the links in notification
+    /// emails about participation and submissions.
+    web_url: String,
 }
 
 impl SubmissionService {
@@ -68,8 +71,13 @@ impl SubmissionService {
         db: Db,
         _clock: Arc<dyn Clock>,
         connections: crate::config::ConnectionsConfig,
+        web_url: String,
     ) -> Self {
-        Self { db, connections }
+        Self {
+            db,
+            connections,
+            web_url,
+        }
     }
 
     pub async fn request_participation(
@@ -297,7 +305,7 @@ impl SubmissionService {
         )
         .bind(request_id)
         .bind(if approved { "approved" } else { "rejected" })
-        .bind(note)
+        .bind(note.as_deref())
         .bind(require_user(actor)?)
         .execute(&mut *tx)
         .await?;
@@ -309,6 +317,11 @@ impl SubmissionService {
                 "That participation request has already been decided.",
             ));
         }
+
+        // Tell the contributor the outcome, inside the same transaction as the
+        // decision, so a retry cannot send a stale or duplicate email.
+        self.notify_participation_decision(&mut tx, &row, contributor_user_id, approved, note)
+            .await?;
 
         tx.commit().await?;
         Ok(())
@@ -791,6 +804,15 @@ impl SubmissionService {
         )
         .await?;
 
+        // Tell the contributor why, inside the same transaction as the decision.
+        self.notify_submission_rejected(
+            &mut tx,
+            &row,
+            &decided,
+            comment.as_deref().unwrap_or_default(),
+        )
+        .await?;
+
         let view = self
             .assemble(&mut tx, actor, &row, &context, vec![decided], None)
             .await?
@@ -890,6 +912,83 @@ impl SubmissionService {
                 }
             })
             .collect())
+    }
+
+    /// Enqueue a participation-decision email, inside the caller's transaction.
+    ///
+    /// The Stryde row is already locked by every caller. Only a verified email
+    /// gets a message; a missing or unverified one means no message, never an
+    /// error.
+    async fn notify_participation_decision(
+        &self,
+        conn: &mut Conn,
+        row: &StrydeRow,
+        contributor_user_id: Uuid,
+        approved: bool,
+        note: Option<String>,
+    ) -> AppResult<()> {
+        let Some((email, display_name)) =
+            crate::modules::users::repo::verified_email_of(conn, contributor_user_id).await?
+        else {
+            return Ok(());
+        };
+
+        let message = if approved {
+            crate::platform::email::templates::participation_accepted(
+                &email,
+                &display_name,
+                &row.stryde.title,
+                &row.stryde.path,
+                &self.web_url,
+            )
+        } else {
+            crate::platform::email::templates::participation_rejected(
+                &email,
+                &display_name,
+                &row.stryde.title,
+                note.as_deref(),
+            )
+        };
+
+        crate::workers::enqueue_email(conn, &message)
+            .await
+            .map_err(AppError::from)?;
+
+        Ok(())
+    }
+
+    /// Enqueue a submission-decision email, inside the caller's transaction.
+    ///
+    /// Only rejection is announced here: an approval is announced by the payout
+    /// email, which is sent when the money actually moves.
+    async fn notify_submission_rejected(
+        &self,
+        conn: &mut Conn,
+        row: &StrydeRow,
+        submission: &Submission,
+        comment: &str,
+    ) -> AppResult<()> {
+        let Some((email, display_name)) =
+            crate::modules::users::repo::verified_email_of(conn, submission.contributor_user_id)
+                .await?
+        else {
+            return Ok(());
+        };
+
+        let message = crate::platform::email::templates::submission_rejected(
+            &email,
+            &display_name,
+            &row.stryde.title,
+            &row.stryde.path,
+            comment,
+            &self.web_url,
+        );
+
+        crate::workers::enqueue_email(conn, &message)
+            .await
+            .map_err(AppError::from)?;
+
+        Ok(())
     }
 }
 
@@ -1028,7 +1127,16 @@ pub const COMPLETION_CLOSURE: &str = "This Stryde is complete and every place ha
 /// Called inside the transaction that completes the Stryde, after the transition
 /// succeeds, so no submission is left waiting on a decision nobody can make.
 /// Idempotent: a second call finds nothing pending and does nothing.
-pub async fn close_pending_for_completion(conn: &mut Conn, stryde_id: Uuid) -> AppResult<usize> {
+///
+/// `row` is the completed Stryde and `web_url` is the web origin used to build
+/// the notification links. Each closed contributor with a verified email is
+/// told, inside the same transaction.
+pub async fn close_pending_for_completion(
+    conn: &mut Conn,
+    row: &StrydeRow,
+    web_url: &str,
+) -> AppResult<usize> {
+    let stryde_id = row.stryde.id;
     let pending = repo::list_pending_for_completion(conn, stryde_id).await?;
 
     let mut closed = 0;
@@ -1051,6 +1159,23 @@ pub async fn close_pending_for_completion(conn: &mut Conn, stryde_id: Uuid) -> A
             Some(COMPLETION_CLOSURE),
         )
         .await?;
+
+        if let Some((email, display_name)) =
+            crate::modules::users::repo::verified_email_of(conn, decided.contributor_user_id)
+                .await?
+        {
+            let message = crate::platform::email::templates::submission_closed_on_completion(
+                &email,
+                &display_name,
+                &row.stryde.title,
+                &row.stryde.path,
+                web_url,
+            );
+
+            crate::workers::enqueue_email(conn, &message)
+                .await
+                .map_err(AppError::from)?;
+        }
 
         activity::record_with_visibility(
             conn,

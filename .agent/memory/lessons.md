@@ -115,3 +115,20 @@
   still defensively refuse `//` and `\` values.
 - `SameSite=Lax` is required for the refresh cookie: an OAuth callback is a
   top-level cross-site navigation and `Strict` would withhold it.
+
+## Email (2026-12-03)
+
+- Email sends go through the job queue: render a template in
+  `platform/email::templates`, then enqueue inside the caller's transaction via
+  `workers::enqueue_email`. A retried job can never send a different message,
+  and a rolled-back change never sends mail.
+- Notification emails go **only** to a user with a verified primary email;
+  use `users::repo::verified_email_of` and treat `None` as "no message", not an
+  error.
+- Resend send-only API keys cannot read any endpoint (`GET /domains`,
+  `GET /emails` → 401 `restricted_api_key`), but `POST /emails` works. The
+  boot `health()` treats that specific 401 as healthy; a 400 `validation_error`
+  (invalid key) is fatal. Verify a real send with
+  `POST https://api.resend.com/emails` to `delivered@resend.dev`.
+- The sending domain must be verified in the Resend dashboard; `EMAIL_FROM`
+  must use it or sends fail with a 4xx.

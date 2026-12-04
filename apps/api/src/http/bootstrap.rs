@@ -58,8 +58,13 @@ pub fn worker_escrow(
         _ => None,
     };
 
-    let service =
-        crate::modules::escrow::EscrowService::new(db, clock, config.escrow.clone(), gateway);
+    let service = crate::modules::escrow::EscrowService::new(
+        db,
+        clock,
+        config.escrow.clone(),
+        gateway,
+        config.api.web_url.clone(),
+    );
 
     match signer {
         Some(signer) => Arc::new(service.with_signer(signer)),
@@ -138,13 +143,15 @@ pub fn assemble(deps: Dependencies) -> AppState {
     let organizations = Arc::new(OrganizationService::new(db.clone(), clock.clone()));
     let strydes = Arc::new(
         crate::modules::strydes::service::StrydeService::new(db.clone(), clock.clone())
-            .with_escrow(config.escrow.enabled()),
+            .with_escrow(config.escrow.enabled())
+            .with_web_url(config.api.web_url.clone()),
     );
     let submissions = Arc::new(
         crate::modules::submissions::service::SubmissionService::new(
             db.clone(),
             clock.clone(),
             config.connections.clone(),
+            config.api.web_url.clone(),
         ),
     );
 
@@ -172,6 +179,7 @@ pub fn assemble(deps: Dependencies) -> AppState {
         clock.clone(),
         config.escrow.clone(),
         escrow_gateway,
+        config.api.web_url.clone(),
     ));
 
     // The dashboard is a read model over the services above; it is built after

@@ -166,7 +166,8 @@ giving up.
 | `DATABASE_URL` | API, tests | PostgreSQL |
 | `REDIS_URL` | API | Cache, rate limits, job leases |
 | `JWT_SECRET` | API | Signs access tokens |
-| `EMAIL_PROVIDER`, `EMAIL_FROM` | API | `log` in development |
+| `EMAIL_PROVIDER`, `EMAIL_FROM`, `EMAIL_RESEND_API_KEY` | API | `log` in development; `resend` in production |
+| `WEB_APP_URL` | API | Defaults to the first `API_CORS_ORIGINS`; used for links in emails |
 | `GOOGLE_CLIENT_ID` / `_SECRET` / `_REDIRECT_URI` | API | Optional |
 | `GITHUB_CLIENT_ID` / `_SECRET` / `_REDIRECT_URI` | API | Optional; see [Connecting GitHub and X](#connecting-github-and-x) |
 | `X_CLIENT_ID` / `_SECRET` / `_REDIRECT_URI` | API | Optional; same section |
@@ -175,6 +176,34 @@ giving up.
 | `NEXT_PUBLIC_API_URL` | Web | Base URL of the API |
 | `NEXT_PUBLIC_SITE_URL` | Web | Canonical origin for metadata |
 | `NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID` | Web | Optional; without it only injected wallets are offered |
+
+## Email
+
+With `EMAIL_PROVIDER=log` every message is written to the API log instead of
+delivered; the verification link is printed there, which is how a local account
+gets confirmed. This is the right default for development and the configuration
+layer refuses to start with it in production.
+
+To send real mail, set `EMAIL_PROVIDER=resend`:
+
+1. Create an account at https://resend.com and add the sending domain (for
+   example `strydespot.hiflames.dev`). Resend shows DNS records (SPF, DKIM,
+   DMARC) to add at your DNS provider; sending stays in testing until the domain
+   shows as verified.
+2. Create an API key with **Sending access** at https://resend.com/api-keys and
+   set `EMAIL_RESEND_API_KEY`. A send-only key is enough and is the safe choice.
+3. Set `EMAIL_FROM` to an address on the verified domain, e.g.
+   `StrydeSpot <no-reply@strydespot.hiflames.dev>`.
+4. Set `WEB_APP_URL` to the web origin so links in notification emails point at
+   the app.
+
+At boot, `serve` and `worker` call the sender's health check, so a bad key or an
+unreachable provider stops the process instead of failing at the first signup.
+
+Transactional notifications are enqueued inside the same database transaction as
+the state change that announces them — a payout, a participation decision, or a
+submission decision — so a retried job never sends a stale or duplicate message,
+and a rolled-back change never sends mail.
 
 ## Tests
 

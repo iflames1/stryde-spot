@@ -546,6 +546,7 @@ impl Fixture {
             Some(Arc::new(FakeGateway {
                 chain: chain.clone(),
             }) as Arc<dyn EscrowGateway>),
+            "http://localhost:3000".to_string(),
         );
 
         let mut fixture = Self {
@@ -582,6 +583,7 @@ impl Fixture {
 
     fn strydes(&self) -> StrydeService {
         StrydeService::new(self.pool.clone(), Arc::new(SystemClock))
+            .with_web_url("http://localhost:3000")
             .with_github_repository_checker(Arc::new(PublicRepository))
     }
 
@@ -590,6 +592,7 @@ impl Fixture {
             self.pool.clone(),
             Arc::new(SystemClock),
             self.connections.clone(),
+            "http://localhost:3000".to_string(),
         )
     }
 

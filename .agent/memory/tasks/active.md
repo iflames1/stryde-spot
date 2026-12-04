@@ -289,3 +289,31 @@ local merge into `dev` is authorized. No remote push has been made.
   `/me` returns 404 and `/settings` redirects signed-out visitors to sign-in;
   profile data could not be verified because the local API was unavailable.
 
+
+## Follow-up — email delivery via Resend (2026-12-03)
+
+Status: implemented on `dev`; not yet committed.
+
+- Added `EmailProvider::Resend` and `EMAIL_RESEND_API_KEY`; implemented
+  `ResendEmailSender` (resend-rs 0.39) in `platform/email.rs`, wired into
+  `build_sender`, with a boot-time `health()` that treats Resend's
+  `restricted_api_key` 401 on a read probe as healthy (send-only keys cannot
+  read; the real send proves the key).
+- `serve` and `worker` now call the sender's `health()` at boot (skipped for
+  `log`), so a bad key stops the process at startup.
+- New transactional templates: submission_paid, stryde_completed,
+  participation_accepted/rejected, submission_rejected,
+  submission_closed_on_completion. All enqueued **inside the same DB
+  transaction** as the state change via `workers::enqueue_email`, and only to
+  users with a verified primary email (`users::repo::verified_email_of`).
+- Hooks: escrow `confirm_payout` (paid → contributor; completion → funder),
+  `reconcile` (completion → funder), submissions `decide_participation`
+  (accepted/rejected → requester), `reject` (rejected → contributor),
+  `close_pending_for_completion` (closure → unselected contributor).
+- `EscrowService`, `SubmissionService`, `StrydeService` gained a `web_url`
+  field (links in emails); bootstrap and tests updated.
+- Verified: 371 lib tests + 22 integration tests pass, fmt + clippy clean,
+  `check-config` prints resend in production, missing key rejected in
+  production, and a live Resend send from `strydespot.hiflames.dev` succeeded.
+- `.env` (git-ignored) now has `EMAIL_PROVIDER=log` (dev default) with the
+  working `EMAIL_RESEND_API_KEY`; switch to `resend` to send real mail.

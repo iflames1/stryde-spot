@@ -1,11 +1,10 @@
 //! Outbound email, behind a trait.
 //!
-//! Phase 1 ships exactly one working sender: the log sender, which writes the
-//! message instead of delivering it. That is deliberate — no transactional email
-//! provider has been selected yet, and silently dropping verification mail in
-//! production would be worse than refusing to start. Selecting a provider is a
-//! pre-deploy task recorded in `docs/development.md`; implementing `EmailSender` for
-//! it is the whole of that task.
+//! Two senders exist. The log sender writes the message to the API log instead
+//! of delivering it and is the development default; Resend is the transactional
+//! provider selected in production. The configuration layer refuses to start a
+//! production process with the log sender, so verification mail is never
+//! silently dropped.
 
 use async_trait::async_trait;
 
@@ -93,6 +92,92 @@ impl EmailSender for LogEmailSender {
     }
 }
 
+/// Sends through the Resend Email API.
+///
+/// The crate's default client performs its own rate limiting (9 req / 1.1s),
+/// which is fine for a platform that sends a handful of transactional messages
+/// per user action. A send that Resend rejects permanently — a malformed
+/// address, a missing `to`, an unknown sender domain — is reported as
+/// `Permanent` so the job queue stops burning attempts on it. Anything else is
+/// `Transient` and is retried.
+pub struct ResendEmailSender {
+    resend: resend_rs::Resend,
+    from: String,
+}
+
+impl ResendEmailSender {
+    pub fn new(api_key: &str, from: impl Into<String>) -> Self {
+        Self {
+            resend: resend_rs::Resend::new(api_key),
+            from: from.into(),
+        }
+    }
+
+    fn classify(&self, error: &resend_rs::Error) -> EmailError {
+        match error.status() {
+            // The address or the sender domain is wrong, and it will stay wrong
+            // across retries. The recipient can fix it; a retry cannot.
+            Some(400..=499) => EmailError::Permanent(error.to_string()),
+            // 429 is a quota/rate problem that goes away on its own; a network
+            // failure (`status() == None`) is transient by definition.
+            _ => EmailError::Transient(error.to_string()),
+        }
+    }
+}
+
+#[async_trait]
+impl EmailSender for ResendEmailSender {
+    fn name(&self) -> &'static str {
+        "resend"
+    }
+
+    async fn send(&self, message: EmailMessage) -> Result<(), EmailError> {
+        use resend_rs::types::CreateEmailBaseOptions;
+
+        let mut email = CreateEmailBaseOptions::new(&self.from, [message.to], &message.subject);
+
+        if let Some(html) = message.html.as_deref() {
+            email = email.with_html(html);
+        }
+        email = email.with_text(&message.text);
+
+        self.resend
+            .emails
+            .send(email)
+            .await
+            .map(|_| ())
+            .map_err(|error| self.classify(&error))
+    }
+
+    /// Prove the key works at boot rather than at the first signup.
+    ///
+    /// A send-only key cannot read any endpoint, so Resend's
+    /// `restricted_api_key` rejection of a read probe is treated as *healthy*:
+    /// it proves the key is valid and is the recommended, least-privilege
+    /// configuration. A missing or invalid key — Resend's `missing_api_key` or
+    /// `validation_error` — and any transport problem are fatal.
+    async fn health(&self) -> Result<(), EmailError> {
+        use resend_rs::types::ErrorKind;
+
+        match self
+            .resend
+            .domains
+            .list(resend_rs::list_opts::ListOptions::default())
+            .await
+        {
+            Ok(_) => Ok(()),
+            Err(error) => match error {
+                resend_rs::Error::Resend { ref error, .. }
+                    if error.kind() == ErrorKind::RestrictedApiKey =>
+                {
+                    Ok(())
+                }
+                other => Err(self.classify(&other)),
+            },
+        }
+    }
+}
+
 /// Build the sender the deployment asked for.
 ///
 /// Fails at boot for a provider that has no implementation, so a misconfigured
@@ -106,16 +191,29 @@ pub fn build_sender(config: &Config) -> anyhow::Result<std::sync::Arc<dyn EmailS
         EmailProvider::Smtp => Err(anyhow::anyhow!(
             "EMAIL_PROVIDER=smtp is selected but no SMTP transport is implemented. \
              Add an `EmailSender` implementation in apps/api/src/platform/email.rs and wire it \
-             into `build_sender`, or use EMAIL_PROVIDER=log for local development."
+             into `build_sender`, or use EMAIL_PROVIDER=resend for production and EMAIL_PROVIDER=log \
+             for local development."
         )),
+        EmailProvider::Resend => {
+            let api_key = config.email.resend_api_key.as_deref().ok_or_else(|| {
+                anyhow::anyhow!(
+                    "EMAIL_PROVIDER=resend is selected but EMAIL_RESEND_API_KEY is not set"
+                )
+            })?;
+
+            Ok(std::sync::Arc::new(ResendEmailSender::new(
+                api_key,
+                config.email.from.clone(),
+            )))
+        }
     }
 }
 
-/// The messages Phase 1 sends.
+/// The messages the platform sends.
 ///
-/// Templates are functions rather than files: there are three of them, they are
-/// short, and keeping them in code means a missing template is a compile error
-/// instead of a runtime surprise.
+/// Templates are functions rather than files: there are a handful of them, they
+/// are short, and keeping them in code means a missing template is a compile
+/// error instead of a runtime surprise.
 pub mod templates {
     use super::EmailMessage;
 
@@ -191,6 +289,183 @@ pub mod templates {
                  change your password and review your linked wallets and sign-ins.\n"
             ),
         )
+    }
+
+    /// Sent to a contributor the moment their place is paid.
+    ///
+    /// `amount` is a display string already formatted for the interface, e.g.
+    /// `$500`. `stryde_path` is the short public path used by `/strydes/{path}`.
+    pub fn submission_paid(
+        to: &str,
+        display_name: &str,
+        stryde_title: &str,
+        stryde_path: &str,
+        amount: &str,
+        web_url: &str,
+    ) -> EmailMessage {
+        let link = format!("{web_url}/strydes/{stryde_path}");
+        EmailMessage::new(
+            to,
+            format!("You were paid for {stryde_title}"),
+            format!(
+                "Hi {display_name},\n\n\
+                 Your work on \"{stryde_title}\" has been paid: {amount} is on its way to your \
+                 linked wallet.\n\n\
+                 {link}\n\n\
+                 Thank you for contributing.\n"
+            ),
+        )
+        .with_html(format!(
+            "<p>Hi {display_name},</p>\
+             <p>Your work on “{stryde_title}” has been paid: <strong>{amount}</strong> is on its \
+             way to your linked wallet.</p>\
+             <p><a href=\"{link}\">View the Stryde</a></p>\
+             <p>Thank you for contributing.</p>"
+        ))
+    }
+
+    /// Sent to the funder when every place is paid and the Stryde completes.
+    pub fn stryde_completed(
+        to: &str,
+        display_name: &str,
+        stryde_title: &str,
+        stryde_path: &str,
+        web_url: &str,
+    ) -> EmailMessage {
+        let link = format!("{web_url}/strydes/{stryde_path}");
+        EmailMessage::new(
+            to,
+            format!("{stryde_title} is complete"),
+            format!(
+                "Hi {display_name},\n\n\
+                 Every place on \"{stryde_title}\" has been paid, so the Stryde is complete.\n\n\
+                 {link}\n\n\
+                 Thank you for running it.\n"
+            ),
+        )
+        .with_html(format!(
+            "<p>Hi {display_name},</p>\
+             <p>Every place on “{stryde_title}” has been paid, so the Stryde is complete.</p>\
+             <p><a href=\"{link}\">View the Stryde</a></p>\
+             <p>Thank you for running it.</p>"
+        ))
+    }
+
+    /// Sent to a contributor when their request to participate is approved.
+    pub fn participation_accepted(
+        to: &str,
+        display_name: &str,
+        stryde_title: &str,
+        stryde_path: &str,
+        web_url: &str,
+    ) -> EmailMessage {
+        let link = format!("{web_url}/strydes/{stryde_path}");
+        EmailMessage::new(
+            to,
+            format!("You can contribute to {stryde_title}"),
+            format!(
+                "Hi {display_name},\n\n\
+                 Your request to participate in \"{stryde_title}\" was accepted. You can submit \
+                 your work now.\n\n\
+                 {link}\n"
+            ),
+        )
+        .with_html(format!(
+            "<p>Hi {display_name},</p>\
+             <p>Your request to participate in “{stryde_title}” was accepted. You can submit \
+             your work now.</p>\
+             <p><a href=\"{link}\">Go to the Stryde</a></p>"
+        ))
+    }
+
+    /// Sent to a contributor when their request to participate is declined.
+    pub fn participation_rejected(
+        to: &str,
+        display_name: &str,
+        stryde_title: &str,
+        note: Option<&str>,
+    ) -> EmailMessage {
+        EmailMessage::new(
+            to,
+            format!("Update on {stryde_title}"),
+            format!(
+                "Hi {display_name},\n\n\
+                 Your request to participate in \"{stryde_title}\" was not accepted.{}\n\
+                 Other Strydes on StrydeSpot are still open for contributions — take a look when \
+                 you have a moment.\n",
+                note.map(|note| format!("\n\nThe organization said: {note}"))
+                    .unwrap_or_default()
+            ),
+        )
+        .with_html(format!(
+            "<p>Hi {display_name},</p>\
+             <p>Your request to participate in “{stryde_title}” was not accepted.{}</p>\
+             <p>Other Strydes on StrydeSpot are still open for contributions — take a look when \
+             you have a moment.</p>",
+            note.map(|note| format!("<p>The organization said: {note}</p>"))
+                .unwrap_or_default()
+        ))
+    }
+
+    /// Sent to a contributor when their submitted work is declined.
+    pub fn submission_rejected(
+        to: &str,
+        display_name: &str,
+        stryde_title: &str,
+        stryde_path: &str,
+        comment: &str,
+        web_url: &str,
+    ) -> EmailMessage {
+        let link = format!("{web_url}/strydes/{stryde_path}");
+        EmailMessage::new(
+            to,
+            format!("Update on your submission to {stryde_title}"),
+            format!(
+                "Hi {display_name},\n\n\
+                 Your submission to \"{stryde_title}\" was not accepted.\n\n\
+                 {comment}\n\n\
+                 {link}\n"
+            ),
+        )
+        .with_html(format!(
+            "<p>Hi {display_name},</p>\
+             <p>Your submission to “{stryde_title}” was not accepted.</p>\
+             <p>{comment}</p>\
+             <p><a href=\"{link}\">View the Stryde</a></p>"
+        ))
+    }
+
+    /// Sent to a contributor when their submission is closed because the Stryde
+    /// completed before it could be decided.
+    ///
+    /// Deliberately softer than [`submission_rejected`]: the contributor did
+    /// nothing wrong, the places simply ran out.
+    pub fn submission_closed_on_completion(
+        to: &str,
+        display_name: &str,
+        stryde_title: &str,
+        stryde_path: &str,
+        web_url: &str,
+    ) -> EmailMessage {
+        let link = format!("{web_url}/strydes/{stryde_path}");
+        EmailMessage::new(
+            to,
+            format!("Update on your submission to {stryde_title}"),
+            format!(
+                "Hi {display_name},\n\n\
+                 \"{stryde_title}\" is now complete and every place has been filled, so we were \
+                 not able to select your submission. Thank you for the work you put in.\n\n\
+                 {link}\n\
+                 Other Strydes on StrydeSpot are still open for contributions.\n"
+            ),
+        )
+        .with_html(format!(
+            "<p>Hi {display_name},</p>\
+             <p>“{stryde_title}” is now complete and every place has been filled, so we were \
+             not able to select your submission. Thank you for the work you put in.</p>\
+             <p><a href=\"{link}\">View the Stryde</a></p>\
+             <p>Other Strydes on StrydeSpot are still open for contributions.</p>"
+        ))
     }
 }
 
@@ -287,6 +562,157 @@ mod tests {
         assert!(
             error.to_string().contains("no SMTP transport"),
             "the message must name the missing transport, got: {error}"
+        );
+    }
+
+    #[test]
+    fn resend_without_a_key_is_rejected_rather_than_dropping_mail() {
+        let config = config_with("resend", "development");
+        let Err(error) = build_sender(&config) else {
+            panic!("building a resend sender without a key must fail");
+        };
+
+        assert!(
+            error.to_string().contains("EMAIL_RESEND_API_KEY"),
+            "the message must name the missing key, got: {error}"
+        );
+    }
+
+    #[test]
+    fn resend_with_a_key_builds_a_resend_sender() {
+        let mut config = config_with("resend", "development");
+        config.email.resend_api_key = Some("re_test_key".to_string());
+        let sender = build_sender(&config).expect("a resend sender");
+        assert_eq!(sender.name(), "resend");
+    }
+
+    #[test]
+    fn production_refuses_resend_without_a_key() {
+        // A production-shaped environment with `resend` selected but no key must
+        // fail configuration, so the gap is caught at boot rather than at the
+        // first signup.
+        let result = Config::from_source(EnvSource::from_pairs([
+            (
+                "DATABASE_URL",
+                "postgres://stryde:stryde@localhost:5432/stryde_spot",
+            ),
+            ("REDIS_URL", "redis://localhost:6379"),
+            (
+                "JWT_SECRET",
+                "a-production-grade-secret-that-is-long-enough-to-pass",
+            ),
+            ("API_PUBLIC_URL", "https://api.strydespot.io"),
+            ("API_CORS_ORIGINS", "https://strydespot.io"),
+            ("CREDENTIAL_ENCRYPTION_KEY", "a-key-of-sufficient-length"),
+            ("ENVIRONMENT", "production"),
+            ("EMAIL_PROVIDER", "resend"),
+        ]));
+
+        let Err(error) = result else {
+            panic!("production with resend but no key must fail");
+        };
+
+        assert!(
+            error
+                .errors
+                .iter()
+                .any(|e| e.contains("EMAIL_RESEND_API_KEY")),
+            "{:?}",
+            error.errors
+        );
+    }
+
+    #[test]
+    fn the_paid_template_names_the_stryde_and_the_amount() {
+        let message = templates::submission_paid(
+            "alice@example.com",
+            "Alice",
+            "Build the landing page",
+            "abc123",
+            "$500",
+            "https://strydespot.io",
+        );
+
+        assert_eq!(message.to, "alice@example.com");
+        assert!(message.text.contains("Build the landing page"));
+        assert!(message.text.contains("$500"));
+        assert!(
+            message
+                .text
+                .contains("https://strydespot.io/strydes/abc123")
+        );
+        assert!(message.html.is_some());
+    }
+
+    #[test]
+    fn the_completed_template_names_the_stryde() {
+        let message = templates::stryde_completed(
+            "alice@example.com",
+            "Alice",
+            "Build the landing page",
+            "abc123",
+            "https://strydespot.io",
+        );
+
+        assert!(message.text.contains("Build the landing page"));
+        assert!(message.text.contains("is complete"));
+    }
+
+    #[test]
+    fn participation_templates_state_the_outcome() {
+        let accepted = templates::participation_accepted(
+            "alice@example.com",
+            "Alice",
+            "Build the landing page",
+            "abc123",
+            "https://strydespot.io",
+        );
+        assert!(accepted.text.contains("was accepted"));
+        assert!(
+            accepted
+                .text
+                .contains("https://strydespot.io/strydes/abc123")
+        );
+
+        let rejected = templates::participation_rejected(
+            "alice@example.com",
+            "Alice",
+            "Build the landing page",
+            Some("The places are full."),
+        );
+        assert!(rejected.text.contains("was not accepted"));
+        assert!(rejected.text.contains("The places are full."));
+    }
+
+    #[test]
+    fn submission_rejection_templates_carry_the_comment() {
+        let rejected = templates::submission_rejected(
+            "alice@example.com",
+            "Alice",
+            "Build the landing page",
+            "abc123",
+            "The copy does not match the brief.",
+            "https://strydespot.io",
+        );
+        assert!(rejected.text.contains("was not accepted"));
+        assert!(rejected.text.contains("The copy does not match the brief."));
+        assert!(
+            rejected
+                .text
+                .contains("https://strydespot.io/strydes/abc123")
+        );
+
+        let closed = templates::submission_closed_on_completion(
+            "alice@example.com",
+            "Alice",
+            "Build the landing page",
+            "abc123",
+            "https://strydespot.io",
+        );
+        assert!(closed.text.contains("every place has been filled"));
+        assert!(
+            !closed.text.to_lowercase().contains("rejected"),
+            "the completion closure must not call it a rejection"
         );
     }
 }
