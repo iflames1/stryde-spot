@@ -50,6 +50,32 @@ pub fn email_message(
     }
 }
 
+/// Enqueue an already-rendered email inside the caller's transaction.
+///
+/// The message travels in the job rather than a reference to something that
+/// would have to be re-read and re-rendered, so a retry cannot send a different
+/// message than the first attempt. Enqueueing inside the caller's transaction
+/// means the email is only scheduled if the state change it announces commits.
+pub async fn enqueue_email(
+    conn: &mut crate::platform::db::Conn,
+    message: &EmailMessage,
+) -> sqlx::Result<()> {
+    crate::platform::jobs::enqueue(
+        conn,
+        crate::platform::jobs::JobDraft::new(
+            JobKind::EmailSend,
+            email_message(
+                &message.to,
+                &message.subject,
+                &message.text,
+                message.html.clone(),
+            ),
+        ),
+    )
+    .await
+    .map(|_| ())
+}
+
 /// Delivers an already-rendered email.
 pub struct EmailSendHandler {
     sender: Arc<dyn EmailSender>,

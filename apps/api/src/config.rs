@@ -238,7 +238,11 @@ pub struct SiweConfig {
 #[derive(Debug, Clone)]
 pub struct EmailConfig {
     pub provider: EmailProvider,
+    /// The From address every message is sent from. May carry a display name,
+    /// e.g. `StrydeSpot <no-reply@strydespot.dev>`.
     pub from: String,
+    /// The Resend API key. Read only when `EMAIL_PROVIDER=resend`.
+    pub resend_api_key: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -247,6 +251,8 @@ pub enum EmailProvider {
     Log,
     /// Sends through a transactional provider. Selected in production.
     Smtp,
+    /// Sends through Resend (https://resend.com). Selected in production.
+    Resend,
 }
 
 impl FromStr for EmailProvider {
@@ -256,7 +262,8 @@ impl FromStr for EmailProvider {
         match raw.trim().to_ascii_lowercase().as_str() {
             "log" => Ok(EmailProvider::Log),
             "smtp" => Ok(EmailProvider::Smtp),
-            other => Err(format!("expected one of log, smtp — got `{other}`")),
+            "resend" => Ok(EmailProvider::Resend),
+            other => Err(format!("expected one of log, smtp, resend — got `{other}`")),
         }
     }
 }
@@ -266,6 +273,7 @@ impl fmt::Display for EmailProvider {
         f.write_str(match self {
             EmailProvider::Log => "log",
             EmailProvider::Smtp => "smtp",
+            EmailProvider::Resend => "resend",
         })
     }
 }
@@ -475,6 +483,7 @@ impl Config {
         let email = EmailConfig {
             provider: src.parse_or("EMAIL_PROVIDER", EmailProvider::Log),
             from: src.or("EMAIL_FROM", "StrydeSpot <no-reply@strydespot.local>"),
+            resend_api_key: src.optional("EMAIL_RESEND_API_KEY"),
         };
 
         let jobs = JobsConfig {
@@ -609,6 +618,16 @@ impl Config {
             }
             if self.email.provider == EmailProvider::Log {
                 errors.push("EMAIL_PROVIDER=log is not permitted in production".to_string());
+            }
+            if self.email.provider == EmailProvider::Resend
+                && self
+                    .email
+                    .resend_api_key
+                    .as_deref()
+                    .unwrap_or_default()
+                    .is_empty()
+            {
+                errors.push("EMAIL_PROVIDER=resend requires EMAIL_RESEND_API_KEY".to_string());
             }
         }
 

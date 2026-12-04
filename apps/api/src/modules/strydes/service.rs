@@ -411,6 +411,9 @@ pub struct StrydeService {
     github_repository_checker: Arc<dyn GithubRepositoryChecker>,
     /// Kept so tests can build a service that behaves as if a rail exists.
     escrow_available: bool,
+    /// Where the web application lives; used for the links in notification
+    /// emails about Stryde completion.
+    web_url: String,
 }
 
 #[async_trait::async_trait]
@@ -440,7 +443,14 @@ impl StrydeService {
                     .unwrap_or_default(),
             }),
             escrow_available: true,
+            web_url: String::new(),
         }
+    }
+
+    /// Attach the web origin used to build links in notification emails.
+    pub fn with_web_url(mut self, web_url: impl Into<String>) -> Self {
+        self.web_url = web_url.into();
+        self
     }
 
     pub fn with_github_repository_checker(
@@ -906,7 +916,14 @@ impl StrydeService {
         // submissions are closed here, in the same transaction as the
         // completion. Leaving them pending would show contributors work that is
         // waiting on a decision that will never come.
-        crate::modules::submissions::service::close_pending_for_completion(conn, stryde_id).await?;
+        let row = repo::find_row(conn, stryde_id).await?.ok_or_else(hidden)?;
+
+        crate::modules::submissions::service::close_pending_for_completion(
+            conn,
+            &row,
+            &self.web_url,
+        )
+        .await?;
 
         Ok(())
     }

@@ -151,6 +151,13 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     let email_sender = build_email_sender(&config)?;
     if config.email.provider == stryde_api::config::EmailProvider::Log {
         tracing::warn!("emails are written to the log and not delivered");
+    } else {
+        // Prove the transport is usable now. Without this a deploy with a bad
+        // Resend key would look healthy until the first signup.
+        email_sender
+            .health()
+            .await
+            .context("the email transport is not usable")?;
     }
 
     let verification = bootstrap::verification_engine(
@@ -231,6 +238,14 @@ async fn worker(config: Config) -> anyhow::Result<()> {
     cache.health().await.context("cache is not reachable")?;
 
     let email_sender = build_email_sender(&config)?;
+    if config.email.provider == stryde_api::config::EmailProvider::Log {
+        tracing::warn!("emails are written to the log and not delivered");
+    } else {
+        email_sender
+            .health()
+            .await
+            .context("the email transport is not usable")?;
+    }
     let verification = bootstrap::verification_engine(
         &config,
         database.clone(),

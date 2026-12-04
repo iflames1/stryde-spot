@@ -118,6 +118,36 @@ pub async fn find_by_email(conn: &mut Conn, email: &str) -> sqlx::Result<Option<
     row.as_ref().map(map_user).transpose()
 }
 
+/// The display name and verified email of a user, when they have one.
+///
+/// Notification emails go only to a verified address: a missing or unverified
+/// email simply means no message, never a failed transaction. The display name
+/// is returned with the address so a caller renders one message.
+pub async fn verified_email_of(
+    conn: &mut Conn,
+    user_id: Uuid,
+) -> sqlx::Result<Option<(String, String)>> {
+    let Some(row) = sqlx::query(
+        "SELECT display_name, primary_email, email_verified_at
+         FROM users WHERE id = $1",
+    )
+    .bind(user_id)
+    .fetch_optional(&mut *conn)
+    .await?
+    else {
+        return Ok(None);
+    };
+
+    let email: Option<String> = row.try_get("primary_email")?;
+    let verified_at: Option<DateTime<Utc>> = row.try_get("email_verified_at")?;
+    let display_name: String = row.try_get("display_name")?;
+
+    match (email, verified_at) {
+        (Some(email), Some(_)) => Ok(Some((email, display_name))),
+        _ => Ok(None),
+    }
+}
+
 /// Whether a handle is already taken.
 pub async fn handle_exists(conn: &mut Conn, handle: &str) -> sqlx::Result<bool> {
     let exists = sqlx::query_scalar::<_, bool>(

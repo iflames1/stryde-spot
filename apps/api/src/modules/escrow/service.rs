@@ -44,6 +44,9 @@ pub struct EscrowService {
     clock: Arc<dyn Clock>,
     config: EscrowConfig,
     gateway: Option<Arc<dyn EscrowGateway>>,
+    /// Where the web application lives; used for the links in payment and
+    /// completion emails.
+    web_url: String,
     /// Present only in the worker. The HTTP process never constructs one with a
     /// key, which is what keeps a request handler unable to move money.
     signer: Option<Arc<PlatformSigner>>,
@@ -55,12 +58,14 @@ impl EscrowService {
         clock: Arc<dyn Clock>,
         config: EscrowConfig,
         gateway: Option<Arc<dyn EscrowGateway>>,
+        web_url: String,
     ) -> Self {
         Self {
             db,
             clock,
             config,
             gateway,
+            web_url,
             signer: None,
         }
     }
@@ -383,6 +388,7 @@ impl EscrowService {
         // Funding is what makes a Stryde publishable: the money is locked, so the
         // work can be opened without a window where it promises an unfunded reward.
         crate::modules::strydes::service::StrydeService::new(self.db.clone(), self.clock.clone())
+            .with_web_url(&self.web_url)
             .apply_trigger_within(&mut tx, actor, stryde_id, Trigger::Publish, None, None)
             .await?;
 
@@ -938,6 +944,16 @@ impl EscrowService {
         repo::mark_slot_paid(&mut tx, task.id, slot.slot_index, tx_hash).await?;
         let updated = repo::increment_paid_slots(&mut tx, task.id).await?;
 
+        // Tell the contributor their place was paid. This runs inside the same
+        // transaction, so the email is only scheduled if the payout is recorded.
+        self.notify_contributor_paid(
+            &mut tx,
+            &stryde,
+            &money(&task.amount_per_slot, task.token_decimals),
+            slot.contributor_user_id,
+        )
+        .await?;
+
         activity(
             &mut tx,
             stryde.stryde.id,
@@ -973,8 +989,13 @@ impl EscrowService {
                 self.db.clone(),
                 self.clock.clone(),
             )
+            .with_web_url(&self.web_url)
             .complete_within(&mut tx, actor, stryde.stryde.id)
             .await?;
+
+            // The Stryde just completed: the funder learns the places are paid.
+            self.notify_funder_completed(&mut tx, &stryde, task.funder_user_id)
+                .await?;
         }
 
         tx.commit().await?;
@@ -1108,6 +1129,7 @@ impl EscrowService {
         .await?;
 
         crate::modules::strydes::service::StrydeService::new(self.db.clone(), self.clock.clone())
+            .with_web_url(&self.web_url)
             .apply_trigger_within(
                 &mut tx,
                 actor,
@@ -1253,8 +1275,14 @@ impl EscrowService {
                 self.db.clone(),
                 self.clock.clone(),
             )
+            .with_web_url(&self.web_url)
             .complete_within(&mut tx, actor, stryde_id)
             .await?;
+
+            // The reconcile discovered the final payment: the funder learns the
+            // places are paid, if they have a verified email.
+            self.notify_funder_completed(&mut tx, &stryde, current_task.funder_user_id)
+                .await?;
         }
 
         tx.commit().await?;
@@ -1469,6 +1497,67 @@ impl EscrowService {
                 has_payout_wallet,
             },
         })
+    }
+
+    /// Enqueue the "you were paid" email to a contributor, inside the caller's
+    /// transaction. The Stryde row is loaded here because the caller holds a
+    /// lock on it anyway.
+    async fn notify_contributor_paid(
+        &self,
+        conn: &mut Conn,
+        stryde: &StrydeRow,
+        amount: &str,
+        contributor_user_id: Uuid,
+    ) -> AppResult<()> {
+        let Some((email, display_name)) =
+            crate::modules::users::repo::verified_email_of(conn, contributor_user_id).await?
+        else {
+            return Ok(());
+        };
+
+        let message = crate::platform::email::templates::submission_paid(
+            &email,
+            &display_name,
+            &stryde.stryde.title,
+            &stryde.stryde.path,
+            amount,
+            &self.web_url,
+        );
+
+        crate::workers::enqueue_email(conn, &message)
+            .await
+            .map_err(AppError::from)?;
+
+        Ok(())
+    }
+
+    /// Enqueue the "your Stryde is complete" email to the funder, inside the
+    /// caller's transaction.
+    async fn notify_funder_completed(
+        &self,
+        conn: &mut Conn,
+        stryde: &StrydeRow,
+        funder_user_id: Uuid,
+    ) -> AppResult<()> {
+        let Some((email, display_name)) =
+            crate::modules::users::repo::verified_email_of(conn, funder_user_id).await?
+        else {
+            return Ok(());
+        };
+
+        let message = crate::platform::email::templates::stryde_completed(
+            &email,
+            &display_name,
+            &stryde.stryde.title,
+            &stryde.stryde.path,
+            &self.web_url,
+        );
+
+        crate::workers::enqueue_email(conn, &message)
+            .await
+            .map_err(AppError::from)?;
+
+        Ok(())
     }
 }
 
