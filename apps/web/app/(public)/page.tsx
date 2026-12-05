@@ -29,13 +29,14 @@ export default function HomePage() {
             <section className="grid gap-12 pt-14 pb-16 sm:pt-16 lg:grid-cols-[1.3fr_1fr] lg:items-center lg:gap-14">
                 <div data-enter>
                     <h1 className="text-[2.5rem] leading-[1.05] font-semibold text-balance sm:text-5xl lg:text-[2.75rem] xl:text-[3.25rem]">
-                        Post a Stryde. Do it. Get paid.
+                        Where opportunities meet execution.
                     </h1>
 
                     <p className="mt-5 max-w-[46ch] text-base text-pretty text-muted-foreground sm:text-lg">
-                        StrydeSpot is where organizations post paid Strydes and
-                        contributors do them. A reward is agreed up front and
-                        released when the work is approved.
+                        StrydeSpot is where organizations publish paid
+                        opportunities and contributors turn them into completed
+                        work. Rewards are agreed upfront and released once the
+                        work is approved.
                     </p>
 
                     <div className="mt-8 flex flex-wrap items-center gap-3">
