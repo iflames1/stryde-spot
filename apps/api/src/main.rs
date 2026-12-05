@@ -22,6 +22,11 @@ use stryde_api::{telemetry, workers};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // Two TLS stacks are compiled in: reqwest pulls aws-lc-rs and the redis
+    // TLS feature pulls ring. rustls refuses to guess between them, so the
+    // provider is chosen explicitly before any TLS-using dependency starts.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+
     // `.env` is a development convenience. It is loaded before configuration is
     // read, and its absence is not an error, because deployed environments
     // provide real variables.
