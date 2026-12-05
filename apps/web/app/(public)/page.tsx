@@ -5,7 +5,7 @@ import { ButtonLink } from "@/components/ui/button-link"
 import { HeroBoard } from "./_components/hero-board"
 import { RecentWork } from "./_components/recent-work"
 import { VerificationPreview } from "./_components/verification-preview"
-import { GuestPrompt } from "./_components/guest-prompt"
+//import { GuestPrompt } from "./_components/guest-prompt"
 
 export const metadata: Metadata = {
     title: `${SITE_NAME} — where opportunities get discovered, funded and completed`,
@@ -52,7 +52,7 @@ export default function HomePage() {
                         </ButtonLink>
                     </div>
 
-                    <GuestPrompt />
+                    {/*<GuestPrompt />*/}
                 </div>
 
                 <div
