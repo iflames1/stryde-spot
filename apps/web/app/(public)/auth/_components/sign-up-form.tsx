@@ -138,97 +138,23 @@ export function SignUpForm() {
                 </Button>
             </form>
 
-            <AuthDivider />
-
-            <div className="space-y-3">
-                <GoogleSignIn />
-                <WalletSignIn purpose="sign_in" />
-            </div>
-        </div>
-    )
-    return (
-        <div className="space-y-5">
-            <form
-                className="space-y-4"
-                onSubmit={(event) => {
-                    event.preventDefault()
-                    setErrors({})
-                    register.mutate()
-                }}
-            >
-                <div className="space-y-1.5">
-                    <Label htmlFor="display_name">Your name</Label>
-                    <Input
-                        id="display_name"
-                        autoComplete="name"
-                        required
-                        value={displayName}
-                        onChange={(event) => setDisplayName(event.target.value)}
-                    />
-                    {errors.display_name ? (
-                        <p className="text-xs text-destructive">
-                            {errors.display_name}
-                        </p>
-                    ) : (
-                        <p className="text-xs text-muted-foreground">
-                            How you appear on Strydes you take on.
-                        </p>
-                    )}
-                </div>
-
-                <div className="space-y-1.5">
-                    <Label htmlFor="email">Email</Label>
-                    <Input
-                        id="email"
-                        type="email"
-                        autoComplete="email"
-                        required
-                        value={email}
-                        onChange={(event) => setEmail(event.target.value)}
-                    />
-                    {errors.email ? (
-                        <p className="text-xs text-destructive">
-                            {errors.email}
-                        </p>
-                    ) : null}
-                </div>
-
-                <div className="space-y-1.5">
-                    <Label htmlFor="password">Password</Label>
-                    <Input
-                        id="password"
-                        type="password"
-                        autoComplete="new-password"
-                        required
-                        value={password}
-                        onChange={(event) => setPassword(event.target.value)}
-                    />
-                    {errors.password ? (
-                        <p className="text-xs text-destructive">
-                            {errors.password}
-                        </p>
-                    ) : (
-                        <p className="text-xs text-muted-foreground">
-                            At least 12 characters. A phrase beats a clever
-                            password.
-                        </p>
-                    )}
-                </div>
-
-                {errors.form ? (
-                    <p className="text-sm text-destructive" role="alert">
-                        {errors.form}
-                    </p>
-                ) : null}
-
-                <Button
-                    type="submit"
-                    className="w-full"
-                    disabled={register.isPending}
+            <p className="text-xs text-muted-foreground">
+                By creating an account you agree to the{" "}
+                <Link
+                    href="/terms"
+                    className="text-foreground underline underline-offset-2 hover:text-primary"
                 >
-                    {register.isPending ? "Creating…" : "Create account"}
-                </Button>
-            </form>
+                    Terms of Service
+                </Link>{" "}
+                and{" "}
+                <Link
+                    href="/privacy"
+                    className="text-foreground underline underline-offset-2 hover:text-primary"
+                >
+                    Privacy Policy
+                </Link>
+                .
+            </p>
 
             <AuthDivider />
 
