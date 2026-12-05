@@ -23,6 +23,7 @@ parking_lot = "0.12.5"
 redis = { version = "1.7.1", features = ["tokio-comp", "connection-manager", "tokio-rustls-comp"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["form", "json", "query", "rustls"] }
 resend-rs = { version = "0.39.0", default-features = false, features = ["rustls-tls"] }
+rustls = { version = "0.23.45", features = ["aws_lc_rs"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 sha2 = "0.11.0"
