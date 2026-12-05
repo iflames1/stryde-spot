@@ -1,9 +1,9 @@
-# fly.toml app configuration file generated for stryde-spot-api on 2026-12-05T01:16:41+01:00
+# fly.toml app configuration file generated for stryde-spot on 2026-12-04T23:47:29Z
 #
 # See https://docs.fly.io/reference/configuration for information about how to use this file.
 #
 
-app = 'stryde-spot-api'
+app = 'stryde-spot'
 primary_region = 'jnb'
 kill_signal = 'SIGTERM'
 kill_timeout = '30s'
@@ -60,7 +60,6 @@ kill_timeout = '30s'
 [[vm]]
   size = 'shared-cpu-1x'
   memory = '1gb'
-  cpus = 1
   processes = ['web']
 
 [[vm]]
