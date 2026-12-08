@@ -33,3 +33,5 @@ logs/
 
 # Rust
 **/*.rs.bk
+
+/.agent/
